@@ -177,6 +177,12 @@ class LocalRunner(unittest.TestCase):
             self.assertNotIn('refusing', self.run_script(repo, Path(tmp) / 'build').stderr)
 
 class DependencyVerification(unittest.TestCase):
+    def test_the_kotlin_plugin_marker_is_trusted_from_both_repositories_ci_may_use(self):
+        text = (REPO / 'gradle/verification-metadata.xml').read_text(encoding='utf-8')
+        entry = text.split('<artifact name="org.jetbrains.kotlin.android.gradle.plugin-1.9.23.pom">', 1)[1].split('</artifact>', 1)[0]
+        self.assertIn('4c21d6112efaf0324b30a390a002ca7a231eaa6bcdfb34a88af8035a9e869d95', entry)
+        self.assertIn('<also-trust value="05afe73ef1f8ff6ae601b56009f633535e179c17f62d79881e84e71b48235092"/>', entry)
+
     def test_every_dependency_is_pinned_by_sha256_for_local_runs_and_linux_ci(self):
         import xml.etree.ElementTree as ET
         ns = {'v': 'https://schema.gradle.org/dependency-verification'}
