@@ -409,7 +409,7 @@ jobs:
               hung="$(tail -1 tests-started.txt)"
               for pid in $("$JAVA_HOME/bin/jps" -l | awk '/GradleWorkerMain/ {print $1}'); do
                 "$JAVA_HOME/bin/jstack" "$pid" > "/tmp/stack-$pid.txt" 2>&1 || continue
-                awk 'BEGIN{RS=""} /Test worker|Main Thread|main"/' "/tmp/stack-$pid.txt" | head -80 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' | sed "s/^/::error title=Stack of hung test $hung::/"
+                awk 'BEGIN{RS=""} !/"Test worker"/ && (/Main Thread/ || /State: BLOCKED/) { gsub(/%/, "%25"); gsub(/\n/, "%0A"); print substr($0, 1, 12000) }' "/tmp/stack-$pid.txt" | head -6 | sed "s/^/::error title=Stack of hung test $hung::/"
               done
               sleep 30
               for pid in $("$JAVA_HOME/bin/jps" -l | awk '/GradleWorkerMain/ {print $1}'); do kill "$pid"; done
