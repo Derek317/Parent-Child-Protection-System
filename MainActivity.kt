@@ -3661,7 +3661,7 @@ class MainActivity : Activity() {
     private fun navigateTo(destination: String) {
         val role = GuardEngine.getRole(this)
         val permitted = if (role == "parent") setOf("role", "overview", "alerts", "family", "settings", "scores")
-            else if (role == "child") setOf("role", "overview", "permissions", "unlock", "settings", "scores_consent", "scores_change", "parent_view")
+            else if (role == "child") setOf("role", "overview", "permissions", "unlock", "settings", "scores_consent", "scores_change", "parent_view", "help")
             else setOf("role", "parent_setup", "child_setup", "settings")
         if (destination !in permitted) return
         section = destination
@@ -3784,7 +3784,7 @@ class MainActivity : Activity() {
             section == "child_setup" && role == "unconfigured" -> renderChildSetup(t)
             section == "settings" -> renderSettings(t)
             role == "parent" -> when(section) { "alerts" -> renderParentAlerts(t); "family" -> renderParentFamily(t); "scores" -> renderParentScores(t); else -> renderParentOverview(t) }
-            role == "child" -> when(section) { "permissions" -> renderChildPermissions(t); "unlock" -> renderChildUnlock(t); "scores_consent" -> renderScoresConsent(t); "scores_change" -> renderScoresChange(t); "parent_view" -> renderParentView(t); else -> renderChildOverview(t) }
+            role == "child" -> when(section) { "permissions" -> renderChildPermissions(t); "unlock" -> renderChildUnlock(t); "scores_consent" -> renderScoresConsent(t); "scores_change" -> renderScoresChange(t); "parent_view" -> renderParentView(t); "help" -> renderHelp(t); else -> renderChildOverview(t) }
             else -> renderRoleChoice(t)
         }
         if (sameSection && focusHint != null) {
@@ -3834,7 +3834,7 @@ class MainActivity : Activity() {
         val destinations = if (role == "parent") listOf(Triple("overview", "house", "總覽"), Triple("alerts", "bell-simple", "提醒"), Triple("family", "users-three", "家庭"), Triple("settings", "gear-six", "設定"))
             else listOf(Triple("overview", "house", "總覽"), Triple("permissions", "shield", "權限"), Triple("unlock", "key", "解鎖"), Triple("settings", "gear-six", "設定"))
         for ((destination, glyph, title) in destinations) {
-            val selected = section == destination || (destination == "overview" && section in setOf("scores", "scores_consent", "scores_change", "parent_view"))
+            val selected = section == destination || (destination == "overview" && section in setOf("scores", "scores_consent", "scores_change", "parent_view", "help"))
             val tab = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; minimumHeight = dp(56)
                 background = ripple(TRANSPARENT_FILL, 10, t = if (selected) t.copy(accentSeafoam = t.navPillInk) else t)   // ripple and focus ring readable on the pill
@@ -4848,6 +4848,7 @@ class MainActivity : Activity() {
         rootContainer.addView(row("chat-circle","雙向對話記錄",childCaptureStatus(),t){showFullCaptureNotice(t)})
         rootContainer.addView(row("shield-check","擷取範圍與停止",if(GuardEngine.collectionAllowed(this))"選擇範圍、停止新擷取與待傳送。" else "擷取及待傳送已停止。",t){showCapturePrivacy(t)})
         rootContainer.addView(actionButton("查看保護狀態", t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("permissions") })
+        rootContainer.addView(row("info", TeenHelp.TITLE, TeenHelp.ROW, t) { navigateTo("help") }.apply { getChildAt(0).tag = "help_overview_row" })
         rootContainer.addView(row("key", "需要暫時解鎖？", "輸入家長提供的解鎖碼", t) { navigateTo("unlock") })
         rootContainer.addView(textAction("裝置及家庭詳情") {
             showSheet("裝置及家庭詳情") { dialog ->
@@ -5125,6 +5126,12 @@ class MainActivity : Activity() {
             }.apply { tag = "scores_agree" })
             rootContainer.addView(actionButton(ScoresChildCopy.NOT_NOW, t.btnSecondaryBg, t.btnSecondaryText) { navigateTo("overview") }.apply { tag = "scores_not_now" })
         } else rootContainer.addView(actionButton("返回 / Back", t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("overview") }.apply { tag = "scores_back" })
+    }
+    private fun renderHelp(t: ThemeColors) {
+        backLink("返回 / Back")
+        heading(TeenHelp.TITLE, "", t)
+        for (line in TeenHelp.LINES) rootContainer.addView(label(line, 15f, t.textPrimary, bottomPad = 14).apply { tag = "help_line" })
+        rootContainer.addView(label(TeenHelp.FLAG_CAN_BE_WRONG, 14f, t.textSecondary).apply { tag = "help_line" })
     }
     private fun renderParentView(t: ThemeColors) {
         backLink("返回 / Back")
