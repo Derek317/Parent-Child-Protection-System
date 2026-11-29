@@ -22,6 +22,13 @@ class SigningMaterialExposure(unittest.TestCase):
             if re.search(r'''\b(?:storePassword|keyPassword)\s+["'][^"']+["']''', line):
                 self.fail(f'Literal signing password in workflow line {number}')
 
+class NativeLibraries(unittest.TestCase):
+    def test_the_native_scorer_supports_16_kb_memory_pages(self):
+        text = (REPO / '.github/workflows/build-apk.yml').read_text()
+        cmake = re.search(r"cmake \{ arguments ([^}]*)\}", text).group(1)
+        self.assertIn("'-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'", cmake,
+                      'Google Play requires 16 KB page support in native libraries of apps targeting API 35+')
+
 class Packaging(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
