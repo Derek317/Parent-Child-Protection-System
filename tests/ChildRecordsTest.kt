@@ -326,7 +326,7 @@ class ChildRecordsTest {
         assertEquals(listOf("r.getString(\"reason\")"), risk.filter { !literal.matches(it) })
         val mainText = source("MainActivity.kt")
         // MainActivity ~411: the heartbeat.
-        val heartbeat = Regex("val reason = if \\(notifOn \\|\\| RiskLocal\\.uploadMethodOn\\(ctx\\)\\) \"(\\w+)\" else \"(\\w+)\"").find(mainText)!!
+        val heartbeat = Regex("val reason = if \\(notifOn \\|\\| !captureServicesAvailable \\|\\| RiskLocal\\.uploadMethodOn\\(ctx\\)\\) \"(\\w+)\" else \"(\\w+)\"").find(mainText)!!
         assertEquals(listOf("heartbeat_ok", "tamper_attempt"), heartbeat.groupValues.drop(1))
         // MainActivity ~2179 and ~2509: evaluateMessage, which returns a literal or null.
         val evaluate = mainText.substringAfter("fun evaluateMessage(").substringBefore("\n    fun ")
