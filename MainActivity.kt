@@ -3716,7 +3716,7 @@ class MainActivity : Activity() {
                         error.setTextColor(color(t.textSecondary)); error.text = "正在通知家長手機…"
                         thread {
                             GuardEngine.announceChildLeaving(this@MainActivity, 6_000L)
-                            runOnUiThread { if (!isDestroyed) { dialog.dismiss(); onSuccess() } }
+                            runOnUiThread { if (!isDestroyed && dialog.isShowing) { dialog.dismiss(); onSuccess() } }
                         }
                     }
                 }

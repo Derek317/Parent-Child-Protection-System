@@ -57,6 +57,21 @@ class ChildNoticeTest {
             assertTrue(notice[0].optString("text").contains("離開"))
         } finally {c.pause().stop().destroy()}
     }
+    @Test fun closingTheSheetWhileTheParentIsNotifiedKeepsTheRole() {
+        val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
+        try {
+            call(a,"navigateTo","role");call(a,"selectEntryRole","parent");call(a,"continueEntryRole")
+            val dialog=ShadowDialog.getLatestDialog()
+            var noticed=false
+            GuardEngine.beforeFamilySwitch={a.runOnUiThread{dialog.dismiss()};noticed=true}
+            all(dialog.window!!.decorView).filterIsInstance<EditText>().first{it.tag=="role_password"}.setText("ParentPrivate928!")
+            all(dialog.window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並繼續"}.performClick()
+            waitFor("notice"){noticed}
+            repeat(5){idle();Thread.sleep(100)}
+            assertFalse(dialog.isShowing)
+            assertEquals("child",GuardEngine.getRole(ctx))
+        } finally {c.pause().stop().destroy()}
+    }
     @Test fun wrongPasswordSendsNoNoticeAndKeepsTheRole() {
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
