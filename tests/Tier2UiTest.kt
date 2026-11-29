@@ -13,6 +13,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowWindowOnBackInvokedDispatcher
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** Tier 2 UI: one dialog style, back links, text links, choice and checkbox controls, notices, notification wording. */
 @RunWith(RobolectricTestRunner::class)
@@ -74,6 +77,40 @@ class Tier2UiTest {
                 assertEquals(page, "overview", section(b))
             }
         } finally { d.pause().stop().destroy() }
+    }
+
+    @Config(sdk = [34])
+    @Test fun theBackGestureTakesTheSameStepsAsTheBackButton() {
+        ReflectionHelpers.callStaticMethod<Unit>(ShadowWindowOnBackInvokedDispatcher::class.java, "setEnablePredictiveBack", ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        ReflectionHelpers.callInstanceMethod<Unit>(ctx.applicationInfo, "setEnableOnBackInvokedCallback", ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+        try {
+            UiSupport.nav(a, "settings"); settle()
+            val root = ReflectionHelpers.callInstanceMethod<Any>(a.window.decorView, "getViewRootImpl")
+            val dispatcher = ReflectionHelpers.callInstanceMethod<Any>(root, "getOnBackInvokedDispatcher")
+            ReflectionHelpers.callInstanceMethod<android.window.OnBackInvokedCallback>(dispatcher, "getTopCallback").onBackInvoked(); settle()
+            assertEquals("overview", section(a))
+        } finally { c.pause().stop().destroy() }
+    }
+
+    @Config(sdk = [35])
+    @Test fun theSystemBarsInsetTheContentAndKeepTheirThemeColours() {
+        for (bright in listOf(true, false)) {
+            GuardEngine.setBrightTheme(ctx, bright)
+            val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+            try {
+                val content = a.findViewById<View>(android.R.id.content)
+                content.dispatchApplyWindowInsets(android.view.WindowInsets.Builder()
+                    .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, 63, 0, 0))
+                    .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, 42)).build())
+                assertEquals(listOf(0, 63, 0, 42), listOf(content.paddingLeft, content.paddingTop, content.paddingRight, content.paddingBottom))
+                val t = UiSupport.theme(a); val bars = a.window.decorView.background as android.graphics.drawable.LayerDrawable
+                assertEquals(android.graphics.Color.parseColor(UiSupport.token(t, "bgCanvas")), (bars.getDrawable(0) as android.graphics.drawable.ColorDrawable).color)
+                assertEquals(android.graphics.Color.parseColor(UiSupport.token(t, "bgCard")), (bars.getDrawable(1) as android.graphics.drawable.ColorDrawable).color)
+                assertEquals(42, bars.getLayerHeight(1))
+            } finally { c.pause().stop().destroy() }
+        }
+        GuardEngine.setBrightTheme(ctx, true)
     }
 
     @Test fun theChangeNoticeBackLinkLeavesTheNoticePendingLikeSystemBack() {
@@ -184,8 +221,7 @@ class Tier2UiTest {
         try {
             assertBranded(shadowOf(service).lastForegroundNotification, "parent connection")
             assertEquals("ig_guard_monitor", shadowOf(service).lastForegroundNotification.channelId)
-            val fire = ParentAlertService::class.java.getDeclaredMethod("fireNativeParentNotification", org.json.JSONObject::class.java).apply { isAccessible = true }
-            fire.invoke(service, org.json.JSONObject().put("type", "alert").put("event_id", "e1").put("reason", "sexual_or_grooming_content").put("sender", "test_account_a").put("text", "Synthetic").put("ts_ms", System.currentTimeMillis()))
+            with(ParentAlertService) { service.fireNativeParentNotification(org.json.JSONObject().put("type", "alert").put("event_id", "e1").put("reason", "sexual_or_grooming_content").put("sender", "test_account_a").put("text", "Synthetic").put("ts_ms", System.currentTimeMillis())) }
             val alert = nm.allNotifications.single { it.channelId == "ig_guard_alerts" }
             assertBranded(alert, "parent alert"); assertBranded(alert.publicVersion, "parent alert public version")
             assertEquals(android.app.Notification.VISIBILITY_PRIVATE, alert.visibility); assertEquals("ig_guard_alerts", alert.channelId)

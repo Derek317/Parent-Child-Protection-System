@@ -16,6 +16,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
 import android.app.Service
+import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -60,6 +61,7 @@ import android.view.View
 import android.view.MotionEvent
 import android.view.Window
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -3020,16 +3022,67 @@ class ParentAlertService : Service() {
             CloudRelay.disconnect()
             if(GuardEngine.isParentMode(service))CloudRelay.connect(service.applicationContext){service.fireNativeParentNotification(it)}
         }
+        fun pollRelay(ctx: Context) {
+            if(!GuardEngine.isParentMode(ctx))return
+            ctx.checkHeartbeatMissing()
+            if(GuardEngine.expireUnconfirmedChildPairing(ctx))ctx.sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(ctx.packageName))
+            CloudRelay.connect(ctx){ctx.fireNativeParentNotification(it)}
+            GuardEngine.retryPendingAlerts(ctx)
+        }
+        private fun Context.checkHeartbeatMissing() {
+            if (!GuardEngine.isParentMode(applicationContext)) return
+            if (GuardEngine.shouldFireHeartbeatMissingAlert(applicationContext)) {
+                val missingAlert = JSONObject().apply {
+                    put("reason", "tamper_attempt")
+                    put("ts_ms", System.currentTimeMillis())
+                    put("sender", "子女手機離線/解除安裝警告")
+                    put("text", "已超過 100 分鐘未收到子女手機的定時心跳回報！子女可能已熄機、斷網或解除安裝 Convoy。")
+                    put("time", GuardEngine.nowDateTimeStr())
+                }
+                if (GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}")) {
+                    fireNativeParentNotification(missingAlert)
+                    sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
+                }
+            }
+        }
+        internal fun Context.fireNativeParentNotification(alert: JSONObject) {
+            if(!ConversationCapture.actionable(alert) && alert.optString("reason")!="test_alert")return
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val reason = alert.optString("reason", "alert")
+            val scope = GuardEngine.getChannelTopic(this)
+            val eventId = alert.optString("_id").ifEmpty { alert.optString("event_id") }
+            val conversation=alert.optString("conversation_key")
+            val tag=if(reason=="scores_threshold")"$scope:scores" else if(alert.optString("type")=="captured_message" && conversation.isNotEmpty())"$scope:conversation:$conversation" else "$scope:$eventId"
+            val previous=nm.activeNotifications.firstOrNull{it.tag==tag}?.notification
+            val priority=ConversationCapture.priority(alert)
+            val elevate=previous==null || priority>previous.extras.getInt("ig_review_priority",0)
+            val open = if (reason == "scores_threshold") ScoresLink.intent(this, scope)
+                else Intent(this, MainActivity::class.java).setAction("app.family.igguard.OPEN_EVIDENCE")
+                    .setData(Uri.Builder().scheme("igguard").authority("evidence").appendPath(scope).appendPath(eventId).build())
+            val openIntent = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val generic = when(reason) {
+                "test_alert" -> "已收到子女手機的加密測試。可在裝置與傳送查看記錄。"
+                "sexual_or_grooming_content" -> "偵測到需留意的關鍵字。開啟查看記錄及尋求協助建議。"
+                "scores_threshold" -> "有對話的風險分數已達 50 或以上。開啟 App 查看分數。"
+                else -> "有新的家庭提醒，請開啟 App 查看。"
+            }
+            val publicNotice = Notification.Builder(this, "ig_guard_alerts")
+                .setContentTitle("Convoy · 家庭提醒").setContentText("解鎖後開啟 App 查看。")
+                .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).build()
+            val notif = Notification.Builder(this, "ig_guard_alerts")
+                .setContentTitle(if(reason == "sexual_or_grooming_content") "Convoy · 有一則需要留意的對話" else "Convoy · 家庭提醒")
+                .setContentText(generic).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicNotice)
+                .setOnlyAlertOnce(!elevate).addExtras(Bundle().apply{putInt("ig_review_priority",maxOf(priority,previous?.extras?.getInt("ig_review_priority",0)?:0))})
+                .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).setContentIntent(openIntent).setAutoCancel(true).build()
+            nm.notify(tag, 100, notif)
+        }
     }
     @Volatile private var running=false
     private val watchdogHandler=Handler(Looper.getMainLooper())
     private val watchdog=object:Runnable {
         override fun run() {
             if(!running || !GuardEngine.isParentMode(this@ParentAlertService))return
-            checkHeartbeatMissing()
-            if(GuardEngine.expireUnconfirmedChildPairing(applicationContext))sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
-            CloudRelay.connect(applicationContext){fireNativeParentNotification(it)}
-            GuardEngine.retryPendingAlerts(applicationContext)
+            pollRelay(applicationContext)
             watchdogHandler.postDelayed(this,60_000L)
         }
     }
@@ -3058,25 +3111,21 @@ class ParentAlertService : Service() {
             startForeground(1, fgNotif)
         }
 
+        getSystemService(JobScheduler::class.java)?.cancel(ArchiveMaintenance.PARENT_POLL_ID)
         if(!running){running=true;activeService=this;watchdogHandler.post(watchdog)}
         return START_STICKY
     }
 
-    private fun checkHeartbeatMissing() {
-        if (!GuardEngine.isParentMode(applicationContext)) return
-        if (GuardEngine.shouldFireHeartbeatMissingAlert(applicationContext)) {
-            val missingAlert = JSONObject().apply {
-                put("reason", "tamper_attempt")
-                put("ts_ms", System.currentTimeMillis())
-                put("sender", "子女手機離線/解除安裝警告")
-                put("text", "已超過 100 分鐘未收到子女手機的定時心跳回報！子女可能已熄機、斷網或解除安裝 Convoy。")
-                put("time", GuardEngine.nowDateTimeStr())
-            }
-            if (GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}")) {
-                fireNativeParentNotification(missingAlert)
-                sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
-            }
-        }
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val text = "提醒可能延遲最多約 15 分鐘，直至再次開啟 App。\nAlerts may arrive up to about 15 minutes late until you open the app again."
+        getSystemService(NotificationManager::class.java)?.notify(1, Notification.Builder(this, "ig_guard_monitor")
+            .setContentTitle("Convoy · 背景接收已暫停 / Background connection paused").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR)
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build())
+        ArchiveMaintenance.scheduleParentPoll(this)
+        stopSelf()
     }
 
     private fun ensureChannels() {
@@ -3095,38 +3144,6 @@ class ParentAlertService : Service() {
         }
         nm.createNotificationChannel(monitorCh)
         nm.createNotificationChannel(alertCh)
-    }
-
-    private fun fireNativeParentNotification(alert: JSONObject) {
-        if(!ConversationCapture.actionable(alert) && alert.optString("reason")!="test_alert")return
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        val reason = alert.optString("reason", "alert")
-        val scope = GuardEngine.getChannelTopic(this)
-        val eventId = alert.optString("_id").ifEmpty { alert.optString("event_id") }
-        val conversation=alert.optString("conversation_key")
-        val tag=if(reason=="scores_threshold")"$scope:scores" else if(alert.optString("type")=="captured_message" && conversation.isNotEmpty())"$scope:conversation:$conversation" else "$scope:$eventId"
-        val previous=nm.activeNotifications.firstOrNull{it.tag==tag}?.notification
-        val priority=ConversationCapture.priority(alert)
-        val elevate=previous==null || priority>previous.extras.getInt("ig_review_priority",0)
-        val open = if (reason == "scores_threshold") ScoresLink.intent(this, scope)
-            else Intent(this, MainActivity::class.java).setAction("app.family.igguard.OPEN_EVIDENCE")
-                .setData(Uri.Builder().scheme("igguard").authority("evidence").appendPath(scope).appendPath(eventId).build())
-        val openIntent = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val generic = when(reason) {
-            "test_alert" -> "已收到子女手機的加密測試。可在裝置與傳送查看記錄。"
-            "sexual_or_grooming_content" -> "偵測到需留意的關鍵字。開啟查看記錄及尋求協助建議。"
-            "scores_threshold" -> "有對話的風險分數已達 50 或以上。開啟 App 查看分數。"
-            else -> "有新的家庭提醒，請開啟 App 查看。"
-        }
-        val publicNotice = Notification.Builder(this, "ig_guard_alerts")
-            .setContentTitle("Convoy · 家庭提醒").setContentText("解鎖後開啟 App 查看。")
-            .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).build()
-        val notif = Notification.Builder(this, "ig_guard_alerts")
-            .setContentTitle(if(reason == "sexual_or_grooming_content") "Convoy · 有一則需要留意的對話" else "Convoy · 家庭提醒")
-            .setContentText(generic).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicNotice)
-            .setOnlyAlertOnce(!elevate).addExtras(Bundle().apply{putInt("ig_review_priority",maxOf(priority,previous?.extras?.getInt("ig_review_priority",0)?:0))})
-            .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).setContentIntent(openIntent).setAutoCancel(true).build()
-        nm.notify(tag, 100, notif)
     }
 
     override fun onDestroy() {
@@ -3406,7 +3423,20 @@ class MainActivity : Activity() {
         val t = themeColors(bright)
         window.statusBarColor = color(t.bgCanvas)
         window.navigationBarColor = color(t.bgCard)
+        (barBackground.getDrawable(0) as ColorDrawable).color = color(t.bgCanvas); (barBackground.getDrawable(1) as ColorDrawable).color = color(t.bgCard)
+        window.setBackgroundDrawable(barBackground)
         window.decorView.systemUiVisibility = if (bright) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        fitSystemBars()
+    }
+    private val barBackground = android.graphics.drawable.LayerDrawable(arrayOf(ColorDrawable(), ColorDrawable())).apply { setLayerGravity(1, Gravity.BOTTOM); setLayerHeight(1, 0) }
+    private fun fitSystemBars() {
+        if (Build.VERSION.SDK_INT < 35) return
+        findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { content, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            content.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            barBackground.setLayerHeight(1, insets.getInsets(WindowInsets.Type.navigationBars()).bottom)
+            insets
+        }
     }
     private var themeReveal: ValueAnimator? = null
     /** Both theme switches: save the choice, rebuild, then uncover the new theme as a circle growing from [from]. */
@@ -3471,6 +3501,7 @@ class MainActivity : Activity() {
         // App start in every role: child keys left by a pairing that never finished (best effort, never throws).
         if (savedInstanceState == null) { GuardEngine.removeOrphanedChildKeys(this); GuardEngine.retireLeftoverRendezvous(this) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
         try {
             LocalVault.preferences(this).all
             if (AppConsent.receipt(this) == null) { showInitialConsent(); return }
@@ -3566,7 +3597,9 @@ class MainActivity : Activity() {
         outState.putBundle("drafts", Bundle().apply { for ((key, value) in inputDrafts) putString(key, value) })
     }
     @Deprecated("Activity back navigation")
-    override fun onBackPressed() {
+    @android.annotation.SuppressLint("GestureBackNavigation") // GestureBackNavigation: only Android 12 and older call this; 13+ runs goBack through the callback registered in onCreate
+    override fun onBackPressed() = goBack()
+    private fun goBack() {
         if (consentVisible) { AppConsent.leaveToHome(this); return }
         if (!storageReady) { finish(); return }
         if(!parentUnlocked()){AppConsent.leaveToHome(this);return}
