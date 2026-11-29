@@ -117,7 +117,7 @@ class SentLogTest {
             val sql = db.writableDatabase; sql.execSQL("DROP TABLE sent_log"); sql.version = 11
         }
         FamilyEvidence(ctx).use { db ->
-            assertEquals(12, db.readableDatabase.version)
+            assertEquals(13, db.readableDatabase.version)
             assertEquals(1, count("risk_store")); assertEquals(1, count("seen")); assertEquals(1, count("outbox"))
             db.logSent("a", "alert", now)
             assertEquals(listOf("alert"), db.sentLog("a").map { it.kind })

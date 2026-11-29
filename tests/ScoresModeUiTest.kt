@@ -191,6 +191,20 @@ class ScoresParentUiTest {
             assertTrue(rows.none { it.isClickable })
         } finally { c.pause().stop().destroy() }
     }
+    @Test fun tagsShowAsBilingualLabelsUnderTheScoreAndARowWithoutTagsHasNone() {
+        val now = System.currentTimeMillis()
+        enable(); report(rows = listOf(ScoresReportRow("amy", 80.0, null, now - 1000, setOf("secrecy", "image_request")), row("ben", 20.0, now - 2000)))
+        val c = launch()
+        try {
+            val rows = tagged(page(c), "score_row")
+            val amy = rows.first(); val texts = UiSupport.texts(amy)
+            assertEquals(listOf("要求保密 · asks for secrecy", "索取相片 · asks for photos"), UiSupport.all(amy).filter { it.tag == "score_tag" }.map { (it as TextView).text.toString() })
+            assertTrue(texts.indexOf("80 / 100") < texts.indexOf("要求保密 · asks for secrecy"))
+            assertTrue(amy.contentDescription.toString().contains("要求保密"))
+            assertTrue(UiSupport.all(rows.last()).none { it.tag == "score_tag" })
+            assertEquals(listOf(ScoresUi.bandTitle(RiskBand.LOW), "20 / 100", "ben · ${ScoresUi.day(now - 2000)}"), UiSupport.texts(rows.last()))
+        } finally { c.pause().stop().destroy() }
+    }
     @Test fun noticeAndNextStepsAreAlwaysThereAndNoMessageTextAppearsAnywhere() {
         val now = System.currentTimeMillis()
         enable(); report(rows = listOf(row("amy", 80.0, now - 1000)))

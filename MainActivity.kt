@@ -1846,8 +1846,8 @@ object GuardEngine {
     private fun postScoresPolicy(ctx: Context, topic: String, token: String, id: String, enabled: Boolean, method: String): Boolean {
         val now = System.currentTimeMillis()
         val payload = JSONObject().put("type", "scores_mode_policy").put("policy_id", id).put("enabled", enabled).put("ts_ms", now)
-        // No field means capture, so a capture policy is byte-compatible with what builds before this one send and read.
         if (method != ScoresMethod.CAPTURE) payload.put("method", method)
+        payload.put("accepts_tags", true)
         if (postControlChecked(ctx, topic, token, payload) == null) return false
         return RiskLocal.saveParentPolicy(ctx, id, enabled, now, method)
     }
@@ -2201,7 +2201,7 @@ object GuardEngine {
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
-            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE))
+            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE),inner.optBoolean("accepts_tags",false))
             // Content-free: no field of it is read. Shown or ignored on the child's side; consumed either way.
             "import_request" -> if(role=="child")RiskLocal.receiveImportRequest(ctx)
             "scores_mode_report" -> if(role=="parent") {
@@ -5392,6 +5392,7 @@ class MainActivity : Activity() {
             val words = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
             words.addView(label(view.band, 15f, t.textPrimary, true, bottomPad = 4))
             words.addView(label(view.scoreText, if (row.score != null) 20f else 14f, t.textPrimary, row.score != null, bottomPad = 4))
+            for (tag in view.tags) words.addView(label(tag, 12f, t.textSecondary, bottomPad = 4).apply { this.tag = "score_tag" })
             words.addView(label("${view.label} · ${view.day}", 13f, t.textSecondary))
             addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         }
