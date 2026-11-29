@@ -446,7 +446,7 @@ internal object RiskLocal {
     /** Sends a category-only alert (no text) for each record; the text is also dropped inside sendAlertFromChild. */
     fun sendContentFreeAlerts(ctx: Context, records: List<JSONObject>, session: Triple<String, String, Int>?) {
         for (r in records) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), r.optString("conversation_label").ifBlank { "unknown" }, "",
-            fromNotification = r.optString("capture_source") == "notification", expectedSession = session)
+            bypassDedupe = true, fromNotification = r.optString("capture_source") == "notification", expectedSession = session)
     }
 
     // ---------------- wipes ----------------

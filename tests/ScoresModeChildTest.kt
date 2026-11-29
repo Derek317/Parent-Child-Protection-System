@@ -1234,6 +1234,15 @@ class ScoresModeChildTest {
         assertEquals(2, alertsOut().size)
         assertNoPrivateText()
     }
+    @Test fun twoMessagesInOneNotificationAreTwoContentFreeAlerts() {
+        activate(); clearOutbox()
+        val batch = arrayOf(obs("send nudes $secret", conversation = "badguy"), obs("so naked $secret", conversation = "badguy"))
+        capture(*batch)
+        assertEquals(2, alertsOut().count { it.optBoolean("content_free") })
+        capture(*batch)
+        assertEquals("a re-posted notification alerts once", 2, alertsOut().size)
+        assertNoPrivateText()
+    }
     @Test fun aRealTextlessAlertReachesTheParentMarkedAndRendersTheNoTextLine() {
         activate()
         capture(obs("send nudes ${secret}", conversation = "badguy_account"))
