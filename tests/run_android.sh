@@ -47,7 +47,7 @@ bash generate.sh
 mkdir -p app/src/test/java/app/family/igguard
 cp "$repo_dir"/tests/*.kt app/src/test/java/app/family/igguard/
 mkdir -p app/src/test/resources
-printf 'application=app.family.igguard.VaultTestApplication\n' > app/src/test/resources/robolectric.properties
+printf 'application=app.family.igguard.VaultTestApplication\nsdk=34\n' > app/src/test/resources/robolectric.properties
 cat >> app/build.gradle <<'GRADLE'
 // Robolectric's Android jars (API 26, 28 and 34, which the tests ask for, and 35, which Robolectric loads for the app's
 // resources) are resolved by Gradle and Robolectric runs offline. Its own downloader fetched them from Maven Central
