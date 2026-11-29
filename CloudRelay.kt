@@ -25,6 +25,7 @@ object CloudRelay {
     private const val DAY_MS=24*60*60_000L
     /** The relay asks a child that proves its key to come back in 15 s while its parent has not registered that key (409). */
     @Volatile internal var PAIRING_RETRY_MS=15_000L
+    @Volatile internal var STABLE_READY_MS=60_000L
     /** The relay base URL; tests point both phones at a local fake relay (debug builds allow http to localhost). */
     @Volatile internal var endpoint:String=BuildConfig.RELAY_BASE_URL
     private val executor=ScheduledThreadPoolExecutor(1){task->Thread(task,"ig-guard-relay").apply{isDaemon=true}}.apply{removeOnCancelPolicy=true}
@@ -159,6 +160,7 @@ object CloudRelay {
         private var reconnect:ScheduledFuture<*>?=null
         private var flush:ScheduledFuture<*>?=null
         private var failures=0
+        private var readyAt=0L
         private var lastPublish=0L
         private data class Pending(val json:JSONObject,val callback:(PublishResult)->Unit,var sent:Boolean=false,var timeout:ScheduledFuture<*>?=null,var written:Boolean=false)
         private val pending=linkedMapOf<String,Pending>()
@@ -252,6 +254,8 @@ object CloudRelay {
         private fun fail(text:String,serverDelay:Long?=null,exact:Boolean=false) {
             if(parentFamily)GuardEngine.parentRelayReady(false)
             val old=socket;socket=null;ready=false;old?.cancel()
+            if(readyAt!=0L && System.currentTimeMillis()-readyAt>=STABLE_READY_MS)failures=0
+            readyAt=0L
             val exponential=min(300_000L,2000L*(1L shl failures.coerceAtMost(8)))+Random.nextLong(1000)
             failures=(failures+1).coerceAtMost(8)
             val backoff=if(exact && serverDelay!=null)serverDelay else maxOf(serverDelay?.coerceIn(1000,24*60*60_000L) ?: 0L,exponential)
@@ -290,7 +294,7 @@ object CloudRelay {
                 when(message.optString("type")) {
                     "ready" -> {
                         require(message.optInt("protocol")==1)
-                        ready=true;failures=0;clearCooldown()
+                        ready=true;readyAt=System.currentTimeMillis();clearCooldown()
                         if(route==null)GuardEngine.cpChildKeyRefused=false
                         if(parentFamily)GuardEngine.parentRelayReady(true)
                         state("加密中繼已連線 · 家長收妥需另行確認")

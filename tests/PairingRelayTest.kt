@@ -143,6 +143,24 @@ class PairingRelayTest {
         } finally { server.shutdown() }
     }
 
+    @Test fun aConnectionThatFailsRightAfterReadyKeepsBackingOff() {
+        QrPairing.pairChild(ctx)
+        val server = MockWebServer()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send(JSONObject().put("type", "ready").put("protocol", 1).toString())
+                Thread.sleep(300); webSocket.close(1000, "clock behind")
+            }
+        })); server.start()
+        val connection = CloudRelay.Connection(ctx, GuardEngine.captureRelaySession(ctx), GuardEngine.getOrCreateFamilyToken(ctx), server.url("/").toString())
+        CloudRelay.Connection::class.java.getDeclaredField("failures").apply { isAccessible = true }.setInt(connection, 4)
+        try {
+            connection.start()
+            waitUntil { cooldownLeft() > 0 }
+            assertTrue("back-off must grow: ${cooldownLeft()}", cooldownLeft() > 30_000L)
+        } finally { connection.close(); server.shutdown() }
+    }
+
     @Test fun aConnectionThatBecameReadyStartsItsBackoffAgainAfterANormalDrop() {
         QrPairing.pairChild(ctx)
         val server = MockWebServer()
@@ -154,11 +172,13 @@ class PairingRelayTest {
         })); server.start()
         val connection = CloudRelay.Connection(ctx, GuardEngine.captureRelaySession(ctx), GuardEngine.getOrCreateFamilyToken(ctx), server.url("/").toString())
         CloudRelay.Connection::class.java.getDeclaredField("failures").apply { isAccessible = true }.setInt(connection, 8)
+        val stable = CloudRelay.STABLE_READY_MS
+        CloudRelay.STABLE_READY_MS = 0L
         try {
             connection.start()
             waitUntil { cooldownLeft() > 0 }
             assertTrue("a drop after a ready connection waits seconds, not minutes: ${cooldownLeft()}", cooldownLeft() in 1L..5_000L)
-        } finally { connection.close(); server.shutdown() }
+        } finally { CloudRelay.STABLE_READY_MS = stable; connection.close(); server.shutdown() }
     }
     @Test fun aClockRefusalOnAPairingRoomRetriesWithTheRelaysTimeInsteadOfEndingThePairing() {
         GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
