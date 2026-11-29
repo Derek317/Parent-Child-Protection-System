@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.0.5 — documented 29 November 2026 (Hong Kong)
+
+Fixes from an audit of 6.0.4. Full notes: [6.0.5 release notes](docs/releases/6.0.5.md).
+
+- Relay connection: a connection that fails right after "ready" keeps lengthening its wait, so a phone with a wrong clock no longer reconnects every few seconds.
+- Child: notifications from other apps are ignored before any work; a repeated keyword message alerts again after 6 hours; every message in a notification is judged; two risky messages in one notification are two alerts in scores-only mode; closing the leave sheet cancels the role change.
+- Parent: opening a safety-advice sheet updates only unseen rows.
+- Build: the dependency checksum list has its original line endings back.
+
 ## 6.0.4-hotfix.1 — documented 28 November 2026 (Hong Kong)
 
 - Relay: a record whose send failed (for example when the connection closed under it) is now sent again as soon as its retry time comes, instead of waiting for a new record, a heartbeat or a reconnect to ask for delivery.
