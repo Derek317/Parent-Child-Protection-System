@@ -41,13 +41,13 @@ class ConnectionRegressionTest {
         })
     }
     @After fun cleanup(){ProxySelector.setDefault(original)}
-    private fun posted(sender:String="outsider",title:String="Alex Chan",conversation:String="outsider"):StatusBarNotification {
+    private fun posted(sender:String="outsider",title:String="Alex Chan",conversation:String="outsider",pkg:String="com.instagram.android"):StatusBarNotification {
         val style=Notification.MessagingStyle(Person.Builder().setName("You").build())
             .addMessage("hello from the other person",System.currentTimeMillis(),Person.Builder().setName(sender).build())
         val n=Notification.Builder(ctx,"test").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setStyle(style).build()
         n.extras.putCharSequence(Notification.EXTRA_TITLE,title)
         n.extras.putCharSequence(Notification.EXTRA_CONVERSATION_TITLE,conversation)
-        return StatusBarNotification("com.instagram.android","com.instagram.android",1,null,0,0,0,n,android.os.UserHandle.getUserHandleForUid(0),System.currentTimeMillis())
+        return StatusBarNotification(pkg,pkg,1,null,0,0,0,n,android.os.UserHandle.getUserHandleForUid(0),System.currentTimeMillis())
     }
     private fun queued():List<JSONObject> = FamilyEvidence(ctx).use{db->
         db.due(GuardEngine.getChannelTopic(ctx),Long.MAX_VALUE).mapNotNull{GuardEngine.decryptPayload(GuardEngine.getOrCreateFamilyToken(ctx),it.wire)}
@@ -60,6 +60,17 @@ class ConnectionRegressionTest {
             assertFalse("A conversation title is the peer, not the child",GuardEngine.isChildSelfHandle(ctx,"outsider"))
             assertTrue(queued().any{it.optString("sender")=="outsider" && it.optString("reason")=="stranger_message"})
         }finally{c.destroy()}
+    }
+    @Test fun aNotificationFromAnotherAppDoesNoWork(){
+        val originalClock=GuardEngine.monotonicClock
+        val c=Robolectric.buildService(IgNotificationListener::class.java).create()
+        try {
+            GuardEngine.checkAndSendChildHeartbeatIfDue(ctx)
+            val before=prefs.getLong("clock_last_rt",0L)
+            GuardEngine.monotonicClock={before+60_000L}
+            c.get().onNotificationPosted(posted(pkg="com.android.chrome"))
+            assertEquals(before,prefs.getLong("clock_last_rt",0L))
+        }finally{GuardEngine.monotonicClock=originalClock;c.destroy()}
     }
     @Test fun oldUnverifiedAutoDetectedIdentityDoesNotKeepSuppressingPeerAfterUpgrade(){
         prefs.edit().putString("child_self_handle","outsider").commit()

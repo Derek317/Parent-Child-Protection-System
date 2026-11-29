@@ -2522,14 +2522,13 @@ class IgNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (!GuardEngine.isChildMode(this)) return
+        if (sbn?.packageName != GuardEngine.INSTAGRAM_PKG) return
         if(!GuardEngine.collectionAllowed(this))return
         val observationSession=GuardEngine.captureRelaySession(this)
         GuardEngine.checkAndSendChildHeartbeatIfDue(this)
         if(!GuardEngine.monitoringNoticeAllowed(this))return
         if(RiskLocal.uploadOnly(this))return   // manual upload: nothing in a notification is read
 
-        val pkg = sbn?.packageName ?: return
-        if (pkg != GuardEngine.INSTAGRAM_PKG) return
         val notif = sbn.notification ?: return
         val extras = notif.extras ?: return
 
