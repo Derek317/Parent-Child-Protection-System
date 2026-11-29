@@ -520,6 +520,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     }
     private fun riskTagsSchema(db:SQLiteDatabase) {
         addColumn(db,"risk_scores","tags","TEXT")
+        addColumn(db,"risk_results","tags","TEXT")
     }
     private fun addColumn(db:SQLiteDatabase,table:String,column:String,definition:String) {
         val has=db.rawQuery("PRAGMA table_info($table)",null).use{c->var found=false;while(c.moveToNext())if(c.getString(1)==column)found=true;found}
@@ -654,7 +655,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         buildList{while(c.moveToNext())add(RiskMessage(if(c.getString(1)=="outgoing")"child" else "other",RiskMessages.sanitize(open(scope,"risk_store",c.getString(0),"body",c.getString(2)))))}
     }.asReversed()
     /** Child: records one scoring result. False (nothing written) if the thread's messages are gone, e.g. after a wipe. */
-    fun saveRiskResult(scope:String,thread:String,seq:Long,score:Double?,reason:String?,now:Long):Boolean {
+    fun saveRiskResult(scope:String,thread:String,seq:Long,score:Double?,reason:String?,now:Long,tags:Set<String> = emptySet()):Boolean {
         require((score==null)==(reason!=null))
         val db=writableDatabase;db.beginTransaction()
         try {
@@ -670,7 +671,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             val highest=if(rescore && score!=null)db.rawQuery("SELECT MAX(score) FROM risk_results WHERE scope=? AND thread_index=?",arrayOf(scope,thread)).use{if(it.moveToFirst() && !it.isNull(0))it.getDouble(0) else null} else null
             if(rescore && score!=null && (highest==null || score>=highest))db.delete("risk_results","scope=? AND thread_index=?",arrayOf(scope,thread))
             val mark=if(rescore && score==null)-seq else seq
-            db.insertOrThrow("risk_results",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);if(score!=null)put("score",score) else putNull("score");if(reason!=null)put("reason",reason) else putNull("reason");put("scored_at",now)})
+            db.insertOrThrow("risk_results",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);if(score!=null)put("score",score) else putNull("score");if(reason!=null)put("reason",reason) else putNull("reason");put("scored_at",now)
+                if(tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_results",thread,"tags",JSONArray(tags.toList()).toString()))})
             db.execSQL("DELETE FROM risk_results WHERE scope=? AND thread_index=? AND scored_at<?",arrayOf(scope,thread,(now-RiskLimits.DAYS*DAY).toString()))
             db.insertWithOnConflict("risk_threads",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("label",seal(scope,"risk_threads",thread,"label",label));put("scored_seq",mark)},SQLiteDatabase.CONFLICT_IGNORE)
             db.execSQL("UPDATE risk_threads SET scored_seq=?,label=? WHERE scope=? AND thread_index=?",arrayOf(mark,seal(scope,"risk_threads",thread,"label",label),scope,thread))
@@ -681,8 +683,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     internal fun riskReportRows(scope:String,now:Long):List<RiskReportRow> {
         val cutoff=(now-RiskLimits.DAYS*DAY).toString()
         val byThread=linkedMapOf<String,MutableList<Triple<Double?,String?,Long>>>()
-        readableDatabase.rawQuery("SELECT thread_index,score,reason,scored_at FROM risk_results WHERE scope=? AND scored_at>=? ORDER BY thread_index,scored_at,seq",arrayOf(scope,cutoff)).use { c ->
-            while(c.moveToNext())byThread.getOrPut(c.getString(0)){mutableListOf()}.add(Triple(if(c.isNull(1))null else c.getDouble(1),c.getString(2),c.getLong(3)))
+        val tagsByThread=mutableMapOf<String,MutableSet<String>>()
+        readableDatabase.rawQuery("SELECT thread_index,score,reason,scored_at,tags FROM risk_results WHERE scope=? AND scored_at>=? ORDER BY thread_index,scored_at,seq",arrayOf(scope,cutoff)).use { c ->
+            while(c.moveToNext()) {
+                byThread.getOrPut(c.getString(0)){mutableListOf()}.add(Triple(if(c.isNull(1))null else c.getDouble(1),c.getString(2),c.getLong(3)))
+                if(!c.isNull(4))JSONArray(open(scope,"risk_results",c.getString(0),"tags",c.getString(4))).let{t->tagsByThread.getOrPut(c.getString(0)){mutableSetOf()}.addAll((0 until t.length()).map{t.getString(it)})}
+            }
         }
         return readableDatabase.rawQuery("SELECT thread_index,label,sent_sig FROM risk_threads WHERE scope=?",arrayOf(scope)).use { c ->
             buildList {
@@ -691,7 +697,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val best=results.mapNotNull{it.first}.maxOrNull();val latest=results.last()
                     val reason=if(best!=null)null else latest.second
                     val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third)
-                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2)))
+                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2),tags=tagsByThread[c.getString(0)].orEmpty()))
                 }
             }
         }.sortedBy{it.scoredAt}

@@ -162,6 +162,7 @@ class ScoresModeParentTest {
         deliver(report(state = state("valid")))
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); val capture = GuardEngine.scoresModePolicy(ctx)!!
         assertEquals("capture", capture.method); assertFalse("an absent method means capture", queuedPolicies().single().has("method"))
+        assertTrue("this parent accepts content-free tags", queuedPolicies().single().getBoolean("accepts_tags"))
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true, "upload")); val upload = GuardEngine.scoresModePolicy(ctx)!!
         assertEquals("upload", upload.method); assertNotEquals(capture.policyId, upload.policyId)
         assertEquals("upload", queuedPolicies().single { it.getString("policy_id") == upload.policyId }.getString("method"))

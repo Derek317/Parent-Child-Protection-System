@@ -59,6 +59,8 @@ No message text, no names, no quotes. The model file never leaves the phone it w
 
 When a chat is scored, the child's phone also looks for six kinds of request in the other person's messages only (never the child's own messages, never names): `secrecy`, `image_request`, `platform_move`, `meet_up`, `money_or_gifts`, `threat_to_share`. These are short, fixed English and Cantonese word patterns (`RiskTags.kt`), not a model. A tag is a hint about what kind of risk a chat may show; it carries no text. Like the score, it can be wrong, in both directions.
 
+The child stores the tags with each result and sends them, as an optional `tags` list on a score row, only after the parent's signed scores-mode policy says `accepts_tags`. A parent from before this version never sends that, so it never receives a row it would refuse. An existing family gets tags after the parent next sends the policy (switching the mode on, changing the method, or sending it again); rows already sent get their tags at their next score.
+
 Measured on 64 short labelled chats in `tests/RiskTagsTest.kt` (37 tagged, 27 ordinary, including near-misses such as a teacher asking for a homework photo). The set is invented, written by the same person as the patterns, and the numbers say nothing about real conversations.
 
 | Tag | Precision | Recall |
