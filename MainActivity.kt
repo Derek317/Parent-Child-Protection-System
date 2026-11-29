@@ -2687,11 +2687,15 @@ class IgNotificationListener : NotificationListenerService() {
 // 2. CHILD ONLY: Context-Gated Instagram DM Reader (composer contents excluded)
 // Issue #3 & #4 Fix: Only hooks com.instagram.android (no OS Settings hooking) and NEVER scans middle-of-screen feed/reel texts!
 class IgAccessibilityService : AccessibilityService() {
+    companion object {
+        const val KEYWORD_REALERT_MS = 6 * 60 * 60_000L
+    }
 
     private var lastScanMs = 0L
     private var lastRemoteSyncMs = 0L
     private var lastCapturedBottomMsg = ""
     private var lastKeywordSig = ""
+    private var lastKeywordAt = 0L
     private var pendingScan:Runnable? = null
 
     private val debounceHandler = Handler(Looper.getMainLooper())
@@ -2881,8 +2885,10 @@ class IgAccessibilityService : AccessibilityService() {
         val sexualHit = incomingLeftBubbles.firstOrNull { GuardEngine.SEXUAL_PATTERN.containsMatchIn(it.text) }
         if (sexualHit != null) {
             val keywordSig = "$topHeaderSender|${sexualHit.text}"
-            if (keywordSig != lastKeywordSig) {
+            val keywordNow = GuardEngine.monotonicClock()
+            if (keywordSig != lastKeywordSig || keywordNow - lastKeywordAt >= KEYWORD_REALERT_MS) {
                 lastKeywordSig = keywordSig
+                lastKeywordAt = keywordNow
                 GuardEngine.sendAlertFromChild(
                     this,
                     reason = "sexual_or_grooming_content",
