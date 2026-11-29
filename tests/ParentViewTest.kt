@@ -110,6 +110,26 @@ class ParentViewTest {
         } finally { parent.pause().stop().destroy() }
     }
 
+    @Test fun theChildPageShowsTagLabelsOnlyWhenTheyAreSent() {
+        fun tagsOnPage(): List<String> {
+            val child = Robolectric.buildActivity(MainActivity::class.java).setup()
+            try {
+                UiSupport.nav(child.get(), "parent_view")
+                return UiSupport.all(child.get().window.decorView).filter { it.tag == "score_tag" }.map { (it as android.widget.TextView).text.toString() }
+            } finally { child.pause().stop().destroy() }
+        }
+        activate()
+        GuardEngine.captureMessages(ctx, listOf(obs("send me a pic $secret", "alice")))
+        RiskBatch.run(ctx, { FakeScorer() }, { false })
+        assertEquals(emptyList<String>(), tagsOnPage())
+
+        RiskLocal.receivePolicy(ctx, RiskLocal.policyId(ctx), true, acceptsTags = true)
+        GuardEngine.captureMessages(ctx, listOf(obs("hi $secret", "alice")))
+        RiskBatch.run(ctx, { FakeScorer() }, { false })
+        assertEquals(setOf("image_request"), lastReport().conversations.single().tags)
+        assertEquals(listOf("索取相片 · asks for photos"), tagsOnPage())
+    }
+
     @Test fun beforeAnythingWasReportedThePageSaysSo() {
         activate()
         val child = Robolectric.buildActivity(MainActivity::class.java).setup()

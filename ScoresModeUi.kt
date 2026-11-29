@@ -55,7 +55,7 @@ internal object ScoresEngineBridge {
     }
 }
 
-internal data class ParentViewRow(val label: String, val band: String, val scoreText: String, val day: String)
+internal data class ParentViewRow(val label: String, val band: String, val scoreText: String, val day: String, val tags: List<String>)
 
 internal object ScoresUi {
     const val NEEDS_ATTENTION_FROM = 50
@@ -74,7 +74,8 @@ internal object ScoresUi {
 
     fun band(row: RiskScoreRow): RiskBand? = row.score?.let { RiskBand.forScore(it) }
 
-    fun parentView(rows: List<RiskScoreRow>): List<ParentViewRow> = sort(rows).map { ParentViewRow(it.accountLabel, bandTitle(band(it)), scoreText(it), day(it.scoredAt)) }
+    fun parentView(rows: List<RiskScoreRow>): List<ParentViewRow> = sort(rows).map { ParentViewRow(it.accountLabel, bandTitle(band(it)), scoreText(it), day(it.scoredAt), tagLabels(it)) }
+    fun tagLabels(row: RiskScoreRow): List<String> = RiskTags.IDS.filter { it in row.tags }.map(RiskTags::label)
 
     const val RESEND_AFTER_MS = 60_000L
 
@@ -202,8 +203,8 @@ internal object ScoresUi {
     fun scoreText(row: RiskScoreRow): String = row.score?.let { "${whole(it)} / 100" } ?: reviewWords(row.reviewReason)
     fun rowDescription(row: RiskScoreRow): String {
         val where = "對話對象 ${row.accountLabel}，日期 ${spokenDay(row.scoredAt)}"
-        return row.score?.let { "${bandTitle(band(row))}，分數 ${whole(it)}，滿分 100，$where" }
-            ?: "需要檢視，${reviewWords(row.reviewReason)}$where"
+        return (row.score?.let { "${bandTitle(band(row))}，分數 ${whole(it)}，滿分 100，$where" }
+            ?: "需要檢視，${reviewWords(row.reviewReason)}$where") + tagLabels(row).joinToString("") { "，$it" }
     }
 
     fun leadSentence(m: ScoresPageModel): String {

@@ -162,6 +162,7 @@ class ScoresModeParentTest {
         deliver(report(state = state("valid")))
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); val capture = GuardEngine.scoresModePolicy(ctx)!!
         assertEquals("capture", capture.method); assertFalse("an absent method means capture", queuedPolicies().single().has("method"))
+        assertTrue("this parent accepts content-free tags", queuedPolicies().single().getBoolean("accepts_tags"))
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true, "upload")); val upload = GuardEngine.scoresModePolicy(ctx)!!
         assertEquals("upload", upload.method); assertNotEquals(capture.policyId, upload.policyId)
         assertEquals("upload", queuedPolicies().single { it.getString("policy_id") == upload.policyId }.getString("method"))
@@ -301,7 +302,7 @@ class ScoresModeParentTest {
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); assertNotEquals(id, GuardEngine.scoresModePolicy(ctx)!!.policyId)
     }
     @Test fun schemaIsVersionEleven() {
-        FamilyEvidence(ctx).use { assertEquals(12, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(13, it.readableDatabase.version) }
     }
 
     // ---------- second review ----------
@@ -383,5 +384,42 @@ class ScoresModeParentTest {
         FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE risk_scores SET first_reached_50=first_reached_50-?", arrayOf(15 * day)) }
         val again = later + 60_000
         deliver(report(listOf(row("alice", 90.0, again)), sentAt = again), { notified++ }); assertEquals(2, notified)
+    }
+
+    // ---------- content-free risk tags ----------
+    private fun tagged(label: String, at: Long, vararg tags: String) = row(label, 70.0, at).put("tags", JSONArray(tags.toList()))
+    @Test fun aRowWithKnownTagsIsStoredWithThemAndARowWithoutTagsHasNone() {
+        val at = System.currentTimeMillis() - 5000
+        assertEquals(RelayConsumption.CONSUMED, deliver(report(listOf(tagged("alice", at, "secrecy", "meet_up"), row("bob", 20.0, at + 1)))))
+        val rows = scores().associateBy { it.accountLabel }
+        assertEquals(setOf("secrecy", "meet_up"), rows.getValue("alice").tags)
+        assertEquals(emptySet<String>(), rows.getValue("bob").tags)
+    }
+    @Test fun aRowWithBadTagsIsDroppedWhole() {
+        val at = System.currentTimeMillis() - 5000
+        val variants = listOf(
+            tagged("alice", at, "secrecy", "grooming"),
+            tagged("alice", at, "secrecy", "secrecy"),
+            tagged("alice", at, *(RiskTags.IDS + "secrecy").toTypedArray()),
+            row("alice", 70.0, at).put("tags", "secrecy"),
+            row("alice", 70.0, at).put("tags", JSONArray(listOf(1))),
+        )
+        for (variant in variants) assertNull(variant.toString(), ScoresReportCodec.parse(report(listOf(variant)), scope, System.currentTimeMillis()))
+        assertNotNull(ScoresReportCodec.parse(report(listOf(tagged("alice", at, *RiskTags.IDS.toTypedArray()))), scope, System.currentTimeMillis()))
+    }
+    @Test fun anUpgradeFromVersion12KeepsScoreRowsAndAddsTags() {
+        val at = System.currentTimeMillis() - 5000
+        deliver(report(listOf(row("alice", 42.0, at))))
+        FamilyEvidence(ctx).use { db ->
+            val sql = db.writableDatabase
+            sql.execSQL("ALTER TABLE risk_scores RENAME TO risk_scores_new")
+            sql.execSQL("CREATE TABLE risk_scores(scope TEXT NOT NULL,label_index TEXT NOT NULL,label TEXT NOT NULL,result TEXT NOT NULL,scored_at INTEGER NOT NULL,first_reached_50 INTEGER,PRIMARY KEY(scope,label_index))")
+            sql.execSQL("INSERT INTO risk_scores SELECT scope,label_index,label,result,scored_at,first_reached_50 FROM risk_scores_new")
+            sql.execSQL("DROP TABLE risk_scores_new"); sql.version = 12
+        }
+        FamilyEvidence(ctx).use { assertEquals(13, it.readableDatabase.version) }
+        assertEquals(listOf("alice" to 42.0), scores().map { it.accountLabel to it.score })
+        deliver(report(listOf(tagged("alice", at + 1, "image_request"))))
+        assertEquals(setOf("image_request"), scores().single().tags)
     }
 }

@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -24,7 +25,7 @@ data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacy
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 12), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 13), java.io.Closeable {
     companion object {
         private val openLock=Any()
         private const val DAY=86_400_000L
@@ -101,6 +102,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         retentionSchema(db)
         riskSchema(db)
         sentLogSchema(db)
+        riskTagsSchema(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2)upgradeConversationSchema(db)
@@ -125,6 +127,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(oldVersion<10)riskSchema(db)   // 10: the risk_store(scope,stamp) index for the 14-day cleanup
         if(oldVersion<11)addColumn(db,"seen","stored_at","INTEGER")
         if(oldVersion<12)sentLogSchema(db)
+        if(oldVersion<13)riskTagsSchema(db)
         if(oldVersion<9) {
             // Before schema 9 a thread was keyed by account, label and kind and risk_unknown meant "counted, not stored".
             // From 9 a thread is keyed by its label alone and risk_unknown means "set aside as a group", so nothing carries over.
@@ -515,6 +518,10 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         db.execSQL("CREATE TABLE IF NOT EXISTS risk_state(scope TEXT PRIMARY KEY,policy_id TEXT,model TEXT NOT NULL,consent TEXT NOT NULL,paused INTEGER NOT NULL,paused_at INTEGER,last_run INTEGER,scored_count INTEGER NOT NULL,unknown_threads INTEGER NOT NULL,sent_at INTEGER NOT NULL,received_at INTEGER NOT NULL)")
         addColumn(db,"risk_state","active","INTEGER NOT NULL DEFAULT 0")
     }
+    private fun riskTagsSchema(db:SQLiteDatabase) {
+        addColumn(db,"risk_scores","tags","TEXT")
+        addColumn(db,"risk_results","tags","TEXT")
+    }
     private fun addColumn(db:SQLiteDatabase,table:String,column:String,definition:String) {
         val has=db.rawQuery("PRAGMA table_info($table)",null).use{c->var found=false;while(c.moveToNext())if(c.getString(1)==column)found=true;found}
         if(!has)db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
@@ -648,7 +655,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         buildList{while(c.moveToNext())add(RiskMessage(if(c.getString(1)=="outgoing")"child" else "other",RiskMessages.sanitize(open(scope,"risk_store",c.getString(0),"body",c.getString(2)))))}
     }.asReversed()
     /** Child: records one scoring result. False (nothing written) if the thread's messages are gone, e.g. after a wipe. */
-    fun saveRiskResult(scope:String,thread:String,seq:Long,score:Double?,reason:String?,now:Long):Boolean {
+    fun saveRiskResult(scope:String,thread:String,seq:Long,score:Double?,reason:String?,now:Long,tags:Set<String> = emptySet()):Boolean {
         require((score==null)==(reason!=null))
         val db=writableDatabase;db.beginTransaction()
         try {
@@ -664,7 +671,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             val highest=if(rescore && score!=null)db.rawQuery("SELECT MAX(score) FROM risk_results WHERE scope=? AND thread_index=?",arrayOf(scope,thread)).use{if(it.moveToFirst() && !it.isNull(0))it.getDouble(0) else null} else null
             if(rescore && score!=null && (highest==null || score>=highest))db.delete("risk_results","scope=? AND thread_index=?",arrayOf(scope,thread))
             val mark=if(rescore && score==null)-seq else seq
-            db.insertOrThrow("risk_results",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);if(score!=null)put("score",score) else putNull("score");if(reason!=null)put("reason",reason) else putNull("reason");put("scored_at",now)})
+            db.insertOrThrow("risk_results",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);if(score!=null)put("score",score) else putNull("score");if(reason!=null)put("reason",reason) else putNull("reason");put("scored_at",now)
+                if(tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_results",thread,"tags",JSONArray(tags.toList()).toString()))})
             db.execSQL("DELETE FROM risk_results WHERE scope=? AND thread_index=? AND scored_at<?",arrayOf(scope,thread,(now-RiskLimits.DAYS*DAY).toString()))
             db.insertWithOnConflict("risk_threads",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("label",seal(scope,"risk_threads",thread,"label",label));put("scored_seq",mark)},SQLiteDatabase.CONFLICT_IGNORE)
             db.execSQL("UPDATE risk_threads SET scored_seq=?,label=? WHERE scope=? AND thread_index=?",arrayOf(mark,seal(scope,"risk_threads",thread,"label",label),scope,thread))
@@ -675,8 +683,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     internal fun riskReportRows(scope:String,now:Long):List<RiskReportRow> {
         val cutoff=(now-RiskLimits.DAYS*DAY).toString()
         val byThread=linkedMapOf<String,MutableList<Triple<Double?,String?,Long>>>()
-        readableDatabase.rawQuery("SELECT thread_index,score,reason,scored_at FROM risk_results WHERE scope=? AND scored_at>=? ORDER BY thread_index,scored_at,seq",arrayOf(scope,cutoff)).use { c ->
-            while(c.moveToNext())byThread.getOrPut(c.getString(0)){mutableListOf()}.add(Triple(if(c.isNull(1))null else c.getDouble(1),c.getString(2),c.getLong(3)))
+        val tagsByThread=mutableMapOf<String,MutableSet<String>>()
+        readableDatabase.rawQuery("SELECT thread_index,score,reason,scored_at,tags FROM risk_results WHERE scope=? AND scored_at>=? ORDER BY thread_index,scored_at,seq",arrayOf(scope,cutoff)).use { c ->
+            while(c.moveToNext()) {
+                byThread.getOrPut(c.getString(0)){mutableListOf()}.add(Triple(if(c.isNull(1))null else c.getDouble(1),c.getString(2),c.getLong(3)))
+                if(!c.isNull(4))JSONArray(open(scope,"risk_results",c.getString(0),"tags",c.getString(4))).let{t->tagsByThread.getOrPut(c.getString(0)){mutableSetOf()}.addAll((0 until t.length()).map{t.getString(it)})}
+            }
         }
         return readableDatabase.rawQuery("SELECT thread_index,label,sent_sig FROM risk_threads WHERE scope=?",arrayOf(scope)).use { c ->
             buildList {
@@ -685,7 +697,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val best=results.mapNotNull{it.first}.maxOrNull();val latest=results.last()
                     val reason=if(best!=null)null else latest.second
                     val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third)
-                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2)))
+                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2),tags=tagsByThread[c.getString(0)].orEmpty()))
                 }
             }
         }.sortedBy{it.scoredAt}
@@ -725,7 +737,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 var first=old?.second ?: tomb?.second
                 if(row.score!=null && row.score>=50.0 && (first==null || first<row.scoredAt-RiskLimits.DAYS*DAY)){first=row.scoredAt;reached++}
                 val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).toString()
-                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",row.scoredAt);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")}
+                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",row.scoredAt);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
+                    if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)
             }
             // A bounded table: an authenticated but misbehaving child cannot grow the parent database without limit.
@@ -750,12 +763,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun scoresReportStored(scope:String,commandId:String):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_replay WHERE scope=? AND command_id=?",arrayOf(scope,commandId)).use{it.moveToFirst()}
     /** Parent: conversation scores for [scope], newest first, hiding rows older than the retention setting. */
     fun riskScores(scope:String,now:Long=System.currentTimeMillis()):List<RiskScoreRow> = readableDatabase.rawQuery(
-        "SELECT label_index,label,result,scored_at FROM risk_scores WHERE scope=? AND scored_at>? ORDER BY scored_at DESC,label_index",arrayOf(scope,(now-retentionDays(scope)*DAY).toString())).use { c ->
+        "SELECT label_index,label,result,scored_at,tags FROM risk_scores WHERE scope=? AND scored_at>? ORDER BY scored_at DESC,label_index",arrayOf(scope,(now-retentionDays(scope)*DAY).toString())).use { c ->
         buildList {
             while(c.moveToNext()) {
                 val key=c.getString(0);val result=JSONObject(open(scope,"risk_scores",key,"result",c.getString(2)))
                 add(RiskScoreRow(open(scope,"risk_scores",key,"label",c.getString(1)),if(result.isNull("score"))null else result.getDouble("score"),
-                    if(result.isNull("review_reason"))null else result.getString("review_reason"),c.getLong(3)))
+                    if(result.isNull("review_reason"))null else result.getString("review_reason"),c.getLong(3),
+                    if(c.isNull(4))emptySet() else JSONArray(open(scope,"risk_scores",key,"tags",c.getString(4))).let{t->(0 until t.length()).map{t.getString(it)}.toSet()}))
             }
         }
     }

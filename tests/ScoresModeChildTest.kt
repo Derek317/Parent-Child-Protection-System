@@ -882,7 +882,7 @@ class ScoresModeChildTest {
         }
         prefs.edit().remove("scores_report_due").commit()
         FamilyEvidence(ctx).use { db ->
-            assertEquals(12, db.readableDatabase.version)
+            assertEquals(13, db.readableDatabase.version)
             assertTrue("the schema 10 index", stampIndexed(db))
             assertEquals("v8 'counted, not stored' rows are not excluded groups", 0, count("risk_unknown")); assertEquals(0, count("risk_store")); assertEquals(0, count("risk_authors"))
             assertTrue("the parent is told at the next report", prefs.getBoolean("scores_report_due", false))
@@ -903,7 +903,7 @@ class ScoresModeChildTest {
         assertTrue(before.toString(), before.getValue("risk_store") > 0 && before.getValue("risk_unknown") > 0 && before.getValue("risk_authors") > 0)
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
         prefs.edit().remove("scores_report_due").commit()
-        FamilyEvidence(ctx).use { db -> assertEquals(12, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
+        FamilyEvidence(ctx).use { db -> assertEquals(13, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
         assertEquals("every risk row kept", before, tables.associateWith { count(it) })
         assertFalse("nothing to tell the parent", prefs.getBoolean("scores_report_due", false))
     }
@@ -914,7 +914,7 @@ class ScoresModeChildTest {
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
         // A 6.0 / 6.0.2 store: schema 9 without the index.
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
-        FamilyEvidence(ctx).use { db -> assertEquals(12, db.readableDatabase.version) }
+        FamilyEvidence(ctx).use { db -> assertEquals(13, db.readableDatabase.version) }
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
     }
     @Test fun agreementToOlderWordingIsAskedForAgainWithoutStoringOrForwardingText() {
@@ -1324,5 +1324,48 @@ class ScoresModeChildTest {
         FamilyEvidence(ctx).use { db -> db.writableDatabase.version = 8 }
         FamilyEvidence(ctx).use { db -> db.readableDatabase }
         assertFalse(prefs.contains("scores_last_scored")); assertFalse(prefs.contains("scores_last_review")); assertTrue(prefs.getBoolean("scores_report_due", false))
+    }
+
+    // ---------- content-free risk tags ----------
+    private fun lastRow() = reports().last().getJSONArray("conversations").getJSONObject(0)
+    @Test fun aChildSendsTagsOnlyToAParentThatSaidItAcceptsThem() {
+        activate(); capture(obs("send me a pic $secret", conversation = "stranger"))
+        runBatch()
+        assertFalse(lastRow().has("tags"))
+        assertEquals(setOf("image_request"), FamilyEvidence(ctx).use { it.riskReportRows(scope, System.currentTimeMillis()) }.single().tags)
+        assertEquals(emptySet<String>(), RiskReporter.reported(ctx).single().tags)
+
+        assertEquals(RelayConsumption.CONSUMED, receiveSigned(policyCommand(RiskLocal.policyId(ctx), true).put("accepts_tags", true)))
+        capture(obs("keep this between us $secret", conversation = "stranger")); runBatch()
+        assertEquals(listOf("secrecy", "image_request"), lastRow().getJSONArray("tags").let { a -> List(a.length()) { a.getString(it) } })
+        assertEquals(setOf("secrecy", "image_request"), RiskReporter.reported(ctx).single().tags)
+        assertNoPrivateText()
+
+        receiveSigned(policyCommand(RiskLocal.policyId(ctx), true))
+        capture(obs("hi again $secret", conversation = "stranger")); runBatch()
+        assertFalse(lastRow().has("tags"))
+    }
+    @Test fun aPolicyWhoseTagFlagIsNotABooleanIsRefused() {
+        receiveSigned(policyCommand(UUID.randomUUID().toString(), true).put("accepts_tags", "yes"))
+        assertFalse(RiskLocal.policyEnabled(ctx))
+    }
+    @Test fun anUpgradeFromVersion12KeepsChildResultsAndStoresTags() {
+        val now = System.currentTimeMillis()
+        FamilyEvidence(ctx).use { db ->
+            db.storeRiskMessage(scope, "m1", "k", "friend", "incoming", "x", now, 1, 1, now)
+            val thread = db.riskDueThreads(scope).single()
+            assertTrue(db.saveRiskResult(scope, thread.first, thread.second, 40.0, null, now))
+            val sql = db.writableDatabase
+            sql.execSQL("CREATE TABLE results_v12 AS SELECT seq,scope,thread_index,score,reason,scored_at FROM risk_results"); sql.execSQL("DROP TABLE risk_results"); sql.execSQL("ALTER TABLE results_v12 RENAME TO risk_results")
+            sql.version = 12
+        }
+        FamilyEvidence(ctx).use { db ->
+            assertEquals(13, db.readableDatabase.version)
+            assertEquals(listOf(40.0), db.riskReportRows(scope, now).map { it.score })
+            db.storeRiskMessage(scope, "m2", "k", "friend", "incoming", "y", now, 2, 2, now)
+            val thread = db.riskDueThreads(scope).single()
+            assertTrue(db.saveRiskResult(scope, thread.first, thread.second, 50.0, null, now + 1, setOf("meet_up")))
+            assertEquals(setOf("meet_up"), db.riskReportRows(scope, now + 1).single().tags)
+        }
     }
 }
