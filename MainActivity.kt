@@ -3525,7 +3525,7 @@ class MainActivity : Activity() {
         rootContainer = LinearLayout(this)
         setContentView(screenShell)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        handleDeepLinkIntent(intent)
+        handleDeepLinkIntent(if (savedInstanceState == null) intent else intent?.takeUnless { it.action == Intent.ACTION_SEND })
     }
     private fun restoreParentUiState(saved: Bundle?): Bundle? {
         val sealed=saved?.getString("encrypted_parent_ui_state") ?: return saved
@@ -3596,6 +3596,7 @@ class MainActivity : Activity() {
             if (GuardEngine.isChildMode(this)) { section = "overview"; if (activityVisible) renderUi() }
             return
         }
+        if (incoming?.action == Intent.ACTION_SEND) { handleSharedFile(incoming); return }
         val data = incoming?.data ?: return
         setIntent(Intent(incoming).apply { this.data = null })
         if (incoming.action != Intent.ACTION_VIEW || !data.scheme.equals("igguard", true) || !data.host.equals("pair", true)) return
@@ -3603,6 +3604,23 @@ class MainActivity : Activity() {
         GuardEngine.noteInviteLinkOnChild(this)
         showInviteRefused()
     }
+    private fun handleSharedFile(incoming: Intent) {
+        setIntent(Intent(Intent.ACTION_MAIN))
+        @Suppress("DEPRECATION") val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        if (!InstagramImport.allowed(this)) {
+            Toast.makeText(this, "只有子女手機選擇「手動上載」後，才能匯入檔案。 · Files can only be imported on the child phone after it chose manual upload.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val t = currentTheme()
+        showSheet("匯入這個檔案？ · Import this file?") { dialog ->
+            addView(label(sharedFileName(uri), 14f, t.textPrimary, bottomPad = 12))
+            addView(actionButton("匯入 · Import", t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
+            addView(actionButton("取消 · Cancel", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "share_import_cancel" })
+        }
+    }
+    private fun sharedFileName(uri: Uri): String = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (_: Exception) { null } ?: uri.lastPathSegment.orEmpty()
     /** Design 2.8: an invitation link or text never pairs this phone; the person is told to use the QR code instead. */
     private fun showInviteRefused() {
         val t = currentTheme()
