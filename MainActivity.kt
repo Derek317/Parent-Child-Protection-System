@@ -2559,67 +2559,64 @@ class IgNotificationListener : NotificationListenerService() {
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)
             ?: "").toString().trim()
 
-        var resolvedSender = ""
-        var resolvedMessage = ""
-        var resolvedTime = sbn.postTime
-
-        val msgBundles = getParcelableArrayCompat(extras, Notification.EXTRA_MESSAGES)
-        if (!msgBundles.isNullOrEmpty()) {
-            val latestBundle = msgBundles.lastOrNull() as? Bundle
-            if (latestBundle != null) {
-                resolvedMessage = latestBundle.getCharSequence("text")?.toString()?.trim() ?: ""
-                resolvedTime = latestBundle.getLong("time", sbn.postTime)
-                var bundleSender = latestBundle.getCharSequence("sender")?.toString()?.trim() ?: ""
+        val bundles = getParcelableArrayCompat(extras, Notification.EXTRA_MESSAGES)?.map { it as? Bundle }.orEmpty()
+        for (bundle in bundles.ifEmpty { listOf(null) }) {
+            var resolvedSender = ""
+            var resolvedMessage = ""
+            var resolvedTime = sbn.postTime
+            if (bundle != null) {
+                resolvedMessage = bundle.getCharSequence("text")?.toString()?.trim() ?: ""
+                resolvedTime = bundle.getLong("time", sbn.postTime)
+                var bundleSender = bundle.getCharSequence("sender")?.toString()?.trim() ?: ""
                 if (bundleSender.isEmpty() && Build.VERSION.SDK_INT >= 28) {
                     @Suppress("DEPRECATION")
-                    val person = latestBundle.getParcelable<Parcelable>("sender_person") as? Person
+                    val person = bundle.getParcelable<Parcelable>("sender_person") as? Person
                     bundleSender = person?.name?.toString()?.trim() ?: ""
                 }
 
                 if (bundleSender.isNotEmpty()) {
                     if (selfDisplayName.isNotEmpty() && bundleSender.equals(selfDisplayName, ignoreCase = true)) {
-                        return
+                        continue
                     }
                     resolvedSender = bundleSender
                 } else if (selfDisplayName.isNotEmpty()) {
-                    // In Android MessagingStyle, a null/empty sender on a message bundle means the message was sent by the local user (the child)!
-                    return
+                    continue
                 }
             }
+
+            if (resolvedMessage.isEmpty()) {
+                resolvedMessage = fallbackBody
+            }
+
+            if (resolvedSender.isEmpty()) {
+                val candidateHeader = cleanTitle.ifEmpty { convHeader }
+                if (selfDisplayName.isNotEmpty() && candidateHeader.equals(selfDisplayName, ignoreCase = true)) continue
+                resolvedSender = candidateHeader
+            }
+
+            if (resolvedMessage.isEmpty() || resolvedSender.isEmpty()) continue
+
+            val tsSig = "$resolvedSender|$resolvedTime|$resolvedMessage"
+            if (!GuardEngine.isNewNotificationMessageTimestamp(tsSig)) {
+                continue
+            }
+
+            if(GuardEngine.captureRelaySession(this)!=observationSession)return
+            val reason = GuardEngine.evaluateMessage(this, resolvedSender, resolvedMessage)
+            if (reason == null) {
+                GuardEngine.addCheckpointLog(this, "CP2-TRUSTED", "已略過信任對象、自己或狀態訊息")
+                continue
+            }
+
+            GuardEngine.sendAlertFromChild(
+                this,
+                reason = reason,
+                sender = resolvedSender,
+                text = resolvedMessage,
+                fromNotification = true,
+                expectedSession = observationSession
+            )
         }
-
-        if (resolvedMessage.isEmpty()) {
-            resolvedMessage = fallbackBody
-        }
-
-        if (resolvedSender.isEmpty()) {
-            val candidateHeader = cleanTitle.ifEmpty { convHeader }
-            if (selfDisplayName.isNotEmpty() && candidateHeader.equals(selfDisplayName, ignoreCase = true)) return
-            resolvedSender = candidateHeader
-        }
-
-        if (resolvedMessage.isEmpty() || resolvedSender.isEmpty()) return
-
-        val tsSig = "$resolvedSender|$resolvedTime|$resolvedMessage"
-        if (!GuardEngine.isNewNotificationMessageTimestamp(tsSig)) {
-            return
-        }
-
-        if(GuardEngine.captureRelaySession(this)!=observationSession)return
-        val reason = GuardEngine.evaluateMessage(this, resolvedSender, resolvedMessage)
-        if (reason == null) {
-            GuardEngine.addCheckpointLog(this, "CP2-TRUSTED", "已略過信任對象、自己或狀態訊息")
-            return
-        }
-
-        GuardEngine.sendAlertFromChild(
-            this,
-            reason = reason,
-            sender = resolvedSender,
-            text = resolvedMessage,
-            fromNotification = true,
-            expectedSession = observationSession
-        )
     }
 
     private fun captureFullNotification(sbn:StatusBarNotification,extras:Bundle,observationSession:Triple<String,String,Int>) {
