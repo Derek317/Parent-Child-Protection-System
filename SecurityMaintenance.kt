@@ -15,6 +15,7 @@ object ArchiveMaintenance {
     private const val JOB_ID=0x49474752
     /** Second schedule of the same job class, for a child phone: heartbeat and relay poll that need neither Notification access nor Accessibility. */
     const val HEARTBEAT_ID=JOB_ID+1
+    const val PARENT_POLL_ID=JOB_ID+2
 
     /** shortcut: the poll only starts the relay connection and the job ends, so a parent change may wait for the next 15-minute run; upgrade if that proves too slow. */
     fun backgroundTick(ctx:Context) {
@@ -25,9 +26,16 @@ object ArchiveMaintenance {
         GuardEngine.pollChannelOnce(ctx,since="all")
     }
 
+    fun scheduleParentPoll(ctx:Context) {
+        val app=ctx.applicationContext
+        val poll=JobInfo.Builder(PARENT_POLL_ID,ComponentName(app,ArchiveMaintenanceJob::class.java)).setPeriodic(15*60_000L).setPersisted(true).build()
+        if(app.getSystemService(JobScheduler::class.java)?.schedule(poll)!=JobScheduler.RESULT_SUCCESS)Log.w("IGGuard","Android refused parent relay poll scheduling")
+    }
+
     fun schedule(ctx:Context) {
         val app=ctx.applicationContext
         val scheduler=app.getSystemService(JobScheduler::class.java) ?: return
+        if(!GuardEngine.isParentMode(app))scheduler.cancel(PARENT_POLL_ID)
         if(!GuardEngine.isChildMode(app))scheduler.cancel(HEARTBEAT_ID)
         else if(scheduler.getPendingJob(HEARTBEAT_ID)==null) {
             val tick=JobInfo.Builder(HEARTBEAT_ID,ComponentName(app,ArchiveMaintenanceJob::class.java))
@@ -70,6 +78,7 @@ class ArchiveMaintenanceJob : JobService() {
         val worker=Thread({
             val retry=try {
                 if(params.jobId==ArchiveMaintenance.HEARTBEAT_ID)ArchiveMaintenance.backgroundTick(applicationContext)
+                else if(params.jobId==ArchiveMaintenance.PARENT_POLL_ID)ParentAlertService.pollRelay(applicationContext)
                 else { ArchiveMaintenance.pruneAll(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
                 false
             } catch(_:Exception){true}

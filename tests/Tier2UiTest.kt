@@ -221,8 +221,7 @@ class Tier2UiTest {
         try {
             assertBranded(shadowOf(service).lastForegroundNotification, "parent connection")
             assertEquals("ig_guard_monitor", shadowOf(service).lastForegroundNotification.channelId)
-            val fire = ParentAlertService::class.java.getDeclaredMethod("fireNativeParentNotification", org.json.JSONObject::class.java).apply { isAccessible = true }
-            fire.invoke(service, org.json.JSONObject().put("type", "alert").put("event_id", "e1").put("reason", "sexual_or_grooming_content").put("sender", "test_account_a").put("text", "Synthetic").put("ts_ms", System.currentTimeMillis()))
+            with(ParentAlertService) { service.fireNativeParentNotification(org.json.JSONObject().put("type", "alert").put("event_id", "e1").put("reason", "sexual_or_grooming_content").put("sender", "test_account_a").put("text", "Synthetic").put("ts_ms", System.currentTimeMillis())) }
             val alert = nm.allNotifications.single { it.channelId == "ig_guard_alerts" }
             assertBranded(alert, "parent alert"); assertBranded(alert.publicVersion, "parent alert public version")
             assertEquals(android.app.Notification.VISIBILITY_PRIVATE, alert.visibility); assertEquals("ig_guard_alerts", alert.channelId)

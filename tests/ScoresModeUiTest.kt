@@ -325,7 +325,7 @@ class ScoresParentUiTest {
     @Test fun theServiceBuildsTheScoresNotificationWithTheScoresLink() {
         val service = Robolectric.buildService(ParentAlertService::class.java).get()
         val alert = JSONObject().put("type", "alert").put("reason", "scores_threshold").put("event_id", "scores:" + UUID.randomUUID()).put("sender", "").put("text", "").put("ts_ms", System.currentTimeMillis())
-        ParentAlertService::class.java.getDeclaredMethod("fireNativeParentNotification", JSONObject::class.java).apply { isAccessible = true }.invoke(service, alert)
+        with(ParentAlertService) { service.fireNativeParentNotification(alert) }
         val posted = shadowOf(ctx.getSystemService(android.app.NotificationManager::class.java)).allNotifications.single()
         val intent = shadowOf(posted.contentIntent).savedIntent
         assertTrue(ScoresLink.isScoresLink(intent, scope))
