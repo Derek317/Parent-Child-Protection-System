@@ -2473,8 +2473,10 @@ object GuardEngine {
 
 // 1. CHILD ONLY: Intercepts Instagram DM notifications, auto-detects Child IG ID, ignores Child's own outgoing replies, and forwards stranger/grooming alerts to Parent
 class IgNotificationListener : NotificationListenerService() {
+    private companion object { const val STALE_MESSAGE_MS = 5 * 60_000L }
 
     private val heartbeatHandler = Handler(Looper.getMainLooper())
+    private var connectedAtMs = 0L
     private val periodicCheckRunnable = object : Runnable {
         override fun run() {
             if (GuardEngine.isChildMode(this@IgNotificationListener)) {
@@ -2493,6 +2495,7 @@ class IgNotificationListener : NotificationListenerService() {
             requestUnbind()
             return
         }
+        connectedAtMs = GuardEngine.wallClock()
         GuardEngine.cpNotifConnected = true
         GuardEngine.retryPendingAlerts(applicationContext,force=true)
         GuardEngine.refreshMonitoringDisclosure(this)
@@ -2560,7 +2563,8 @@ class IgNotificationListener : NotificationListenerService() {
             ?: "").toString().trim()
 
         val bundles = getParcelableArrayCompat(extras, Notification.EXTRA_MESSAGES)?.map { it as? Bundle }.orEmpty()
-        for (bundle in bundles.ifEmpty { listOf(null) }) {
+        for ((index, bundle) in bundles.ifEmpty { listOf(null) }.withIndex()) {
+            if (index < bundles.lastIndex && bundle != null && bundle.containsKey("time") && bundle.getLong("time") < connectedAtMs - STALE_MESSAGE_MS) continue
             var resolvedSender = ""
             var resolvedMessage = ""
             var resolvedTime = sbn.postTime

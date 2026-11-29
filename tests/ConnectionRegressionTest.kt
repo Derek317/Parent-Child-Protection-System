@@ -41,10 +41,10 @@ class ConnectionRegressionTest {
         })
     }
     @After fun cleanup(){ProxySelector.setDefault(original)}
-    private fun posted(sender:String="outsider",title:String="Alex Chan",conversation:String="outsider",pkg:String="com.instagram.android",messages:List<String> = listOf("hello from the other person")):StatusBarNotification {
+    private fun posted(sender:String="outsider",title:String="Alex Chan",conversation:String="outsider",pkg:String="com.instagram.android",messages:List<String> = listOf("hello from the other person"),times:List<Long>? = null):StatusBarNotification {
         val style=Notification.MessagingStyle(Person.Builder().setName("You").build())
         val at=System.currentTimeMillis()
-        messages.forEachIndexed{i,text->style.addMessage(text,at-(messages.size-i)*1000L,Person.Builder().setName(sender).build())}
+        messages.forEachIndexed{i,text->style.addMessage(text,times?.get(i)?:(at-(messages.size-i)*1000L),Person.Builder().setName(sender).build())}
         val n=Notification.Builder(ctx,"test").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setStyle(style).build()
         n.extras.putCharSequence(Notification.EXTRA_TITLE,title)
         n.extras.putCharSequence(Notification.EXTRA_CONVERSATION_TITLE,conversation)
@@ -82,6 +82,17 @@ class ConnectionRegressionTest {
             assertTrue(alerts.toString(),"sexual_or_grooming_content" in alerts)
             c.get().onNotificationPosted(n)
             assertEquals("The same messages posted again are already handled",alerts.size,queued().count{it.optString("sender")=="outsider"})
+        }finally{c.destroy()}
+    }
+    @Test fun messagesOlderThanTheListenerConnectionAreNotJudgedAgainButTheNewestIs(){
+        val c=Robolectric.buildService(IgNotificationListener::class.java).create()
+        try {
+            c.get().onListenerConnected()
+            val now=System.currentTimeMillis()
+            c.get().onNotificationPosted(posted(sender="stale",messages=listOf("send me a pic","hi"),times=listOf(now-3_600_000L,now)))
+            assertFalse("a message from before the connection was handled earlier",queued().any{it.optString("sender")=="stale" && it.optString("reason")=="sexual_or_grooming_content"})
+            c.get().onNotificationPosted(posted(sender="fresh",messages=listOf("send me a pic","hi"),times=listOf(now-60_000L,now)))
+            assertTrue(queued().any{it.optString("sender")=="fresh" && it.optString("reason")=="sexual_or_grooming_content"})
         }finally{c.destroy()}
     }
     @Test fun oldUnverifiedAutoDetectedIdentityDoesNotKeepSuppressingPeerAfterUpgrade(){
