@@ -329,12 +329,15 @@ internal object ScoresUi {
     const val METHOD_CHANGE_POINTS = "子女要在自己的手機上再次同意；在此之前維持原來的收集方式，你不能代替子女同意。子女同意後，手機上為分析儲存的訊息會被刪除。\nYour child must agree again on their own phone. Until then the earlier method stays in effect, and you cannot agree for them. When they agree, the messages stored for analysis on their phone are deleted."
     const val METHOD_SEND = "確認並送出 / Confirm and send"
     const val METHOD_FAILED = "未能更改收集方式，設定沒有改變。請稍後重試。"
+    const val PLAY_EDITION = "這個版本只使用子女自己從 Instagram 匯出的資料，不會讀取子女手機上的 Instagram 通知或畫面。開啟 AI 風險分析後，子女可以在自己的手機匯入資料，你只會收到風險分數。\nThis edition works with your teen's own Instagram export and never reads Instagram notifications or screens on their phone. Turn on AI risk analysis so your teen can import their export on their phone; you receive risk scores only."
+    const val PLAY_EDITION_TURN_ON = "開啟 AI 風險分析 / Turn on AI risk analysis"
     fun methodLine(method: String) = "收集方式：${methodName(method)}\nMethod: ${if (method == ScoresMethod.UPLOAD) "Manual upload" else "Automatic capture"}"
 }
 
 /** Child-side wording, bilingual in the style of the first-launch consent page. */
 internal object ScoresChildCopy {
     const val PARENT_VIEW_OPEN = "家長看到甚麼 · What my parent sees"
+    const val PLAY_EDITION = "這個版本只使用你自己從 Instagram 匯出的資料，不會讀取 Instagram 的通知或畫面。家長開啟 AI 風險分析並得到你同意後，你可以匯入自己的資料，家長只會收到風險分數。\nThis edition works with your own Instagram export and never reads Instagram notifications or screens. Once your parent turns on AI risk analysis and you agree, you can import your export; your parent receives risk scores only."
     const val PARENT_VIEW_NOTE = "家長會收到這些分數和帳戶名稱，不會收到訊息文字。\nYour parent receives these scores and account names, never message text."
     const val PARENT_VIEW_EMPTY = "尚未向家長傳送任何分數。\nNo scores have been sent to your parent yet."
     const val PARENT_VIEW_LIST = "最近傳送給家長的分數\nScores last sent to your parent"

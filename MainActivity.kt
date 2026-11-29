@@ -197,6 +197,7 @@ object GuardEngine {
     @Volatile internal var beforeDeliveryWorkerEndsForTest: (() -> Unit)? = null
     /** A QR-join password check runs off the main thread; set and cleared on it, so the UI-thread checks refuse meanwhile and every attempt stays in order. */
     internal val passwordCheckRunning = AtomicBoolean(false)
+    @Volatile internal var captureServicesAvailable: Boolean = BuildConfig.CAPTURE_SERVICES
     private data class DeliveryCallback(val origin:Triple<String,String,Int>,val complete:(Boolean,String)->Unit)
     private val deliveryCallbacks = java.util.concurrent.ConcurrentHashMap<Pair<String,String>, DeliveryCallback>()
     private var relayGeneration = 0
@@ -267,7 +268,7 @@ object GuardEngine {
     fun outgoingCaptureAllowed(ctx: Context) = prefs(ctx).getBoolean("capture_outgoing", true)
     fun trustedContextAllowed(ctx: Context) = prefs(ctx).getBoolean("capture_trusted_context", true)
     fun captureObservationAllowed(ctx: Context, observation: CapturedText, trusted: Boolean, flagged: Boolean): Boolean {
-        if(!collectionAllowed(ctx) || observation.source == "comment_story_draft") return false
+        if(!captureServicesAvailable || !collectionAllowed(ctx) || observation.source == "comment_story_draft") return false
         if(observation.direction == "outgoing" && !outgoingCaptureAllowed(ctx)) return false
         if(trusted && !trustedContextAllowed(ctx) && !ConversationCapture.actionable(ConversationCapture.record(observation,System.currentTimeMillis(),trusted,flagged))) return false
         return true
@@ -474,7 +475,7 @@ object GuardEngine {
 
         val statusSummary = "裝置 ${Build.MODEL} Convoy 運作中（通知讀取：${if (notifOn) "已開啟" else "已關閉"} · 畫面保護：${if (accOn) "已開啟" else "選用"}）· 下次回報約 ${nextMins} 分鐘後（時間隨機）" + (if (capturePausedByNotice(ctx)) NOTICE_OFF_MARK else "") + if (RiskLocal.captureHeld(ctx)) CAPTURE_HELD_MARK else ""
         // Under manual upload the teen may switch notification access off, which is then no tampering. A held capture is not that: access is expected to stay on.
-        val reason = if (notifOn || RiskLocal.uploadMethodOn(ctx)) "heartbeat_ok" else "tamper_attempt"
+        val reason = if (notifOn || !captureServicesAvailable || RiskLocal.uploadMethodOn(ctx)) "heartbeat_ok" else "tamper_attempt"
 
         // A QR-paired child reports, inside the signed heartbeat, how its records wait for a parent receipt (DeliveryHealth).
         // A 5.2-paired child sends the 5.2 heartbeat unchanged.
@@ -1114,7 +1115,7 @@ object GuardEngine {
         // Preserve existing Android grants while the independent consent gate blocks all events.
         val state = if (getRole(ctx) == "child") PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        for (service in listOf(IgNotificationListener::class.java, IgAccessibilityService::class.java)) {
+        for (service in if (captureServicesAvailable) listOf(IgNotificationListener::class.java, IgAccessibilityService::class.java) else emptyList()) {
             val name = ComponentName(ctx, service)
             if (ctx.packageManager.getComponentEnabledSetting(name) != state) {
                 ctx.packageManager.setComponentEnabledSetting(name, state, PackageManager.DONT_KILL_APP)
@@ -1140,11 +1141,11 @@ object GuardEngine {
         manager.createNotificationChannel(NotificationChannel("child_disclosure", "子女模式監察提示", NotificationManager.IMPORTANCE_LOW))
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val open = PendingIntent.getActivity(ctx, 7001, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val active = collectionAllowed(ctx) && (isNotificationListenerEnabledStatic(ctx) || isAccessibilityEnabledStatic(ctx))
+        val active = collectionAllowed(ctx) && (!captureServicesAvailable || isNotificationListenerEnabledStatic(ctx) || isAccessibilityEnabledStatic(ctx))
         val notification = Notification.Builder(ctx, "child_disclosure")
             .setSmallIcon(notificationIcon(ctx)).setColor(NOTIFICATION_COLOR)
             .setContentTitle(if (!collectionAllowed(ctx)) "Convoy · 擷取及傳送已停止" else if (active) "Convoy · 子女監察模式" else "Convoy · 子女模式等待設定")
-            .setContentText(if(!collectionAllowed(ctx))"不擷取新內容，也不傳送待傳記錄。" else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else "IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。"))
+            .setContentText(if(!collectionAllowed(ctx))"不擷取新內容，也不傳送待傳記錄。" else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else if(!captureServicesAvailable)ScoresChildCopy.PLAY_EDITION else "IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。"))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
         try { manager.notify(7001, notification) } catch (_: SecurityException) { /* Permission changed while posting. */ }
     }
@@ -1480,7 +1481,7 @@ object GuardEngine {
     fun hasSecureParentCommands(ctx: Context): Boolean = FamilySecurity.validPublicKey(prefs(ctx).getString("parent_command_public_key", "") ?: "")
 
     fun pendingCapturePolicy(ctx:Context):String = prefs(ctx).getString("capture_policy_id","") ?: ""
-    fun fullCaptureEnabled(ctx:Context):Boolean = isChildMode(ctx) && collectionAllowed(ctx) && hasSecureParentCommands(ctx) &&
+    fun fullCaptureEnabled(ctx:Context):Boolean = captureServicesAvailable && isChildMode(ctx) && collectionAllowed(ctx) && hasSecureParentCommands(ctx) &&
         pendingCapturePolicy(ctx).isNotEmpty() && prefs(ctx).getString("capture_local_ack_id","")==pendingCapturePolicy(ctx)
     fun parentFullCaptureConfirmed(ctx:Context):Boolean = isParentMode(ctx) && pendingCapturePolicy(ctx).isNotEmpty() &&
         prefs(ctx).getString("capture_child_ack_id","")==pendingCapturePolicy(ctx)
@@ -2543,7 +2544,7 @@ class IgNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (!GuardEngine.isChildMode(this)) return
         if (sbn?.packageName != GuardEngine.INSTAGRAM_PKG) return
-        if(!GuardEngine.collectionAllowed(this))return
+        if(!GuardEngine.captureServicesAvailable || !GuardEngine.collectionAllowed(this))return
         val observationSession=GuardEngine.captureRelaySession(this)
         GuardEngine.checkAndSendChildHeartbeatIfDue(this)
         if(!GuardEngine.monitoringNoticeAllowed(this))return
@@ -2749,7 +2750,7 @@ class IgAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!GuardEngine.isChildMode(this)) return
-        if(!GuardEngine.collectionAllowed(this))return
+        if(!GuardEngine.captureServicesAvailable || !GuardEngine.collectionAllowed(this))return
         val observationSession=GuardEngine.captureRelaySession(this)
 
         val fullCapture=GuardEngine.fullCaptureEnabled(this)
@@ -4039,6 +4040,14 @@ class MainActivity : Activity() {
         if (!connected && trust == GuardEngine.ChildTrust.NO_CHILD) card.addView(textAction("加入子女 · Add a child") { startParentPairing() })
         rootContainer.addView(card)
         renderChildTrust(trust, t)
+        if (!GuardEngine.captureServicesAvailable && (trust == GuardEngine.ChildTrust.VERIFIED || trust == GuardEngine.ChildTrust.NOT_VERIFIED) && GuardEngine.scoresModePolicy(this)?.enabled != true)
+            rootContainer.addView(noticeCard(t, cardTag = "play_edition_card").apply {
+                addView(label(ScoresUi.PLAY_EDITION, 14f, t.textPrimary, bottomPad = 4))
+                addView(textAction(ScoresUi.PLAY_EDITION_TURN_ON) {
+                    val state = try { FamilyEvidence(this@MainActivity).use { it.scoresModeState(GuardEngine.getChannelTopic(this@MainActivity)) } } catch (_: Exception) { null }
+                    if (ScoresUi.canEnable(state)) showScoresOnPage(t) else navigateTo("family")
+                }.apply { tag = "play_edition_turn_on" })
+            })
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             rootContainer.addView(textAction("尚未授權系統通知 · 前往設定") { navigateTo("settings") })
         }
@@ -4588,7 +4597,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(0,0,if(key=="device")0 else dp(8),0)})
             }
             rootContainer.addView(tabs)
-            rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))"雙向擷取已確認 · 查看範圍" else "雙向擷取尚未確認 · 前往設定"){showFullCaptureSetup(t)})
+            if(GuardEngine.captureServicesAvailable)rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))"雙向擷取已確認 · 查看範圍" else "雙向擷取尚未確認 · 前往設定"){showFullCaptureSetup(t)})
         }
         if(inConversation)rootContainer.addView(textAction("排序與擷取說明") {
             showSheet("排序與擷取說明") { dialog ->
@@ -4878,10 +4887,13 @@ class MainActivity : Activity() {
         val notification = GuardEngine.isNotificationListenerEnabledStatic(this) && GuardEngine.cpNotifConnected
         val screen = GuardEngine.isAccessibilityEnabledStatic(this) && GuardEngine.cpAccConnected
         val card = makeCard(t)
-        val noRead = RiskLocal.uploadOnly(this)
+        val noRead = RiskLocal.uploadOnly(this) || !GuardEngine.captureServicesAvailable
         card.addView(label(if (noRead) (if (RiskLocal.captureHeld(this)) "擷取已停止，等你決定" else "手動上載 · 不讀取 Instagram") else if (notification && screen) "你的保護已準備好" else "完成設定，讓保護正常運作。", 16f, t.textPrimary, true, bottomPad = 8))
         card.addView(label(if (noRead) "本 App 不讀取 Instagram 的通知或畫面，所以不需要通知或畫面權限。" else if (notification && screen) "通知及畫面保護已連接。" else "通知讀取保護背景訊息；畫面保護處理對話、留言回覆及防靜音。", 14f, t.textSecondary))
         rootContainer.addView(card)
+        if (!GuardEngine.captureServicesAvailable && !RiskLocal.policyEnabled(this)) rootContainer.addView(noticeCard(t, cardTag = "play_edition_card").apply {
+            addView(label(ScoresChildCopy.PLAY_EDITION, 14f, t.textPrimary))
+        })
         renderScoresChildBlocks(t)
         if (GuardEngine.cpChildKeyRefused) {
             rootContainer.addView(stateNote(Note.ERROR, "需要重新配對：中繼站未接受此手機的配對金鑰。請在家長手機選擇「加入子女」，再掃描 QR 碼。\nPair again: the relay did not accept this phone's pairing key.", t, cardTag = "child_key_refused"))
@@ -4892,7 +4904,7 @@ class MainActivity : Activity() {
             addView(textAction("掃描 QR 碼 · Scan QR code") { showChildPairingSheet() })
         })
         rootContainer.addView(label(childDisclaimerText(),13f,t.textSecondary,bottomPad=14))
-        rootContainer.addView(row("chat-circle","雙向對話記錄",childCaptureStatus(),t){showFullCaptureNotice(t)})
+        if(GuardEngine.captureServicesAvailable)rootContainer.addView(row("chat-circle","雙向對話記錄",childCaptureStatus(),t){showFullCaptureNotice(t)})
         rootContainer.addView(row("shield-check","擷取範圍與停止",if(GuardEngine.collectionAllowed(this))"選擇範圍、停止新擷取與待傳送。" else "擷取及待傳送已停止。",t){showCapturePrivacy(t)})
         rootContainer.addView(actionButton("查看保護狀態", t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("permissions") })
         rootContainer.addView(row("info", TeenHelp.TITLE, TeenHelp.ROW, t) { navigateTo("help") }.apply { getChildAt(0).tag = "help_overview_row" })
@@ -4944,7 +4956,7 @@ class MainActivity : Activity() {
         lastCapturePrompt=id;showFullCaptureNotice(currentTheme())
     }
     private fun showFullCaptureNotice(t:ThemeColors) {
-        if(!GuardEngine.isChildMode(this))return
+        if(!GuardEngine.isChildMode(this) || !GuardEngine.captureServicesAvailable)return
         val policy=GuardEngine.pendingCapturePolicy(this)
         showSheet("了解新的對話擷取範圍") { dialog ->
             if(policy.isEmpty())addView(label("目前只擷取傳入警報，不會記錄子女傳出的 DM。\n\n1. 家長手機：提醒 → 對話記錄 → 雙向擷取尚未確認 → 傳送雙向擷取設定。\n2. 保持兩部手機連線，在此重新接收設定。\n3. 子女手機閱讀後，點按「我已了解，啟用雙向擷取」。\n\n未收到時，請家長再次傳送，並在連接與診斷檢查加密通道。",13f,t.textSecondary,bottomPad=12))
@@ -4973,15 +4985,15 @@ class MainActivity : Activity() {
         backLink()
         heading("每個設定，都說清楚。", "了解每項權限的用途，再前往 Android 設定確認。", t)
         rootContainer.addView(label(childDisclaimerText(),13f,t.textSecondary,bottomPad=14))
-        rootContainer.addView(row("chat-circle","雙向對話記錄",childCaptureStatus(),t){showFullCaptureNotice(t)}.apply{getChildAt(0).tag="full_capture_setup"})
+        if(GuardEngine.captureServicesAvailable)rootContainer.addView(row("chat-circle","雙向對話記錄",childCaptureStatus(),t){showFullCaptureNotice(t)}.apply{getChildAt(0).tag="full_capture_setup"})
         renderModelImport(t)
         if (!GuardEngine.hasSecureParentCommands(this)) rootContainer.addView(stateNote(Note.WARNING, "需要更新家庭配對：現有監察仍會運作。新版家長指令與臨時碼需要家長傳送新邀請；請先更新兩部手機，並以新主密碼重新建立家庭。", t))
         val notification = GuardEngine.isNotificationListenerEnabledStatic(this)
         val screen = GuardEngine.isAccessibilityEnabledStatic(this)
-        rootContainer.addView(row("bell-simple", "Instagram 通知", if (notification) { if (GuardEngine.cpNotifConnected) "已授權 · 已連接" else "已授權 · 等待連接" } else "未開啟。讀取 IG 通知並加密傳送警報。", t) { openDirectNotificationToggle() })
-        rootContainer.addView(row("shield-check", "進階畫面保護", if (screen) { if (GuardEngine.cpAccConnected) "已授權 · 已連接" else "已授權 · 等待連接" } else "未開啟。讀取已顯示的 DM，辨識高危對話。", t) { openAccessibilityToggle() })
+        if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("bell-simple", "Instagram 通知", if (notification) { if (GuardEngine.cpNotifConnected) "已授權 · 已連接" else "已授權 · 等待連接" } else "未開啟。讀取 IG 通知並加密傳送警報。", t) { openDirectNotificationToggle() })
+        if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("shield-check", "進階畫面保護", if (screen) { if (GuardEngine.cpAccConnected) "已授權 · 已連接" else "已授權 · 等待連接" } else "未開啟。讀取已顯示的 DM，辨識高危對話。", t) { openAccessibilityToggle() })
         rootContainer.addView(row("info", "監察狀態通知", if (GuardEngine.capturePausedByNotice(this)) GuardEngine.NOTICE_OFF_STATUS else "持續顯示子女保護模式，與通知讀取是不同權限。", t) { requestAppNotifications() })
-        if ((!notification || !screen) && Build.VERSION.SDK_INT >= 33) {
+        if (GuardEngine.captureServicesAvailable && (!notification || !screen) && Build.VERSION.SDK_INT >= 33) {
             val card = makeCard(t, true)
             card.addView(label("設定開關變灰了？", 16f, t.textPrimary, true, bottomPad = 8))
             card.addView(label("部分裝置需要先嘗試開啟權限，才會顯示受限設定選項。", 14f, t.textSecondary))
@@ -5438,7 +5450,7 @@ class MainActivity : Activity() {
             val method = policy!!.method
             rootContainer.addView(label(ScoresUi.methodLine(method), 13f, t.textSecondary, bottomPad = 4).apply { tag = "scores_method_line" })
             if (method == ScoresMethod.UPLOAD) rootContainer.addView(label(ScoresUi.METHOD_UPLOAD_BODY, 13f, t.textSecondary, bottomPad = 4).apply { tag = "scores_method_note" })
-            rootContainer.addView(textAction(ScoresUi.METHOD_CHANGE) { showScoresMethodChange(t, method) }.apply { tag = "scores_method_change" })
+            if (GuardEngine.captureServicesAvailable) rootContainer.addView(textAction(ScoresUi.METHOD_CHANGE) { showScoresMethodChange(t, method) }.apply { tag = "scores_method_change" })
         }
         rootContainer.addView(textAction("查看對話風險分數") { navigateTo("scores") })
     }
@@ -5470,7 +5482,7 @@ class MainActivity : Activity() {
         fun draw() {
             choice.removeAllViews()
             choice.addView(label(ScoresUi.METHOD_TITLE, 15f, t.textPrimary, true, bottomPad = 6))
-            for (m in listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE)) {
+            for (m in if (GuardEngine.captureServicesAvailable) listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE) else listOf(ScoresMethod.UPLOAD)) {
                 val selected = m == method
                 choice.addView(choiceButton(ScoresUi.chooserLabel(m), selected, t) {
                     method = m; acked = false; draw()
@@ -6025,7 +6037,7 @@ class MainActivity : Activity() {
     }
 
     private fun showAccessExplanation(accessibility: Boolean) {
-        if (!GuardEngine.isChildMode(this)) return
+        if (!GuardEngine.isChildMode(this) || !GuardEngine.captureServicesAvailable) return
         val purpose = if (accessibility)
             "讀取 Instagram 畫面上顯示的對話文字，以偵測高危對話。此功能需要無障礙存取；銀行 App 可能因此提示風險。"
         else "讀取 Instagram 通知，將警報加密傳送到家長手機。Android 授予的是通知存取權；本 App 只處理 Instagram。"
