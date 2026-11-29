@@ -219,3 +219,29 @@ class PlayEditionParentTest {
         } finally { c.pause().stop().destroy() }
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class PlayEditionPairingTest {
+    private val ctx: Application get() = RuntimeEnvironment.getApplication()
+
+    @Before fun reset() {
+        LocalVault.preferences(ctx).edit().clear().commit(); ctx.deleteDatabase("family_evidence.db")
+        TestKeyStore.privateKeys.clear(); TestKeyStore.certificates.clear()
+        GuardEngine.captureServicesAvailable = false
+    }
+    @After fun cleanup() { GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES }
+
+    @Test fun completingAQrPairingQueuesTheSignedPairingVerifiedRecordWithoutNotificationAccess() {
+        QrPairing.pairChild(ctx)
+        assertFalse(GuardEngine.isNotificationListenerEnabledStatic(ctx))
+        val token = GuardEngine.getOrCreateFamilyToken(ctx)
+        val parts = FamilyEvidence(ctx).use { it.due(GuardEngine.getChannelTopic(ctx), Long.MAX_VALUE) }.groupBy { it.id.substringBeforeLast(':') }.values.map { group ->
+            val decoded = group.map { GuardEngine.decryptPayload(token, it.wire)!! }
+            if (decoded.size == 1 && decoded[0].optString("type") != "alert_fragment") decoded[0]
+            else JSONObject(String(decoded.sortedBy { it.getInt("part") }.flatMap { android.util.Base64.decode(it.getString("data"), android.util.Base64.NO_WRAP).toList() }.toByteArray(), Charsets.UTF_8))
+        }
+        val signed = parts.filter { it.has("child_signed") }.map { JSONObject(it.getString("child_signed")) }
+        assertEquals(1, signed.count { it.optString("reason") == "pairing_verified" })
+    }
+}
