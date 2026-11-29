@@ -3661,7 +3661,7 @@ class MainActivity : Activity() {
     private fun navigateTo(destination: String) {
         val role = GuardEngine.getRole(this)
         val permitted = if (role == "parent") setOf("role", "overview", "alerts", "family", "settings", "scores")
-            else if (role == "child") setOf("role", "overview", "permissions", "unlock", "settings", "scores_consent", "scores_change")
+            else if (role == "child") setOf("role", "overview", "permissions", "unlock", "settings", "scores_consent", "scores_change", "parent_view")
             else setOf("role", "parent_setup", "child_setup", "settings")
         if (destination !in permitted) return
         section = destination
@@ -3784,7 +3784,7 @@ class MainActivity : Activity() {
             section == "child_setup" && role == "unconfigured" -> renderChildSetup(t)
             section == "settings" -> renderSettings(t)
             role == "parent" -> when(section) { "alerts" -> renderParentAlerts(t); "family" -> renderParentFamily(t); "scores" -> renderParentScores(t); else -> renderParentOverview(t) }
-            role == "child" -> when(section) { "permissions" -> renderChildPermissions(t); "unlock" -> renderChildUnlock(t); "scores_consent" -> renderScoresConsent(t); "scores_change" -> renderScoresChange(t); else -> renderChildOverview(t) }
+            role == "child" -> when(section) { "permissions" -> renderChildPermissions(t); "unlock" -> renderChildUnlock(t); "scores_consent" -> renderScoresConsent(t); "scores_change" -> renderScoresChange(t); "parent_view" -> renderParentView(t); else -> renderChildOverview(t) }
             else -> renderRoleChoice(t)
         }
         if (sameSection && focusHint != null) {
@@ -3834,7 +3834,7 @@ class MainActivity : Activity() {
         val destinations = if (role == "parent") listOf(Triple("overview", "house", "總覽"), Triple("alerts", "bell-simple", "提醒"), Triple("family", "users-three", "家庭"), Triple("settings", "gear-six", "設定"))
             else listOf(Triple("overview", "house", "總覽"), Triple("permissions", "shield", "權限"), Triple("unlock", "key", "解鎖"), Triple("settings", "gear-six", "設定"))
         for ((destination, glyph, title) in destinations) {
-            val selected = section == destination || (destination == "overview" && section in setOf("scores", "scores_consent", "scores_change"))
+            val selected = section == destination || (destination == "overview" && section in setOf("scores", "scores_consent", "scores_change", "parent_view"))
             val tab = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; minimumHeight = dp(56)
                 background = ripple(TRANSPARENT_FILL, 10, t = if (selected) t.copy(accentSeafoam = t.navPillInk) else t)   // ripple and focus ring readable on the pill
@@ -5054,6 +5054,7 @@ class MainActivity : Activity() {
         }
         if ((s.consent == "none" || s.consent == "reconsent") && s.pendingPolicy) card.addView(actionButton(ScoresChildCopy.CARD_ACTION, t.btnPrimaryBg, t.btnPrimaryText) { scoresReadOnly = false; navigateTo("scores_consent") })
         card.addView(actionButton(ScoresChildCopy.WHAT, t.btnSecondaryBg, t.btnSecondaryText) { scoresReadOnly = true; navigateTo("scores_consent") }.apply { tag = "scores_what" })
+        card.addView(actionButton(ScoresChildCopy.PARENT_VIEW_OPEN, t.btnSecondaryBg, t.btnSecondaryText) { navigateTo("parent_view") }.apply { tag = "scores_parent_view_open" })
         if (s.consent == "accepted" || s.consent == "reconsent") card.addView(actionButton(ScoresChildCopy.WITHDRAW, t.warningButtonBg, t.warningButtonText) {
             alert().setTitle(ScoresChildCopy.WITHDRAW_TITLE).setMessage(ScoresChildCopy.WITHDRAW_BODY)
                 .setNegativeButton(ScoresChildCopy.CANCEL, null).setPositiveButton(ScoresChildCopy.WITHDRAW_CONFIRM) { _, _ ->
@@ -5124,6 +5125,17 @@ class MainActivity : Activity() {
             }.apply { tag = "scores_agree" })
             rootContainer.addView(actionButton(ScoresChildCopy.NOT_NOW, t.btnSecondaryBg, t.btnSecondaryText) { navigateTo("overview") }.apply { tag = "scores_not_now" })
         } else rootContainer.addView(actionButton("返回 / Back", t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("overview") }.apply { tag = "scores_back" })
+    }
+    private fun renderParentView(t: ThemeColors) {
+        backLink("返回 / Back")
+        heading(ScoresChildCopy.PARENT_VIEW_OPEN, "", t)
+        rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_NOTE, 15f, t.textSecondary, bottomPad = 18).apply { tag = "parent_view_note" })
+        val rows = ScoresUi.sort(RiskReporter.reported(this))
+        if (rows.isEmpty()) rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_EMPTY, 14f, t.textSecondary).apply { tag = "parent_view_empty" })
+        else {
+            rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_LIST, 16f, t.textPrimary, true, bottomPad = 10))
+            for (row in rows) rootContainer.addView(scoreRow(row, t))
+        }
     }
     private fun renderScoresChange(t: ThemeColors) {
         val kind = ScoresEngineBridge.pendingNotice(this)
@@ -5314,6 +5326,7 @@ class MainActivity : Activity() {
     }
     private fun scoreRow(row: RiskScoreRow, t: ThemeColors): View {
         val band = ScoresUi.band(row)
+        val view = ScoresUi.parentView(listOf(row)).single()
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(72)
             setPadding(dp(14), dp(12), dp(14), dp(12)); tag = "score_row"
@@ -5323,9 +5336,9 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(8)) }
             addView(icon(ScoresUi.bandIcon(band), bandColor(ScoresUi.bandToken(band), t), 28))
             val words = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
-            words.addView(label(ScoresUi.bandTitle(band), 15f, t.textPrimary, true, bottomPad = 4))
-            words.addView(label(ScoresUi.scoreText(row), if (row.score != null) 20f else 14f, t.textPrimary, row.score != null, bottomPad = 4))
-            words.addView(label("${row.accountLabel} · ${ScoresUi.day(row.scoredAt)}", 13f, t.textSecondary))
+            words.addView(label(view.band, 15f, t.textPrimary, true, bottomPad = 4))
+            words.addView(label(view.scoreText, if (row.score != null) 20f else 14f, t.textPrimary, row.score != null, bottomPad = 4))
+            words.addView(label("${view.label} · ${view.day}", 13f, t.textSecondary))
             addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         }
     }

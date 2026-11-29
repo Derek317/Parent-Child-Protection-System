@@ -55,6 +55,8 @@ internal object ScoresEngineBridge {
     }
 }
 
+internal data class ParentViewRow(val label: String, val band: String, val scoreText: String, val day: String)
+
 internal object ScoresUi {
     const val NEEDS_ATTENTION_FROM = 50
     const val OPEN_SCORES_ACTION = "app.family.igguard.OPEN_SCORES"
@@ -71,6 +73,8 @@ internal object ScoresUi {
     )
 
     fun band(row: RiskScoreRow): RiskBand? = row.score?.let { RiskBand.forScore(it) }
+
+    fun parentView(rows: List<RiskScoreRow>): List<ParentViewRow> = sort(rows).map { ParentViewRow(it.accountLabel, bandTitle(band(it)), scoreText(it), day(it.scoredAt)) }
 
     const val RESEND_AFTER_MS = 60_000L
 
@@ -329,6 +333,10 @@ internal object ScoresUi {
 
 /** Child-side wording, bilingual in the style of the first-launch consent page. */
 internal object ScoresChildCopy {
+    const val PARENT_VIEW_OPEN = "家長看到甚麼 · What my parent sees"
+    const val PARENT_VIEW_NOTE = "家長會收到這些分數和帳戶名稱，不會收到訊息文字。\nYour parent receives these scores and account names, never message text."
+    const val PARENT_VIEW_EMPTY = "尚未向家長傳送任何分數。\nNo scores have been sent to your parent yet."
+    const val PARENT_VIEW_LIST = "最近傳送給家長的分數\nScores last sent to your parent"
     const val TITLE = "AI 風險分析 / AI risk analysis"
     const val CONSENT_TITLE = "先了解，再決定\nAI risk analysis: read first, then decide"
     val CONSENT_POINTS = listOf(

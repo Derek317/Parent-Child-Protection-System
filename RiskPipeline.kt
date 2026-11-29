@@ -825,6 +825,9 @@ internal object RiskReporter {
         prefs(ctx).edit().putString(AWAITING, all.toString()).commit()
     }
 
+    fun reported(ctx: Context, now: Long = System.currentTimeMillis()): List<RiskScoreRow> =
+        FamilyEvidence(ctx).use { db -> merge(db.riskReportRows(GuardEngine.getChannelTopic(ctx), now)).filter { !it.changed }.map { RiskScoreRow(it.row.label, it.row.score, it.row.reason, it.row.scoredAt) } }
+
     /** Event ids of the scores reports this phone queued for [scope] (they may already be delivered). */
     fun queuedEventIds(ctx: Context, scope: String): List<String> = tracked(ctx).filter { it.first == scope }.map { "control:${it.second}" }
     private fun anyWaiting(ctx: Context, scope: String, db: FamilyEvidence) = queuedEventIds(ctx, scope).any { db.hasQueuedEvent(scope, it) }
