@@ -18,17 +18,21 @@ data class EvidenceQuery(val text: String = "", val filter: String = "all", val 
 data class EvidenceCursor(val stamp:Long,val order:Long,val id:String)
 data class ConversationSummary(val key:String,val label:String,val account:String,val count:Int,val unreviewed:Int,val latest:Long,val preview:String,val categories:List<String> = emptyList(),val kind:String="unknown",val unidentified:Boolean=false,val contentFree:Boolean=false)
 data class PendingEvidence(val id: String, val wire: String, val waitForReceipt: Boolean, val kind:String="urgent")
+data class SentEntry(val kind:String,val sentAt:Long)
 data class CaptureWindow(val tokens:List<String> = emptyList(),val anchor:Long=0,val start:Long=0)
 data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacyExpiredCount:Int,
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 11), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 12), java.io.Closeable {
     companion object {
         private val openLock=Any()
         private const val DAY=86_400_000L
         private const val PENDING_TTL=3*DAY
         @Volatile internal var contentLookups=0
+        private const val SENT_LOG_CAP=200
+        private const val SENT_LOG_DAYS=30
+        private val SENT_KINDS=setOf("heartbeat","score_report","alert","message","control")
         private const val SEEN_KEEP=2*FamilySecurity.CONTENT_RECORD_WINDOW_MS
     }
     private val app=ctx.applicationContext
@@ -96,6 +100,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         encryptedSchema(db)
         retentionSchema(db)
         riskSchema(db)
+        sentLogSchema(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2)upgradeConversationSchema(db)
@@ -119,6 +124,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(oldVersion<6)retentionSchema(db)
         if(oldVersion<10)riskSchema(db)   // 10: the risk_store(scope,stamp) index for the 14-day cleanup
         if(oldVersion<11)addColumn(db,"seen","stored_at","INTEGER")
+        if(oldVersion<12)sentLogSchema(db)
         if(oldVersion<9) {
             // Before schema 9 a thread was keyed by account, label and kind and risk_unknown meant "counted, not stored".
             // From 9 a thread is keyed by its label alone and risk_unknown means "set aside as a group", so nothing carries over.
@@ -129,6 +135,23 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             }
         }
     }
+    private fun sentLogSchema(db:SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS sent_log(scope TEXT NOT NULL,kind TEXT NOT NULL,sent_at INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS sent_log_time ON sent_log(scope,sent_at DESC)")
+    }
+    fun frameWaiting(scope:String,id:String):Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND id=? AND accepted=0",arrayOf(scope,id)).use{it.moveToFirst()}
+    fun logSent(scope:String,kind:String,now:Long=System.currentTimeMillis()) {
+        require(kind in SENT_KINDS)
+        val db=writableDatabase;db.beginTransaction()
+        try {
+            db.execSQL("INSERT INTO sent_log(scope,kind,sent_at) VALUES(?,?,?)",arrayOf(scope,kind,now))
+            db.execSQL("DELETE FROM sent_log WHERE scope=? AND rowid NOT IN (SELECT rowid FROM sent_log WHERE scope=? ORDER BY sent_at DESC,rowid DESC LIMIT $SENT_LOG_CAP)",arrayOf(scope,scope))
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    fun sentLog(scope:String,limit:Int=50):List<SentEntry> = readableDatabase.rawQuery("SELECT kind,sent_at FROM sent_log WHERE scope=? ORDER BY sent_at DESC,rowid DESC LIMIT ?",arrayOf(scope,limit.toString()))
+        .use{c->buildList{while(c.moveToNext())add(SentEntry(c.getString(0),c.getLong(1)))}}
+    fun clearSentLog(scope:String) { writableDatabase.delete("sent_log","scope=?",arrayOf(scope)) }
     private fun retentionSchema(db:SQLiteDatabase) {
         // NULL marks existing archives for preview and explicit adoption, never first-open erasure.
         db.execSQL("ALTER TABLE evidence ADD COLUMN retention_base INTEGER")
@@ -212,6 +235,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 db.execSQL("DELETE FROM seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM evidence e WHERE e.scope=seen.scope AND e.id=seen.id)",arrayOf(scope,now-SEEN_KEEP))
             }
             pruneRisk(db,scope,now)
+            db.execSQL("DELETE FROM sent_log WHERE scope=? AND sent_at<?",arrayOf(scope,now-SENT_LOG_DAYS*DAY))
             db.setTransactionSuccessful();return evidence+fragments+outbox+windows
         }finally{db.endTransaction()}
     }
@@ -436,6 +460,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.delete("capture_windows","scope=?",arrayOf(scope))
             tombstoneScores(db,scope,System.currentTimeMillis())
             for(table in riskTables)db.delete(table,"scope=?",arrayOf(scope))
+            db.delete("sent_log","scope=?",arrayOf(scope))
             db.setTransactionSuccessful()
         }
         finally { db.endTransaction() }
@@ -918,6 +943,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.execSQL("UPDATE OR IGNORE risk_state SET scope=? WHERE scope=?",arrayOf(new,old))
             db.execSQL("UPDATE OR IGNORE risk_replay SET scope=? WHERE scope=?",arrayOf(new,old))
             db.delete("risk_replay","scope=?",arrayOf(old))
+            db.execSQL("UPDATE sent_log SET scope=? WHERE scope=?",arrayOf(new,old))
             for(table in riskParentTables)db.delete(table,"scope=?",arrayOf(old))
             for(table in listOf("seen","capture_seen")){
                 db.execSQL("UPDATE OR IGNORE $table SET scope=? WHERE scope=?",arrayOf(new,old))
