@@ -82,3 +82,4 @@ Limits you should know
 1. Twelve testers opted in for 14 days in a row (closed test).
 2. Play App Signing: decide whether to upload the existing signing key, so the Play build and the GitHub build can update each other. This is the developer's decision and action.
 3. A paid relay plan and a rate limit, before the listing is public.
+4. Each version-tag build attaches an unsigned Play-edition bundle to its run as the artifact `convoy-play-bundle-unsigned`, kept for 7 days. The build server holds no Play key: download the bundle, sign it with the upload key on the developer's own machine (`jarsigner -keystore <upload keystore> app-release.aab <alias>`), then upload it in the Play Console.

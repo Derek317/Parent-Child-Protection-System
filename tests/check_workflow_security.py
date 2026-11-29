@@ -241,6 +241,19 @@ class ModelAssetPack(unittest.TestCase):
         self.assertIn("id 'com.android.asset-pack' version '8.13.2' apply false", assemble)
 
 
+class PlayBundle(unittest.TestCase):
+    def test_the_play_bundle_job_holds_no_secrets_and_runs_only_on_protected_tags(self):
+        job = JOBS['play-bundle']
+        text = TEXT.split('\n  play-bundle:\n', 1)[1].split('\n  release:\n', 1)[0]
+        self.assertNotIn('secrets.', text)
+        self.assertNotIn('environment', job)
+        self.assertIn(PROTECTED, job['if'])
+        self.assertIn("startsWith(github.ref, 'refs/tags/')", job['if'])
+        self.assertEqual('play', job['env']['IG_GUARD_EDITION'])
+        self.assertNotIn('play-bundle', JOBS['release']['needs'])
+        self.assertEqual(7, next(st for st in job['steps'] if 'upload-artifact' in st.get('uses', ''))['with']['retention-days'])
+
+
 class ManifestSurface(unittest.TestCase):
     def test_no_browsable_link_reaches_the_app(self):
         self.assertNotIn('android.intent.category.BROWSABLE', TEXT)

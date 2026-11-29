@@ -725,6 +725,74 @@ jobs:
           # The release asset is the durable copy; this 1.1 GB artifact only carries it to the release job.
           retention-days: 1
 
+  play-bundle:
+    needs: [plan, build]
+    if: ${{ needs.plan.outputs.protected == 'true' && startsWith(github.ref, 'refs/tags/') && needs.build.outputs.model_packaged == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IG_GUARD_EDITION: play
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 36
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Fetch the release APK that carries the checked model
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ig-guard-release-apk
+          path: ${{ runner.temp }}/release-apk
+
+      - name: Take the model out of the release APK and check it
+        run: |
+          set -euo pipefail
+          name="$(sed -n 's/.*const val FILE_NAME = "\([^"]*\)".*/\1/p' RiskModel.kt)"
+          want="$(sed -n 's/.*const val FILE_SHA256 = "\([0-9a-f]*\)".*/\1/p' RiskModel.kt)"
+          test -n "$name" && test -n "$want"
+          mkdir -p "$RUNNER_TEMP/model"
+          unzip -q -j "$RUNNER_TEMP"/release-apk/*.apk "assets/risk/$name" -d "$RUNNER_TEMP/model"
+          echo "$want  $RUNNER_TEMP/model/$name" | sha256sum --check --strict
+          rm -rf "$RUNNER_TEMP/release-apk"
+          echo "IG_GUARD_MODEL_PACK=$RUNNER_TEMP/model/$name" >> "$GITHUB_ENV"
+
+      - name: Assemble Android project structure
+        run: *assemble_android
+
+      - name: Build the unsigned Play bundle
+        run: |
+          set -euo pipefail
+          unset APK_KEYSTORE_PATH
+          gradle bundleRelease --no-daemon
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          unzip -l "$bundle" | grep -q "model_pack/assets/risk/${IG_GUARD_MODEL_PACK##*/}"
+          if unzip -p "$bundle" base/manifest/AndroidManifest.xml | grep -a -q -e IgAccessibilityService -e IgNotificationListener; then
+            echo "::error::The Play bundle must not declare the capture services."
+            exit 1
+          fi
+          echo "Unsigned Play-edition bundle. Sign it with the upload key before sending it to Google Play; see docs/play-listing.md." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the unsigned Play bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: convoy-play-bundle-unsigned
+          path: app/build/outputs/bundle/release/app-release.aab
+          retention-days: 7
+          if-no-files-found: error
+
   release:
     needs: [plan, relay-test, app-test, relay-deploy, build]
     # A tag whose build FAILED still publishes the documented notes-only release (docs/releases/4.7.md),
