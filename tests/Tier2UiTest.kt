@@ -93,6 +93,26 @@ class Tier2UiTest {
         } finally { c.pause().stop().destroy() }
     }
 
+    @Config(sdk = [35])
+    @Test fun theSystemBarsInsetTheContentAndKeepTheirThemeColours() {
+        for (bright in listOf(true, false)) {
+            GuardEngine.setBrightTheme(ctx, bright)
+            val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+            try {
+                val content = a.findViewById<View>(android.R.id.content)
+                content.dispatchApplyWindowInsets(android.view.WindowInsets.Builder()
+                    .setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, 63, 0, 0))
+                    .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, 42)).build())
+                assertEquals(listOf(0, 63, 0, 42), listOf(content.paddingLeft, content.paddingTop, content.paddingRight, content.paddingBottom))
+                val t = UiSupport.theme(a); val bars = a.window.decorView.background as android.graphics.drawable.LayerDrawable
+                assertEquals(android.graphics.Color.parseColor(UiSupport.token(t, "bgCanvas")), (bars.getDrawable(0) as android.graphics.drawable.ColorDrawable).color)
+                assertEquals(android.graphics.Color.parseColor(UiSupport.token(t, "bgCard")), (bars.getDrawable(1) as android.graphics.drawable.ColorDrawable).color)
+                assertEquals(42, bars.getLayerHeight(1))
+            } finally { c.pause().stop().destroy() }
+        }
+        GuardEngine.setBrightTheme(ctx, true)
+    }
+
     @Test fun theChangeNoticeBackLinkLeavesTheNoticePendingLikeSystemBack() {
         val tiny = "tiny model file for tests".toByteArray()
         val sha = java.security.MessageDigest.getInstance("SHA-256").digest(tiny).joinToString("") { "%02x".format(it) }

@@ -60,6 +60,7 @@ import android.view.View
 import android.view.MotionEvent
 import android.view.Window
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -3406,7 +3407,20 @@ class MainActivity : Activity() {
         val t = themeColors(bright)
         window.statusBarColor = color(t.bgCanvas)
         window.navigationBarColor = color(t.bgCard)
+        (barBackground.getDrawable(0) as ColorDrawable).color = color(t.bgCanvas); (barBackground.getDrawable(1) as ColorDrawable).color = color(t.bgCard)
+        window.setBackgroundDrawable(barBackground)
         window.decorView.systemUiVisibility = if (bright) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        fitSystemBars()
+    }
+    private val barBackground = android.graphics.drawable.LayerDrawable(arrayOf(ColorDrawable(), ColorDrawable())).apply { setLayerGravity(1, Gravity.BOTTOM); setLayerHeight(1, 0) }
+    private fun fitSystemBars() {
+        if (Build.VERSION.SDK_INT < 35) return
+        findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { content, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            content.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            barBackground.setLayerHeight(1, insets.getInsets(WindowInsets.Type.navigationBars()).bottom)
+            insets
+        }
     }
     private var themeReveal: ValueAnimator? = null
     /** Both theme switches: save the choice, rebuild, then uncover the new theme as a circle growing from [from]. */
