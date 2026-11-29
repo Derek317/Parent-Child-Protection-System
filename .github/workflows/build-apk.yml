@@ -60,7 +60,7 @@ jobs:
   app-test:
     runs-on: ubuntu-24.04
     # A normal run takes about 10 minutes; a hung test must not hold the queue for 6 hours.
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -460,9 +460,9 @@ jobs:
           tries=0
           until gradle testDebugUnitTest lintDebug --no-daemon 2>&1 | tee gradle-output.txt; do
             tries=$((tries + 1))
-            if [ "$tries" -ge 3 ] || [ -f tests-started.txt ] || ! grep -q 'status code 429' gradle-output.txt; then exit 1; fi
-            echo "::warning::A dependency server answered 429 Too Many Requests before any test started; trying again in 2 minutes."
-            sleep 120
+            if [ "$tries" -ge 5 ] || [ -f tests-started.txt ] || ! grep -q 'status code 429' gradle-output.txt; then exit 1; fi
+            echo "::warning::A dependency server answered 429 Too Many Requests before any test started; trying again in 3 minutes."
+            sleep 180
           done
 
 
