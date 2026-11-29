@@ -172,6 +172,7 @@ jobs:
           plugins {
               id 'com.android.application' version '8.13.2' apply false
               id 'org.jetbrains.kotlin.android' version '1.9.23' apply false
+              id 'com.android.asset-pack' version '8.13.2' apply false
           }
           EOF
 
@@ -348,6 +349,21 @@ jobs:
               </application>
           </manifest>
           EOF
+
+          if [ -n "${IG_GUARD_MODEL_PACK:-}" ]; then
+            test -f "$IG_GUARD_MODEL_PACK"
+            mkdir -p model_pack/src/main/assets/risk
+            cp "$IG_GUARD_MODEL_PACK" model_pack/src/main/assets/risk/
+            cat > model_pack/build.gradle <<'EOF'
+          plugins { id 'com.android.asset-pack' }
+          assetPack {
+              packName = "model_pack"
+              dynamicDelivery { deliveryType = "install-time" }
+          }
+          EOF
+            echo 'include(":model_pack")' >> settings.gradle
+            echo "android { assetPacks = [':model_pack'] }" >> app/build.gradle
+          fi
 
       - name: Run regression checks
         run: |

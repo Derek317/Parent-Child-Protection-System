@@ -228,6 +228,19 @@ class ReleaseVersionAndHotfixSafety(unittest.TestCase):
         self.assertEqual(0, self.signing_check('refs/heads/main'))
 
 
+class ModelAssetPack(unittest.TestCase):
+    def test_the_model_ships_as_an_install_time_asset_pack_only_when_a_model_is_given(self):
+        assemble = TEXT.split('run: &assemble_android |', 1)[1].split('      - name:', 1)[0]
+        block = assemble.split('if [ -n "${IG_GUARD_MODEL_PACK:-}" ]; then', 1)[1].split('          fi', 1)[0]
+        self.assertIn("id 'com.android.asset-pack'", block)
+        self.assertIn('packName = "model_pack"', block)
+        self.assertIn('deliveryType = "install-time"', block)
+        self.assertIn('model_pack/src/main/assets/risk/', block)
+        self.assertIn("include(\":model_pack\")", block)
+        self.assertIn("assetPacks = [':model_pack']", block)
+        self.assertIn("id 'com.android.asset-pack' version '8.13.2' apply false", assemble)
+
+
 class ManifestSurface(unittest.TestCase):
     def test_no_browsable_link_reaches_the_app(self):
         self.assertNotIn('android.intent.category.BROWSABLE', TEXT)
