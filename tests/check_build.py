@@ -176,6 +176,42 @@ class LocalRunner(unittest.TestCase):
             shutil.copyfile(REPO / 'tests/run_android.sh', repo / 'tests/run_android.sh')
             self.assertNotIn('refusing', self.run_script(repo, Path(tmp) / 'build').stderr)
 
+class Edition(unittest.TestCase):
+    def assemble(self, edition):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        env = {**os.environ, 'IG_GUARD_BUILD_DIR': tmp + '/build', 'IG_GUARD_TEST_HOME': tmp + '/home', 'GRADLE_BIN': 'true'}
+        env.pop('IG_GUARD_EDITION', None)
+        if edition is not None: env['IG_GUARD_EDITION'] = edition
+        result = subprocess.run(['bash', str(REPO / 'tests/run_android.sh')], capture_output=True, text=True, env=env)
+        return result, Path(tmp) / 'build/app'
+
+    def test_play_leaves_both_capture_services_and_their_config_out(self):
+        result, app = self.assemble('play')
+        self.assertEqual(0, result.returncode, result.stderr)
+        manifest = (app / 'src/main/AndroidManifest.xml').read_text(encoding='utf-8')
+        for gone in ('IgNotificationListener', 'IgAccessibilityService', 'BIND_NOTIFICATION_LISTENER_SERVICE', 'android.accessibilityservice'):
+            self.assertNotIn(gone, manifest)
+        self.assertIn('isMonitoringTool', manifest)
+        self.assertFalse((app / 'src/main/res/xml/accessibility_config.xml').exists())
+        self.assertIn("'CAPTURE_SERVICES', 'false'", (app / 'build.gradle').read_text(encoding='utf-8'))
+
+    def test_full_is_the_default_and_keeps_both_capture_services(self):
+        for edition in (None, 'full'):
+            result, app = self.assemble(edition)
+            self.assertEqual(0, result.returncode, result.stderr)
+            manifest = (app / 'src/main/AndroidManifest.xml').read_text(encoding='utf-8')
+            self.assertIn('android:name=".IgNotificationListener"', manifest)
+            self.assertIn('android:name=".IgAccessibilityService"', manifest)
+            self.assertIn('@xml/accessibility_config', manifest)
+            self.assertIn("'CAPTURE_SERVICES', 'true'", (app / 'build.gradle').read_text(encoding='utf-8'))
+
+    def test_an_unknown_edition_fails_the_assembly_and_names_the_valid_values(self):
+        result, _ = self.assemble('Play')
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn('IG_GUARD_EDITION', result.stderr)
+        self.assertIn('full or play', result.stderr)
+
 class DependencyVerification(unittest.TestCase):
     def test_the_kotlin_plugin_marker_is_trusted_from_both_repositories_ci_may_use(self):
         text = (REPO / 'gradle/verification-metadata.xml').read_text(encoding='utf-8')
