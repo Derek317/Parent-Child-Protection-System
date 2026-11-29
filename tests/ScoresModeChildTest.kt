@@ -1326,7 +1326,6 @@ class ScoresModeChildTest {
         assertFalse(prefs.contains("scores_last_scored")); assertFalse(prefs.contains("scores_last_review")); assertTrue(prefs.getBoolean("scores_report_due", false))
     }
 
-    // ---------- content-free risk tags ----------
     private fun lastRow() = reports().last().getJSONArray("conversations").getJSONObject(0)
     @Test fun aChildSendsTagsOnlyToAParentThatSaidItAcceptsThem() {
         activate(); capture(obs("send me a pic $secret", conversation = "stranger"))

@@ -1846,7 +1846,6 @@ object GuardEngine {
     private fun postScoresPolicy(ctx: Context, topic: String, token: String, id: String, enabled: Boolean, method: String): Boolean {
         val now = System.currentTimeMillis()
         val payload = JSONObject().put("type", "scores_mode_policy").put("policy_id", id).put("enabled", enabled).put("ts_ms", now)
-        // No field means capture, so a capture policy is byte-compatible with what builds before this one send and read.
         if (method != ScoresMethod.CAPTURE) payload.put("method", method)
         payload.put("accepts_tags", true)
         if (postControlChecked(ctx, topic, token, payload) == null) return false

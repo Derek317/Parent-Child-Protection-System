@@ -386,7 +386,6 @@ class ScoresModeParentTest {
         deliver(report(listOf(row("alice", 90.0, again)), sentAt = again), { notified++ }); assertEquals(2, notified)
     }
 
-    // ---------- content-free risk tags ----------
     private fun tagged(label: String, at: Long, vararg tags: String) = row(label, 70.0, at).put("tags", JSONArray(tags.toList()))
     @Test fun aRowWithKnownTagsIsStoredWithThemAndARowWithoutTagsHasNone() {
         val at = System.currentTimeMillis() - 5000

@@ -39,7 +39,6 @@ internal class FakeRelay : Dispatcher() {
         val sockets = HashMap<String, WebSocket>()
         val socketKeys = HashMap<WebSocket, String?>()
         val inFlight = HashMap<WebSocket, MutableSet<String>>()
-        /** In arrival order; pump sends by rank, then arrival, like `ORDER BY substr(id,2,1),expires,id` (worker.js:356). */
         val inbox = mapOf("parent" to LinkedHashMap<String, String>(), "child" to LinkedHashMap<String, String>())
         /** (role, packet id) of every publish this room accepted. */
         val published = mutableListOf<Pair<String, String>>()
