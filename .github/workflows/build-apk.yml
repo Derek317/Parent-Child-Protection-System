@@ -172,6 +172,7 @@ jobs:
 
           cat > gradle.properties <<'EOF'
           android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
           EOF
 
           cat > build.gradle <<'EOF'
