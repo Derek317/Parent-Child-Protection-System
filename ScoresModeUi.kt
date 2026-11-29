@@ -482,6 +482,7 @@ internal object ScoresChildCopy {
     const val ENGINE_CARD_BODY = "這個 App 的分析部分未能在這部手機上啟動。這和記憶體或處理器不足是不同的問題。更新或重新安裝 App 可能有幫助。\nThe analysis part of this app could not start on this phone. This is different from too little memory or the wrong processor. Updating or reinstalling the app may help."
 
     // Mode-aware replacements for the older lines that say messages are sent to the parent (used only while the mode is content-free).
+    const val PLAY_DISCLAIMER = "僅供符合 Instagram 最低年齡要求（至少 13 歲或當地更高要求）的家庭使用。此版本只分析你自己匯入的 Instagram 匯出檔，不讀取 Instagram 的通知或畫面；匯出檔只包含 Instagram 提供的內容，可能不完整。訊息文字只留在這部手機，家長只會收到分數和不含文字的提醒。可在「擷取範圍與停止」停止傳送。\nFor families that meet Instagram's minimum age (at least 13, or higher where local rules say so). This edition analyses only the Instagram export you import yourself and never reads Instagram notifications or screens; an export holds only what Instagram includes and may be incomplete. Message text stays on this phone; your parent receives only scores and alerts without text. You can stop sending under 擷取範圍與停止."
     const val MODE_DISCLAIMER = "僅供符合 Instagram 最低年齡要求（至少 13 歲或當地更高要求）的家庭使用。此版本不讀取未送出草稿。通知與可見 DM 擷取可能不完整。在僅分數模式下，訊息文字只留在這部手機，只有分數和不含文字的提醒會傳給家長。可在「擷取範圍與停止」停止擷取；Android 權限可另行關閉，已送達家長的分數和提醒需另行刪除。"
     const val MODE_CAPTURE_STATUS = "僅分數模式 · 訊息文字只留在這部手機，只傳送分數和不含文字的提醒。點按閱讀說明。"
     const val MODE_PRIVACY_INTRO = "停止會阻止新擷取與尚未送出的內容。在僅分數模式下，家長沒有收到你的訊息文字，只有分數和不含文字的提醒；已送達家長的分數和提醒需在家長手機另行刪除。重新開始不會自動恢復雙向擷取。"

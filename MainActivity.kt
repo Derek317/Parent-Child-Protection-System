@@ -4826,7 +4826,7 @@ class MainActivity : Activity() {
     }
     /** The mode is in a content-free state on this child phone (agreed, paused or withdrawn): message text stays here. */
     private fun scoresContentFree(): Boolean = GuardEngine.isChildMode(this) && RiskLocal.contentFree(this)
-    private fun childDisclaimerText(): String = if (scoresContentFree()) ScoresChildCopy.MODE_DISCLAIMER
+    private fun childDisclaimerText(): String = if (!GuardEngine.captureServicesAvailable) ScoresChildCopy.PLAY_DISCLAIMER else if (scoresContentFree()) ScoresChildCopy.MODE_DISCLAIMER
         else "僅供符合 Instagram 最低年齡要求（至少 13 歲或當地更高要求）的家庭使用。此版本不讀取未送出草稿。通知與可見 DM 擷取可能不完整；警報會加密轉傳至配對家長。可在「擷取範圍與停止」停止擷取及待傳送；Android 權限可另行關閉，已送達副本需另行刪除。"
     private fun childCaptureStatus():String=when {
         !GuardEngine.collectionAllowed(this)->"已停止擷取及傳送；Android 權限不會自動移除。"

@@ -122,6 +122,15 @@ class PlayEditionChildTest : UploadTestBase() {
         assertEquals("Convoy · 子女監察模式", upload.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertTrue(upload.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Manual upload"))
     }
+    @Test fun theChildDisclaimerSpeaksAboutTheImportedExport() {
+        for (page in listOf("overview", "permissions")) onScreen(page) { c ->
+            val shown = texts(c)
+            assertTrue(page, shown.contains(ScoresChildCopy.PLAY_DISCLAIMER))
+            assertTrue(page, shown.none { it.contains("擷取可能不完整") })
+        }
+        activate(ScoresMethod.UPLOAD)
+        onScreen("overview") { c -> assertTrue(texts(c).contains(ScoresChildCopy.PLAY_DISCLAIMER)) }
+    }
     @Test fun noNotificationAccessIsNoTampering() {
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
         assertEquals("heartbeat_ok", heartbeats().single().getString("reason"))
