@@ -233,6 +233,14 @@ class ManifestSurface(unittest.TestCase):
         self.assertNotIn('android.intent.category.BROWSABLE', TEXT)
         self.assertNotIn('android:scheme="igguard" android:host="pair"', TEXT)
 
+    def test_an_export_file_can_be_shared_into_the_app(self):
+        activity = TEXT.split('android:name=".MainActivity"', 1)[1].split('</activity>', 1)[0]
+        send = activity.split('<action android:name="android.intent.action.SEND" />', 1)[1].split('</intent-filter>', 1)[0]
+        self.assertIn('<category android:name="android.intent.category.DEFAULT" />', send)
+        for mime in ('application/zip', 'application/json', 'text/html'):
+            self.assertIn(f'<data android:mimeType="{mime}" />', send)
+        self.assertEqual(3, send.count('android:mimeType'))
+
     def test_resource_strings_have_no_unescaped_apostrophe(self):
         for value in re.findall(r'<string name="[^"]+">(.*?)</string>', TEXT):
             self.assertIsNone(re.search(r"(?<!\\)'", value), value)
