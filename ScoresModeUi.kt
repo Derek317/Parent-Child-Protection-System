@@ -329,12 +329,15 @@ internal object ScoresUi {
     const val METHOD_CHANGE_POINTS = "子女要在自己的手機上再次同意；在此之前維持原來的收集方式，你不能代替子女同意。子女同意後，手機上為分析儲存的訊息會被刪除。\nYour child must agree again on their own phone. Until then the earlier method stays in effect, and you cannot agree for them. When they agree, the messages stored for analysis on their phone are deleted."
     const val METHOD_SEND = "確認並送出 / Confirm and send"
     const val METHOD_FAILED = "未能更改收集方式，設定沒有改變。請稍後重試。"
+    const val PLAY_EDITION = "這個版本只使用子女自己從 Instagram 匯出的資料，不會讀取子女手機上的 Instagram 通知或畫面。開啟 AI 風險分析後，子女可以在自己的手機匯入資料，你只會收到風險分數。\nThis edition works with your teen's own Instagram export and never reads Instagram notifications or screens on their phone. Turn on AI risk analysis so your teen can import their export on their phone; you receive risk scores only."
+    const val PLAY_EDITION_TURN_ON = "開啟 AI 風險分析 / Turn on AI risk analysis"
     fun methodLine(method: String) = "收集方式：${methodName(method)}\nMethod: ${if (method == ScoresMethod.UPLOAD) "Manual upload" else "Automatic capture"}"
 }
 
 /** Child-side wording, bilingual in the style of the first-launch consent page. */
 internal object ScoresChildCopy {
     const val PARENT_VIEW_OPEN = "家長看到甚麼 · What my parent sees"
+    const val PLAY_EDITION = "這個版本只使用你自己從 Instagram 匯出的資料，不會讀取 Instagram 的通知或畫面。家長開啟 AI 風險分析並得到你同意後，你可以匯入自己的資料，家長只會收到風險分數。\nThis edition works with your own Instagram export and never reads Instagram notifications or screens. Once your parent turns on AI risk analysis and you agree, you can import your export; your parent receives risk scores only."
     const val PARENT_VIEW_NOTE = "家長會收到這些分數和帳戶名稱，不會收到訊息文字。\nYour parent receives these scores and account names, never message text."
     const val PARENT_VIEW_EMPTY = "尚未向家長傳送任何分數。\nNo scores have been sent to your parent yet."
     const val PARENT_VIEW_LIST = "最近傳送給家長的分數\nScores last sent to your parent"
@@ -479,6 +482,7 @@ internal object ScoresChildCopy {
     const val ENGINE_CARD_BODY = "這個 App 的分析部分未能在這部手機上啟動。這和記憶體或處理器不足是不同的問題。更新或重新安裝 App 可能有幫助。\nThe analysis part of this app could not start on this phone. This is different from too little memory or the wrong processor. Updating or reinstalling the app may help."
 
     // Mode-aware replacements for the older lines that say messages are sent to the parent (used only while the mode is content-free).
+    const val PLAY_DISCLAIMER = "僅供符合 Instagram 最低年齡要求（至少 13 歲或當地更高要求）的家庭使用。此版本只分析你自己匯入的 Instagram 匯出檔，不讀取 Instagram 的通知或畫面；匯出檔只包含 Instagram 提供的內容，可能不完整。訊息文字只留在這部手機，家長只會收到分數和不含文字的提醒。可在「擷取範圍與停止」停止傳送。\nFor families that meet Instagram's minimum age (at least 13, or higher where local rules say so). This edition analyses only the Instagram export you import yourself and never reads Instagram notifications or screens; an export holds only what Instagram includes and may be incomplete. Message text stays on this phone; your parent receives only scores and alerts without text. You can stop sending under 擷取範圍與停止."
     const val MODE_DISCLAIMER = "僅供符合 Instagram 最低年齡要求（至少 13 歲或當地更高要求）的家庭使用。此版本不讀取未送出草稿。通知與可見 DM 擷取可能不完整。在僅分數模式下，訊息文字只留在這部手機，只有分數和不含文字的提醒會傳給家長。可在「擷取範圍與停止」停止擷取；Android 權限可另行關閉，已送達家長的分數和提醒需另行刪除。"
     const val MODE_CAPTURE_STATUS = "僅分數模式 · 訊息文字只留在這部手機，只傳送分數和不含文字的提醒。點按閱讀說明。"
     const val MODE_PRIVACY_INTRO = "停止會阻止新擷取與尚未送出的內容。在僅分數模式下，家長沒有收到你的訊息文字，只有分數和不含文字的提醒；已送達家長的分數和提醒需在家長手機另行刪除。重新開始不會自動恢復雙向擷取。"

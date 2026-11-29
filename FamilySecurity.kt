@@ -278,9 +278,10 @@ object FamilySecurity {
             else if (type in setOf("pair_reply", "pair_complete")) 20 * 60_000L else 24 * 60 * 60_000L
         if (timestamp <= 0 || timestamp > now + 120_000L || timestamp < now - lifetime) return false
         return when (type) {
-            "capture_policy" -> command.optInt("schema_version")==2 && command.optString("mode")=="full_visible_conversation" &&
+            "capture_policy" -> GuardEngine.captureServicesAvailable && command.optInt("schema_version")==2 && command.optString("mode")=="full_visible_conversation" &&
                 try { UUID.fromString(command.getString("policy_id")).toString()==command.getString("policy_id") } catch(_:Exception){false}
             "scores_mode_policy" -> command.opt("enabled") is Boolean && (!command.has("method") || ScoresMethod.valid(command.opt("method"))) &&
+                (GuardEngine.captureServicesAvailable || command.optBoolean("enabled").not() || command.optString("method") == ScoresMethod.UPLOAD) &&
                 (!command.has("accepts_tags") || command.opt("accepts_tags") is Boolean) &&
                 try { UUID.fromString(command.getString("policy_id")).toString()==command.getString("policy_id") } catch(_:Exception){false}
             "unlock_code" -> validCode(command.optString("code")) && command.optLong("exp") in (now + 1)..(timestamp + 15 * 60_000L)
