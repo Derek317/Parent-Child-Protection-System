@@ -48,7 +48,7 @@ internal object RiskLimits {
 }
 
 /** Parent copy of one conversation score. Rows come newest first. [score] is 0..100, or null with a [reviewReason]. */
-data class RiskScoreRow(val accountLabel: String, val score: Double?, val reviewReason: String?, val scoredAt: Long)
+data class RiskScoreRow(val accountLabel: String, val score: Double?, val reviewReason: String?, val scoredAt: Long, val tags: Set<String> = emptySet())
 
 /**
  * The child's last reported state. [model] is valid|missing|mismatch|unsupported_device|engine_unavailable, [consent] is none|accepted|withdrawn.
@@ -899,7 +899,7 @@ internal object RiskReporter {
 }
 
 /** Parent-side strict reader. Anything that is not exactly the documented shape is dropped whole. */
-internal data class ScoresReportRow(val label: String, val score: Double?, val reviewReason: String?, val scoredAt: Long)
+internal data class ScoresReportRow(val label: String, val score: Double?, val reviewReason: String?, val scoredAt: Long, val tags: Set<String> = emptySet())
 internal data class ChildScoresState(
     val policyId: String?, val model: String, val consent: String, val paused: Boolean, val pausedAt: Long?,
     val lastRun: Long?, val scoredCount: Int, val unknownThreads: Int, val active: Boolean
@@ -916,6 +916,11 @@ internal object ScoresReportCodec {
     private fun keys(o: JSONObject) = o.keys().asSequence().toSet()
     private fun long(v: Any?): Long = when (v) { is Int -> v.toLong(); is Long -> v; else -> error("not an integer") }
     private fun nullableLong(v: Any?): Long? = if (v == JSONObject.NULL) null else long(v).also { require(it > 0) }
+    private fun tags(array: JSONArray): Set<String> {
+        val tags = (0 until array.length()).map { array.get(it) as String }
+        require(tags.all { it in RiskTags.IDS } && tags.toSet().size == tags.size)
+        return tags.toSet()
+    }
 
     /** [scope] is this family's channel topic; the transport adds it and `command_id` to the payload. */
     fun parse(json: JSONObject, scope: String, now: Long): ParsedScoresReport? = try {
@@ -943,7 +948,7 @@ internal object ScoresReportCodec {
         val seen = mutableSetOf<String>()
         val rows = (0 until array.length()).map { i ->
             val o = array.get(i) as JSONObject
-            require(keys(o) == setOf("account_label", "score", "review_reason", "scored_at_ms"))
+            require(keys(o) - "tags" == setOf("account_label", "score", "review_reason", "scored_at_ms"))
             val label = o.get("account_label") as String
             require(label.isNotBlank() && label.length <= RiskLimits.MAX_LABEL && seen.add(label.trim().removePrefix("@").lowercase()))
             val scoreValue = o.get("score")
@@ -955,7 +960,7 @@ internal object ScoresReportCodec {
             require(at > 0)
             // A child clock that moved back between scoring and sending: clamp, as the state's time is clamped, rather than
             // drop rows the child has already marked as sent.
-            ScoresReportRow(label.trim(), score, reason, minOf(at, sentAt))
+            ScoresReportRow(label.trim(), score, reason, minOf(at, sentAt), if (o.has("tags")) tags(o.get("tags") as JSONArray) else emptySet())
         }
         ParsedScoresReport(json.getString("command_id"), sentAt, ChildScoresState(policy, model, consent, paused, pausedAt, lastRun, scored, unknown, active), rows)
     } catch (_: Exception) { null }

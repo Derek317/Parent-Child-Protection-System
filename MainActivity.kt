@@ -5392,6 +5392,7 @@ class MainActivity : Activity() {
             val words = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, 0, 0) }
             words.addView(label(view.band, 15f, t.textPrimary, true, bottomPad = 4))
             words.addView(label(view.scoreText, if (row.score != null) 20f else 14f, t.textPrimary, row.score != null, bottomPad = 4))
+            for (tag in view.tags) words.addView(label(tag, 12f, t.textSecondary, bottomPad = 4).apply { this.tag = "score_tag" })
             words.addView(label("${view.label} · ${view.day}", 13f, t.textSecondary))
             addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         }
