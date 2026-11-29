@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { family, header, headerV2, childIdentity } from './proofs.js';
+import { DatabaseSync } from 'node:sqlite';
+import { family, header, headerV2, childIdentity, sha, wire } from './proofs.js';
 
 registerHooks({ resolve: (specifier, context, next) => specifier === 'cloudflare:workers'
   ? { url: 'data:text/javascript,export class DurableObject {}', shortCircuit: true } : next(specifier, context) });
-const { default: worker } = await import('../src/worker.js');
+globalThis.WebSocketRequestResponsePair = class {};
+const { default: worker, FamilyRoom } = await import('../src/worker.js');
 
 async function route(authorization, { room, method = 'GET' } = {}) {
   let reached = 0;
@@ -47,4 +49,39 @@ test('a genuine proof reaches its room; a genuine one outside the time window is
   for (const authorization of [headerV2(f, 'parent', child, { ts: Date.now() - 121_000 }), headerV2(f, 'child', child, { ts: Date.now() + 121_000 })]) {
     assert.deepEqual(await route(authorization, { room: f.room }), { status: 401, code: 'stale_time', reached: 0 });
   }
+});
+
+function familyRoom() {
+  const db = new DatabaseSync(':memory:'), sockets = [];
+  const sql = { exec: (query, ...args) => {
+    const rows = /^\s*SELECT/i.test(query) ? db.prepare(query).all(...args) : (db.prepare(query).run(...args), []);
+    return { toArray: () => rows, one: () => rows[0] };
+  } };
+  const ctx = { storage: { sql, transactionSync: fn => fn(), getAlarm: async () => null, setAlarm: async () => {} },
+    setWebSocketAutoResponse() {}, getWebSockets: role => sockets.filter(s => s.attachment.role === role) };
+  const room = new FamilyRoom(ctx, {});
+  room.ensureSchema();
+  sql.exec("INSERT INTO metadata(key,value) VALUES('owner',?)", JSON.stringify({ epoch: 'e', last_active: Date.now() }));
+  const socket = role => ({ readyState: 1, sent: [], attachment: { role, epoch: 'e', inFlight: [], rateAt: 0, rateCount: 0 },
+    deserializeAttachment() { return this.attachment; }, serializeAttachment(a) { this.attachment = a; }, send(text) { this.sent.push(JSON.parse(text)); } });
+  return { room, socket, connect: s => { sockets.push(s); room.pump(s); } };
+}
+
+test('a pairing record queued before 9 parent controls is in the first window of the child, whatever the ids hash to', async () => {
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => ++clock;
+  try {
+    const { room, socket, connect } = familyRoom(), parent = socket('parent');
+    const m3 = ['control:m3a:0', 'control:m3b:0', 'control:m3c:0'].sort((a, b) => sha(b).localeCompare(sha(a)))[0];
+    const controls = [];
+    for (let n = 0; controls.length < 9; n++) if (sha(`control:c${n}:0`) < sha(m3)) controls.push(`control:c${n}:0`);
+    const ids = [m3, ...controls];
+    await room.publish(parent, { type: 'publish', id: 'alert:a:0', kind: 'urgent', wire: wire('alert') });
+    for (const id of ids) await room.publish(parent, { type: 'publish', id, kind: 'control', wire: wire(id) });
+    assert.ok(parent.sent.every(m => m.type === 'accepted' && m.mode === 'buffered'));
+    const child = socket('child');
+    connect(child);
+    assert.deepEqual(child.sent.map(m => m.id), ids.slice(0, 8).map(id => 'c0' + sha(id)));
+  } finally { Date.now = realNow; }
 });

@@ -81,7 +81,6 @@ export class FamilyRoom extends DurableObject {
     this.sql.exec('CREATE TABLE IF NOT EXISTS packet_lifetimes (id TEXT PRIMARY KEY, digest TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID');
     this.sql.exec('CREATE INDEX IF NOT EXISTS packet_lifetimes_expires ON packet_lifetimes(expires)');
     for (const name of ['parent_inbox', 'child_inbox']) {
-      // Primary-key order places controls before context without another write-amplifying index.
       this.sql.exec(`CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, wire TEXT NOT NULL, digest TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID`);
     }
   }
@@ -354,7 +353,7 @@ export class FamilyRoom extends DurableObject {
     const slots = WINDOW - state.inFlight.length;
     if (slots <= 0) return;
     const exclusions = state.inFlight.length ? `AND id NOT IN (${state.inFlight.map(() => '?').join(',')})` : '';
-    const rows = this.sql.exec(`SELECT id,wire,digest FROM ${table(state.role)} WHERE expires>? ${exclusions} ORDER BY id LIMIT ?`, Date.now(), ...state.inFlight, slots).toArray();
+    const rows = this.sql.exec(`SELECT id,wire,digest FROM ${table(state.role)} WHERE expires>? ${exclusions} ORDER BY substr(id,2,1),expires,id LIMIT ?`, Date.now(), ...state.inFlight, slots).toArray();
     for (const row of rows) {
       send(socket, { type: 'message', ...row, delivery_id: crypto.randomUUID(), buffered: true });
       state.inFlight.push(row.id);

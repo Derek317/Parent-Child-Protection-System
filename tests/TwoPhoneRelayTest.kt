@@ -21,7 +21,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.security.MessageDigest
 import java.util.Base64
-import java.util.TreeMap
 import java.util.UUID
 import app.family.igguard.ChildPairingState as CS
 import app.family.igguard.ParentPairingState as PS
@@ -40,8 +39,8 @@ internal class FakeRelay : Dispatcher() {
         val sockets = HashMap<String, WebSocket>()
         val socketKeys = HashMap<WebSocket, String?>()
         val inFlight = HashMap<WebSocket, MutableSet<String>>()
-        /** Ordered by id like `ORDER BY id` in pump (worker.js:336): prefix, rank, hash. */
-        val inbox = mapOf("parent" to TreeMap<String, String>(), "child" to TreeMap<String, String>())
+        /** In arrival order; pump sends by rank, then arrival, like `ORDER BY substr(id,2,1),expires,id` (worker.js:356). */
+        val inbox = mapOf("parent" to LinkedHashMap<String, String>(), "child" to LinkedHashMap<String, String>())
         /** (role, packet id) of every publish this room accepted. */
         val published = mutableListOf<Pair<String, String>>()
     }
@@ -106,7 +105,7 @@ internal class FakeRelay : Dispatcher() {
     private fun pump(room: Room, role: String) {
         val ws = room.sockets[role] ?: return
         val flight = room.inFlight.getOrPut(ws) { mutableSetOf() }
-        for ((id, wire) in room.inbox.getValue(role)) {
+        for ((id, wire) in room.inbox.getValue(role).entries.sortedBy { it.key[1] }) {
             if (flight.size >= 8) return
             if (!flight.add(id)) continue
             ws.send(JSONObject().put("type", "message").put("id", id).put("wire", wire).put("digest", hex(wire))
@@ -287,6 +286,17 @@ class TwoPhoneRelayTest {
             override fun onMessage(webSocket: WebSocket, text: String) { JSONObject(text).optString("id").let { if (it.isNotEmpty()) received += it } }
         })
         try { waitUntil("redelivered to the child's family connection") { received.containsAll(keys) } } finally { socket.cancel() }
+    }
+
+    @Test fun m3ReachesTheChildBesideNineQueuedParentCommands() {
+        val p = Phones(); p.upToDigits()
+        assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept())
+        val token = GuardEngine.getOrCreateFamilyToken(ctx); val family = roomOf(token)
+        waitUntil("M3 at the relay", seen = { whyNotSent(token) }) { synchronized(relay) { family.published.size == 1 } }
+        repeat(9) { GuardEngine.requestFullCapture(ctx) }
+        waitUntil("the commands reached the new room", seen = { synchronized(relay) { " (published=${family.published.size}, child inbox=${family.inbox.getValue("child").size})" } }) { synchronized(relay) { family.published.size == 10 && family.inbox.getValue("child").size == 10 } }
+        assertTrue(p.child.confirm())
+        assertPaired(p)
     }
 
     /** M3's first send dies with its socket: the outbox row is resent once it is due, without any other event asking for delivery. */
