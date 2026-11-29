@@ -455,12 +455,17 @@ jobs:
               for pid in $("$JAVA_HOME/bin/jps" -l | awk '/GradleWorkerMain/ {print $1}'); do kill "$pid"; done
             done
           ) &
-          gradle testDebugUnitTest lintDebug --no-daemon
+          set -o pipefail
+          gradle testDebugUnitTest lintDebug --no-daemon 2>&1 | tee gradle-output.txt
 
 
       - name: Name tests that never finished
         if: failure()
         run: |
+          if [ -f gradle-output.txt ]; then
+            awk '/^[*] What went wrong:/{f=1} /^[*] Try:/{f=0} f' gradle-output.txt | head -60 | awk '{gsub(/%/, "%25"); printf "%s%%0A", $0}' | cut -c1-12000 | sed 's/^/::error title=Gradle failure::/'
+            echo
+          fi
           [ -f tests-started.txt ] || exit 0
           sort tests-started.txt > /tmp/started; sort tests-finished.txt 2>/dev/null > /tmp/finished || true
           comm -23 /tmp/started /tmp/finished | while read -r t; do echo "::error title=Test never finished::$t"; done
