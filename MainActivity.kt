@@ -1973,12 +1973,28 @@ object GuardEngine {
         if(getOrCreateFamilyToken(ctx)==old){setFamilyToken(ctx,next,preserveFamilyHistory=true);ParentAlertService.reconnectActiveStream()}
         FamilyEvidence(ctx).use{it.acknowledgeEvent(scope,event)}
     }
+    private fun sentKind(ctx:Context,scope:String,frame:PendingEvidence):String? {
+        if(frame.kind=="control")return if(frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx,scope))"score_report" else "control"
+        if(frame.kind !in setOf("data","urgent"))return null
+        val token=relayRouteTokens(ctx).firstOrNull{getChannelTopicForToken(it)==scope} ?: return null
+        val outer=decryptPayload(token,frame.wire) ?: return null
+        val record=outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
+        val reason=record.optString("reason")
+        return when {
+            record.optString("type")!="alert" -> "message"
+            reason=="heartbeat_ok" -> "heartbeat"
+            record.optString("text").isNotEmpty() && reason in setOf("sexual_or_grooming_content","stranger_message") -> "message"
+            else -> "alert"
+        }
+    }
     internal fun recordRelayAcceptance(ctx:Context,scope:String,frame:PendingEvidence) = synchronized(pollLock) {
         val pending=pendingRotation(ctx)
         val rotation=isParentMode(ctx) && scope==getChannelTopicForToken(pending.optString("old_token")) &&
             frame.id.substringBeforeLast(':')==rotationEvent(pending)
         FamilyEvidence(ctx).use{db->
+            val firstTime=db.frameWaiting(scope,frame.id)
             if(frame.waitForReceipt || rotation)db.relayAccepted(scope,frame.id,System.currentTimeMillis()) else db.acknowledge(scope,frame.id)
+            if(firstTime && isChildMode(ctx) && db.unacceptedEventCount(scope,frame.id.substringBeforeLast(':'))==0)sentKind(ctx,scope,frame)?.let{db.logSent(scope,it)}
         }
         if(rotation)completePendingRotation(ctx)
         val event=frame.id.substringBeforeLast(':')
@@ -3510,7 +3526,7 @@ class MainActivity : Activity() {
         rootContainer = LinearLayout(this)
         setContentView(screenShell)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        handleDeepLinkIntent(intent)
+        handleDeepLinkIntent(if (savedInstanceState == null) intent else intent?.takeUnless { it.action == Intent.ACTION_SEND })
     }
     private fun restoreParentUiState(saved: Bundle?): Bundle? {
         val sealed=saved?.getString("encrypted_parent_ui_state") ?: return saved
@@ -3586,6 +3602,7 @@ class MainActivity : Activity() {
             if (GuardEngine.isChildMode(this)) { section = "overview"; if (activityVisible) renderUi() }
             return
         }
+        if (incoming?.action == Intent.ACTION_SEND) { handleSharedFile(incoming); return }
         val data = incoming?.data ?: return
         setIntent(Intent(incoming).apply { this.data = null })
         if (incoming.action != Intent.ACTION_VIEW || !data.scheme.equals("igguard", true) || !data.host.equals("pair", true)) return
@@ -3593,6 +3610,23 @@ class MainActivity : Activity() {
         GuardEngine.noteInviteLinkOnChild(this)
         showInviteRefused()
     }
+    private fun handleSharedFile(incoming: Intent) {
+        setIntent(Intent(Intent.ACTION_MAIN))
+        @Suppress("DEPRECATION") val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        if (!InstagramImport.allowed(this)) {
+            Toast.makeText(this, "只有子女手機選擇「手動上載」後，才能匯入檔案。 · Files can only be imported on the child phone after it chose manual upload.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val t = currentTheme()
+        showSheet("匯入這個檔案？ · Import this file?") { dialog ->
+            addView(label(sharedFileName(uri), 14f, t.textPrimary, bottomPad = 12))
+            addView(actionButton("匯入 · Import", t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
+            addView(actionButton("取消 · Cancel", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "share_import_cancel" })
+        }
+    }
+    private fun sharedFileName(uri: Uri): String = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (_: Exception) { null } ?: uri.lastPathSegment.orEmpty()
     /** Design 2.8: an invitation link or text never pairs this phone; the person is told to use the QR code instead. */
     private fun showInviteRefused() {
         val t = currentTheme()
@@ -5561,8 +5595,25 @@ class MainActivity : Activity() {
                     }.show()
             })
         }
+        if (GuardEngine.isChildMode(this)) rootContainer.addView(row("clock", "已傳送記錄 · Sent log", "傳給家長的記錄種類及時間，不含內容 · The kind and time of what was sent to your parent, without content", t) { showSentLog(t) }.apply { tag = "sent_log_row" })
         renderCollapsibleDiagnostics(t)
         renderRoleSwitchFooter(t, GuardEngine.isChildMode(this))
+    }
+    private fun sentKindName(kind: String) = when (kind) {
+        "heartbeat" -> "定時狀態回報 · Status check-in"
+        "score_report" -> "分數報告 · Score report"
+        "alert" -> "不含文字的警示 · Alert without text"
+        "message" -> "訊息（含文字）· Message (with text)"
+        else -> "設定同步 · Settings sync"
+    }
+    private fun showSentLog(t: ThemeColors) = showSheet("已傳送記錄 · Sent log") { dialog ->
+        tag = "sent_log"
+        addView(label("這裡不含訊息文字，除非該行寫明「訊息」。 · Nothing here contains message text unless the line says \"message\".", 13f, t.textSecondary, bottomPad = 12))
+        val entries = FamilyEvidence(this@MainActivity).use { it.sentLog(GuardEngine.getChannelTopic(this@MainActivity)) }
+        if (entries.isEmpty()) addView(label("尚未傳送任何記錄。 · Nothing has been sent yet.", 14f, t.textPrimary, bottomPad = 12))
+        val time = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+        for (entry in entries) addView(label("${time.format(Date(entry.sentAt))}  ${sentKindName(entry.kind)}", 14f, t.textPrimary, bottomPad = 8))
+        addView(actionButton("關閉 · Close", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
     }
     private fun renderCollapsibleDiagnostics(t: ThemeColors) {
         rootContainer.addView(row("pulse", "連接與診斷", "查看最新裝置連接狀態", t) {

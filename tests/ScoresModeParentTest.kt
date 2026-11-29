@@ -301,7 +301,7 @@ class ScoresModeParentTest {
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); assertNotEquals(id, GuardEngine.scoresModePolicy(ctx)!!.policyId)
     }
     @Test fun schemaIsVersionEleven() {
-        FamilyEvidence(ctx).use { assertEquals(11, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(12, it.readableDatabase.version) }
     }
 
     // ---------- second review ----------
