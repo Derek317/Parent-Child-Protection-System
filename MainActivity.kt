@@ -3471,6 +3471,7 @@ class MainActivity : Activity() {
         // App start in every role: child keys left by a pairing that never finished (best effort, never throws).
         if (savedInstanceState == null) { GuardEngine.removeOrphanedChildKeys(this); GuardEngine.retireLeftoverRendezvous(this) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
         try {
             LocalVault.preferences(this).all
             if (AppConsent.receipt(this) == null) { showInitialConsent(); return }
@@ -3566,7 +3567,9 @@ class MainActivity : Activity() {
         outState.putBundle("drafts", Bundle().apply { for ((key, value) in inputDrafts) putString(key, value) })
     }
     @Deprecated("Activity back navigation")
-    override fun onBackPressed() {
+    @android.annotation.SuppressLint("GestureBackNavigation") // GestureBackNavigation: only Android 12 and older call this; 13+ runs goBack through the callback registered in onCreate
+    override fun onBackPressed() = goBack()
+    private fun goBack() {
         if (consentVisible) { AppConsent.leaveToHome(this); return }
         if (!storageReady) { finish(); return }
         if(!parentUnlocked()){AppConsent.leaveToHome(this);return}

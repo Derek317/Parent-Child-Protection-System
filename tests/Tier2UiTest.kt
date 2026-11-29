@@ -13,6 +13,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowWindowOnBackInvokedDispatcher
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** Tier 2 UI: one dialog style, back links, text links, choice and checkbox controls, notices, notification wording. */
 @RunWith(RobolectricTestRunner::class)
@@ -74,6 +77,20 @@ class Tier2UiTest {
                 assertEquals(page, "overview", section(b))
             }
         } finally { d.pause().stop().destroy() }
+    }
+
+    @Config(sdk = [34])
+    @Test fun theBackGestureTakesTheSameStepsAsTheBackButton() {
+        ReflectionHelpers.callStaticMethod<Unit>(ShadowWindowOnBackInvokedDispatcher::class.java, "setEnablePredictiveBack", ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        ReflectionHelpers.callInstanceMethod<Unit>(ctx.applicationInfo, "setEnableOnBackInvokedCallback", ClassParameter.from(Boolean::class.javaPrimitiveType, true))
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+        try {
+            UiSupport.nav(a, "settings"); settle()
+            val root = ReflectionHelpers.callInstanceMethod<Any>(a.window.decorView, "getViewRootImpl")
+            val dispatcher = ReflectionHelpers.callInstanceMethod<Any>(root, "getOnBackInvokedDispatcher")
+            ReflectionHelpers.callInstanceMethod<android.window.OnBackInvokedCallback>(dispatcher, "getTopCallback").onBackInvoked(); settle()
+            assertEquals("overview", section(a))
+        } finally { c.pause().stop().destroy() }
     }
 
     @Test fun theChangeNoticeBackLinkLeavesTheNoticePendingLikeSystemBack() {
