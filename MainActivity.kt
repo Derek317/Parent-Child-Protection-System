@@ -1885,6 +1885,7 @@ object GuardEngine {
                     }
                 }
                 if(!queued){completeAlertCallback(onComplete,false,"家庭配對已變更，原傳送已停止");return}
+                if(payload.optString("reason")=="sexual_or_grooming_content")TeenNotice.tell(ctx,TeenNotice.Kind.ALERT)
                 if(onComplete!=null)deliveryCallbacks[topic to payload.getString("event_id")] = DeliveryCallback(queuedSession) { success,message ->
                     val same=captureRelaySession(ctx)==queuedSession
                     completeAlertCallback(onComplete,same && success,if(same)message else "家庭配對已變更，原傳送已停止")
@@ -3574,6 +3575,11 @@ class MainActivity : Activity() {
         }
         if (incoming?.action == "app.family.igguard.OPEN_EVIDENCE") { handleEvidenceNotification(incoming); return }
         if (incoming?.action == ScoresUi.OPEN_SCORES_ACTION) { handleScoresNotification(incoming); return }
+        if (incoming?.action == TeenNotice.OPEN_HELP_ACTION) {
+            setIntent(Intent(incoming).apply { action = Intent.ACTION_MAIN; data = null })
+            if (GuardEngine.isChildMode(this)) { section = "help"; if (activityVisible) renderUi() }
+            return
+        }
         // The import reminder: the upload card lives on the child's overview. Carries no data.
         if (incoming?.action == RiskLocal.OPEN_UPLOAD_ACTION) {
             setIntent(Intent(incoming).apply { action = Intent.ACTION_MAIN; data = null })
@@ -4828,6 +4834,13 @@ class MainActivity : Activity() {
         rootContainer.addView(icon("plant", t.accentSeafoam, 42))
         heading("安心上網，\n自在成長。", "給你探索的空間，也給家人一份安心。", t)
         renderScoresDecisionCards(t)
+        if (TeenNotice.cardPending(this)) rootContainer.addView(noticeCard(t, true, TeenNotice.CARD_TAG).apply {
+            val n = onNotice(t)
+            addView(label(TeenNotice.TITLE, 16f, n.textPrimary, true, bottomPad = 6))
+            addView(label(TeenNotice.BODY, 14f, n.textSecondary, bottomPad = 8))
+            addView(actionButton(TeenNotice.CARD_HELP, n.btnPrimaryBg, n.btnPrimaryText, t = n) { TeenNotice.clearCard(this@MainActivity); navigateTo("help") }.apply { tag = "teen_told_help" })
+            addView(textAction(TeenNotice.CARD_OK, t = n) { TeenNotice.clearCard(this@MainActivity); renderUi() }.apply { tag = "teen_told_ok" })
+        })
         val notification = GuardEngine.isNotificationListenerEnabledStatic(this) && GuardEngine.cpNotifConnected
         val screen = GuardEngine.isAccessibilityEnabledStatic(this) && GuardEngine.cpAccConnected
         val card = makeCard(t)

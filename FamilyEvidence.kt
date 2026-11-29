@@ -660,7 +660,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val best=results.mapNotNull{it.first}.maxOrNull();val latest=results.last()
                     val reason=if(best!=null)null else latest.second
                     val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third)
-                    add(row.copy(changed=row.signature()!=c.getString(2)))
+                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2)))
                 }
             }
         }.sortedBy{it.scoredAt}

@@ -71,7 +71,7 @@ internal object ScoresMethod {
 /** What the parent last asked for. [method] is `capture` when the command carried none. */
 data class ScoresModePolicy(val policyId: String, val enabled: Boolean, val sentAt: Long, val method: String = ScoresMethod.CAPTURE)
 
-internal data class RiskReportRow(val thread: String, val label: String, val score: Double?, val reason: String?, val scoredAt: Long, val changed: Boolean = false) {
+internal data class RiskReportRow(val thread: String, val label: String, val score: Double?, val reason: String?, val scoredAt: Long, val changed: Boolean = false, val sentSignature: String = "") {
     fun signature() = "$score|$reason|$scoredAt"
 }
 
@@ -859,11 +859,16 @@ internal object RiskReporter {
      * orders state by send time); rows are resent in full only after such an undelivered report was purged. A QR-paired child marks
      * rows sent only on the parent's receipt for the report that carried them ([confirmed]); until then they go out again. True if all records were queued.
      */
+    private fun attention(score: Double?) = score != null && ScoresUi.whole(score) >= ScoresUi.NEEDS_ATTENTION_FROM
+    private fun alreadyAtAttention(rows: List<RiskReportRow>) = rows.filter { attention(it.sentSignature.substringBefore('|').toDoubleOrNull()) }.map { it.thread }.toSet()
+
     fun send(ctx: Context, now: Long = System.currentTimeMillis()): Boolean = GuardEngine.withSessionLock {
         val app = ctx.applicationContext
+        var reached = false
         if (!GuardEngine.transferAllowed(app) || !GuardEngine.isChildMode(app)) return@withSessionLock false
         val scope = GuardEngine.getChannelTopic(app)
         FamilyEvidence(app).use { db ->
+            val told = alreadyAtAttention(db.riskReportRows(scope, now))
             // A replacement does not restart the age the heartbeat reports: it runs from the first report sent while none waited.
             if (GuardEngine.childQrPaired(app) && !anyWaiting(app, scope, db)) prefs(app).edit().putLong(UNCONFIRMED, now).commit()
             // An older queued report is replaced only by one that carries rows again. With no rows to carry (after a wipe, or
@@ -873,6 +878,7 @@ internal object RiskReporter {
             if (discarded) db.resetRiskSent(scope)
             val merged = if (RiskLocal.consentState(app) == "accepted") merge(db.riskReportRows(scope, now)).filter { it.changed } else emptyList()
             val unknown = db.riskUnknownCount(scope, now)
+            reached = merged.any { attention(it.row.score) && it.members.none { m -> m.thread in told } }
             for (chunk in merged.chunked(RiskLimits.MAX_REPORT_ROWS).ifEmpty { listOf(emptyList()) }) {
                 val conversations = JSONArray()
                 for (m in chunk) conversations.put(JSONObject().put("account_label", m.row.label)
@@ -886,6 +892,7 @@ internal object RiskReporter {
             }
         }
         prefs(app).edit().putLong(LAST_REPORT, now).commit()
+        if (reached) TeenNotice.tell(app, TeenNotice.Kind.SCORES)
         true
     }
 }
