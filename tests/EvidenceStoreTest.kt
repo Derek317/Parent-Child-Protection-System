@@ -157,6 +157,15 @@ class EvidenceStoreTest {
             db.append("f","event-2",event(2,reason="sexual_or_grooming_content"),legacy=true);assertNull(db.nextAdvice("f"))
         }
     }
+    @Test fun acknowledgingAdviceRewritesOnlyUnseenRows(){
+        FamilyEvidence(ctx).use { db->
+            (1..3).forEach{db.append("f","event-$it",event(it))}
+            db.acknowledgeAdvice("f")
+            db.acknowledgeAdvice("f")
+            val changed=db.writableDatabase.rawQuery("SELECT changes()",null).use{it.moveToFirst();it.getInt(0)}
+            assertEquals(0,changed)
+        }
+    }
     @Test fun longFramesReassembleOutOfOrderAndRejectConflicts(){
         val payload=event(7,"廣東話🙂\n\"text\"".repeat(800))
         val parts=AlertFrames.split(payload)
