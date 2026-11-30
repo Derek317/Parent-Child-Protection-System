@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.service.notification.StatusBarNotification
 import android.view.View
+import android.widget.TextView
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -206,6 +207,22 @@ class PlayEditionParentTest {
         val on = launch("overview")
         try { assertTrue(screen(on).none { it.tag == "play_edition_card" }) } finally { on.pause().stop().destroy() }
     }
+    @Test fun theCaptureWarningShowsOneLanguageInEnglishMode() {
+        GuardEngine.captureServicesAvailable = true
+        validReport()
+        fun warning(): List<String> {
+            val c = launch("family")
+            try { openSwitch(c); dialog().single { it.tag == "scores_method_capture" }.performClick(); return UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView) } finally { c.pause().stop().destroy() }
+        }
+        val zh = warning()
+        assertTrue(zh.contains(ScoresUi.WARNING_ZH_TITLE)); assertTrue(zh.contains(ScoresUi.WARNING_EN_TITLE))
+        try {
+            Lang.choose(ctx, "en")
+            val en = warning()
+            assertTrue(en.contains(ScoresUi.WARNING_EN_TITLE)); assertTrue(en.contains(ScoresUi.WARNING_EN_BODY))
+            assertFalse(en.contains(ScoresUi.WARNING_ZH_TITLE)); assertFalse(en.contains(ScoresUi.WARNING_ZH_BODY))
+        } finally { Lang.choose(ctx, "auto") }
+    }
     @Test fun theFullEditionStillOffersBothMethodsAndNoEditionCard() {
         GuardEngine.captureServicesAvailable = true
         validReport()
@@ -243,5 +260,118 @@ class PlayEditionPairingTest {
         }
         val signed = parts.filter { it.has("child_signed") }.map { JSONObject(it.getString("child_signed")) }
         assertEquals(1, signed.count { it.optString("reason") == "pairing_verified" })
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class PlayEditionTextTest : UploadTestBase() {
+    private val nm get() = ctx.getSystemService(NotificationManager::class.java)
+    @Before fun playEdition() { GuardEngine.captureServicesAvailable = false }
+    @After fun restore() { GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES; Lang.choose(ctx, "auto") }
+
+    private fun shown(page: String): List<String> {
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try { UiSupport.nav(c.get(), page); return UiSupport.everything(c.get().window.decorView) } finally { c.pause().stop().destroy() }
+    }
+    private fun full(block: () -> Unit) { GuardEngine.captureServicesAvailable = true; try { block() } finally { GuardEngine.captureServicesAvailable = false } }
+
+    @Test fun theChildHeaderNeverMentionsNotificationsScreensOrCapture() {
+        fun check(state: String) {
+            val all = shown("overview")
+            assertTrue(state, all.any { it.contains("手動上載 · 不讀取 Instagram") && !it.contains("擷取") })
+            assertTrue(state, all.none { it.contains("通知未授權") || it.contains("畫面未授權") || it.contains("只擷取傳入警報") })
+        }
+        check("plain")
+        activate(ScoresMethod.UPLOAD); check("upload")
+        switchOff(); assertTrue(RiskLocal.captureHeld(ctx)); check("held")
+        Lang.choose(ctx, "en")
+        assertTrue(shown("overview").any { it.contains("Manual upload · reads nothing from Instagram") })
+    }
+    @Test fun theNotificationOffStatusIsTrueInThePlayEdition() {
+        shadowOf(nm).setNotificationsEnabled(false)
+        val all = shown("permissions")
+        assertTrue(all.contains("未允許通知：監察通知無法顯示 · Notifications not allowed: the monitoring notice cannot show"))
+        assertTrue(all.none { it.contains("擷取已暫停") })
+        Lang.choose(ctx, "en")
+        assertTrue(shown("settings").contains("Notifications not allowed: the monitoring notice cannot show"))
+        full { assertEquals("Capture paused: notifications are not allowed", GuardEngine.NOTICE_OFF_STATUS) }
+    }
+    @Test fun theScoresOnlySheetDescribesTheImportedExportInThePlayEdition() {
+        val zh = ScoresUi.PARENT_ON_POINTS.first()
+        assertTrue(zh.startsWith("子女手機會在充電時，於手機上分析子女自己匯入的 Instagram 資料中的一對一對話；群組聊天不會被分析。你只會收到分數、對方的帳戶名稱、風險標籤和不含文字的通知。\nYour child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed. You receive only scores, the other account's name, risk labels and notices without text."))
+        assertFalse(zh.contains("從畫面讀取"))
+        Lang.choose(ctx, "en")
+        assertEquals("Your child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed. You receive only scores, the other account's name, risk labels and notices without text.", ScoresUi.PARENT_ON_POINTS.first())
+        full { assertTrue(ScoresUi.PARENT_ON_POINTS.first().contains("cannot be told apart from group chats")) }
+    }
+    @Test fun theChildChangePageSaysWhatTheParentReceivesInThePlayEdition() {
+        val zh = ScoresChildCopy.CHANGE_ON_BODY
+        assertTrue(zh.contains("家長只會收到分數、你聊天對象的帳戶名稱、風險標籤和不含文字的通知；訊息文字留在這部手機。\nYour parent receives only scores, the names of the accounts you chat with, risk labels and notices without text. Message text stays on this phone."))
+        assertFalse(zh.contains("新訊息不再傳給家長"))
+        full { assertTrue(ScoresChildCopy.CHANGE_ON_BODY.contains("新訊息不再傳給家長")) }
+    }
+    @Test fun theUploadNoteIsOnlyTheFirstSentenceInThePlayEdition() {
+        assertEquals("本 App 不讀取 Instagram 的通知或畫面。\nThis app reads nothing from Instagram notifications or screens.", ScoresChildCopy.UPLOAD_ON_NOTE)
+        Lang.choose(ctx, "en")
+        assertEquals("This app reads nothing from Instagram notifications or screens.", ScoresChildCopy.UPLOAD_ON_NOTE)
+        full { assertTrue(ScoresChildCopy.UPLOAD_ON_NOTE.contains("Android")) }
+    }
+    @Test fun whatMyParentSeesNamesRiskLabelsInBothEditions() {
+        for (edition in listOf(false, true)) {
+            GuardEngine.captureServicesAvailable = edition; Lang.choose(ctx, "auto")
+            assertEquals("家長會收到這些分數、帳戶名稱和風險標籤，不會收到訊息文字。\nYour parent receives these scores, account names and risk labels, never message text.", ScoresChildCopy.PARENT_VIEW_NOTE)
+            Lang.choose(ctx, "en")
+            assertEquals("Your parent receives these scores, account names and risk labels, never message text.", ScoresChildCopy.PARENT_VIEW_NOTE)
+        }
+    }
+    @Test fun theSpokenDescriptionReadsNaturallyInEnglishAndStaysTheSameInChinese() {
+        val at = 1_700_000_000_000L
+        val scored = RiskScoreRow("alice", 60.0, null, at); val review = RiskScoreRow("alice", null, null, at)
+        val zhScored = ScoresUi.rowDescription(scored); val zhReview = ScoresUi.rowDescription(review)
+        assertTrue(zhScored, zhScored.contains("，分數 60，滿分 100，對話對象 alice，日期 "))
+        assertTrue(zhReview, zhReview.startsWith("需要檢視，模型未能肯定，內容可能不足以判斷，暫時沒有分數。對話對象 alice"))
+        Lang.choose(ctx, "en")
+        val s = ScoresUi.rowDescription(scored); val r = ScoresUi.rowDescription(review)
+        assertTrue(s, s.contains("score 60 out of 100. Chat with alice, date 14 November 2023")); assertFalse(s, s.contains(", Chat"))
+        assertTrue(r, r.startsWith("Needs review. The model could not be sure, and there may not be enough to judge, so there is no score for now. Chat with alice, date "))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class PlayEditionConsentTest {
+    private val ctx: Application get() = RuntimeEnvironment.getApplication()
+    @Before fun reset() {
+        CloudRelay.disconnect()
+        ctx.getSharedPreferences("ig_guard_consent", Context.MODE_PRIVATE).edit().clear().commit()
+        LocalVault.preferences(ctx).edit().clear().commit()
+        ctx.deleteDatabase("family_evidence.db")
+        GuardEngine.captureServicesAvailable = false
+    }
+    @After fun restore() { GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES; Lang.choose(ctx, "auto") }
+
+    private fun page(): List<View> { val c = Robolectric.buildActivity(MainActivity::class.java).setup(); try { return UiSupport.all(c.get().findViewById(android.R.id.content)) } finally { c.pause().stop().destroy() } }
+    private fun View.shown() = (this as TextView).text.toString()
+
+    @Test fun theSummaryAndTheTransferBoxNeverSayAnythingIsReadFromInstagramNotificationsOrScreens() {
+        val views = page()
+        val summary = views.single { it.tag == "consent_child_summary" }.shown()
+        assertEquals(AppConsent.CHILD_SUMMARY, summary)
+        assertTrue(summary.startsWith("同意之前\n• 這個 App 裝在你的手機，是因為家長想知道有沒有人在 Instagram 向你施壓。\n• 它不會讀取 Instagram 的通知或畫面。"))
+        assertTrue(summary.contains("\n\nBefore you agree\n• This app is on your phone"))
+        assertTrue(summary.contains("• It does not read Instagram notifications or screens. Only the Instagram export that you download and import yourself is analysed, and only after you agree."))
+        assertFalse(summary.contains("擷取範圍與停止")); assertFalse(summary.contains("can read your Instagram"))
+        assertEquals("我了解並同意：在子女模式中，風險分數、對方帳戶名稱、風險標籤及不含訊息文字的通知會加密傳送至指定、已核對配對的家長／法定監護人；本機、中繼保護與保留期限如上。\nI understand and agree that risk scores, the other account's name, risk labels and notices without message text are sent encrypted to my verified paired parent or legal guardian, with the protection and retention described above.", views.single { it.tag == "consent_transfer" }.shown())
+        Lang.choose(ctx, "en")
+        val en = page()
+        assertTrue(en.single { it.tag == "consent_child_summary" }.shown().startsWith("Before you agree\n"))
+        assertEquals("I understand and agree that risk scores, the other account's name, risk labels and notices without message text are sent encrypted to my verified paired parent or legal guardian, with the protection and retention described above.", en.single { it.tag == "consent_transfer" }.shown())
+    }
+    @Test fun theFullEditionKeepsItsOwnSummaryAndBox() {
+        GuardEngine.captureServicesAvailable = true
+        val views = page()
+        assertTrue(views.single { it.tag == "consent_child_summary" }.shown().contains("它會讀取 Instagram 訊息通知"))
+        assertTrue(views.single { it.tag == "consent_transfer" }.shown().contains("按已確認範圍擷取的訊息"))
     }
 }
