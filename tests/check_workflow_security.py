@@ -250,6 +250,7 @@ class PlayBundle(unittest.TestCase):
         self.assertIn(PROTECTED, job['if'])
         self.assertIn("startsWith(github.ref, 'refs/tags/')", job['if'])
         self.assertEqual('play', job['env']['IG_GUARD_EDITION'])
+        self.assertIn("!cancelled() && needs.build.result == 'success'", job['if'])
         self.assertNotIn('play-bundle', JOBS['release']['needs'])
         self.assertEqual(7, next(st for st in job['steps'] if 'upload-artifact' in st.get('uses', ''))['with']['retention-days'])
 

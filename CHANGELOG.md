@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.1-hotfix.1 — documented 30 November 2026 (Hong Kong)
+
+- Build: the unsigned Google Play bundle is now built on version tags; in 6.1 that job was skipped. The app itself is unchanged.
+
 ## 6.1 — documented 30 November 2026 (Hong Kong)
 
 Teen transparency, risk labels, an English interface and a Google Play edition. Full notes: [6.1 release notes](docs/releases/6.1.md).
