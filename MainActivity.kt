@@ -109,7 +109,7 @@ class AlertStatistics(val state: JSONObject, private val now: Long) {
 
     companion object {
         val reasons = listOf("stranger_message", "sexual_or_grooming_content", "tamper_attempt", "unlock_used", "other")
-        val labels = listOf("未核准訊息", "關鍵字相符", "防篡改 / 離線", "臨時解鎖", "其他警報")
+        val labels get() = listOf(L("未核准訊息", "Unapproved messages"), L("關鍵字相符", "Keyword matches"), L("防篡改 / 離線", "Tamper / offline"), L("臨時解鎖", "Temporary unlock"), L("其他警報", "Other alerts"))
         private val routine = setOf("heartbeat_ok", "pairing_verified", "test_alert")
     }
 
@@ -529,12 +529,12 @@ object GuardEngine {
 
     /** Ends the child's heartbeat summary while its capture is held (content-free). An older parent just shows it as text. */
     const val NOTICE_OFF_MARK = " · 監察提示通知已關閉，擷取已暫停"
-    const val NOTICE_OFF_STATUS = "擷取已暫停：未允許通知 · Capture paused: notifications not allowed"
+    val NOTICE_OFF_STATUS get() = L("擷取已暫停：未允許通知 · Capture paused: notifications not allowed", "Capture paused: notifications are not allowed")
     const val CAPTURE_HELD_MARK = " | 擷取已暫停 (capture held)"
 
     fun getLastChildHeartbeatInfo(ctx: Context): String {
         val txt = prefs(ctx).getString("parent_last_child_hb_text", null)
-        return txt?.removeSuffix(CAPTURE_HELD_MARK) ?: "等待子女手機首次回報（每 30–95 分鐘自動回報一次，時間隨機）"
+        return txt?.removeSuffix(CAPTURE_HELD_MARK) ?: L("等待子女手機首次回報（每 30–95 分鐘自動回報一次，時間隨機）", "Waiting for the child phone to report for the first time (it reports automatically every 30–95 minutes, at random times)")
     }
 
     /** The child's latest report carried the exact marker at its end; anywhere else it counts for nothing. */
@@ -628,7 +628,7 @@ object GuardEngine {
                 val oldKey = legacy?.takeIf { it.isNotEmpty() }; val trusted = pub?.takeIf { it.isNotEmpty() }
                 if (oldKey == null || trusted == null) throw failure
                 val identity = try { FamilySecurity.verifiedLegacyIdentity(oldKey, trusted) } catch (_: Exception) { throw failure }
-                addCheckpointLog(ctx, "CP0-KEY", "Keystore 匯入失敗；繼續使用已核對的原有金鑰，下次啟動再試")
+                addCheckpointLog(ctx, "CP0-KEY", L("Keystore 匯入失敗；繼續使用已核對的原有金鑰，下次啟動再試", "Keystore import failed; the existing verified key stays in use and the app will try again at the next start"))
                 identityCache = IdentityCache(identity, pub, legacy, true)
                 identity
             }
@@ -661,7 +661,7 @@ object GuardEngine {
         if(kotlin.math.abs(serverMs-now-FamilyRelay.clockOffsetMs)<=120_000L)return false
         FamilyRelay.clockOffsetMs=serverMs-now
         prefs(ctx).edit().putLong(RELAY_CLOCK_OFFSET,serverMs-now).apply()
-        addCheckpointLog(ctx,"CP4-RELAY","手機時間與中繼相差超過 2 分鐘；已按中繼時間校正")
+        addCheckpointLog(ctx,"CP4-RELAY",L("手機時間與中繼相差超過 2 分鐘；已按中繼時間校正", "This phone's clock is more than 2 minutes off the relay; it was corrected to the relay's time"))
         return true
     }
     /** Child: K's alias after a completed QR pairing; null for a 5.2 pairing (records keep the unsigned 5.2 format). */
@@ -957,7 +957,7 @@ object GuardEngine {
                 else isParentMode(ctx) && getOrCreateFamilyToken(ctx)==newToken
             }
             // Retain a pending transition until a child report arrives on the new channel.
-            addCheckpointLog(ctx, "CP3-KEY", if (accepted) "已傳送家長指令，等待子女手機確認" else "傳送失敗或配對已變更；原有家庭保留")
+            addCheckpointLog(ctx, "CP3-KEY", if (accepted) L("已傳送家長指令，等待子女手機確認", "Parent command sent, waiting for the child phone to confirm") else L("傳送失敗或配對已變更；原有家庭保留", "Sending failed or the pairing changed; the existing family is kept"))
             onComplete?.invoke(accepted)
             ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
         })
@@ -968,9 +968,9 @@ object GuardEngine {
      * those lines are rewritten without the name whenever the log is read or extended. */
     private fun scrubCheckpointLine(line: String): String = when {
         " CP4-RECV: " in line -> line.substringBefore(" from ")
-        " CP2-TRUSTED: " in line -> line.substringBefore(" CP2-TRUSTED: ") + " CP2-TRUSTED: 已略過信任對象、自己或狀態訊息"
-        " CP1-ID: " in line -> line.substringBefore(" CP1-ID: ") + " CP1-ID: 已自動識別子女 IG 帳號"
-        " CP4-ID: " in line -> line.substringBefore(" CP4-ID: ") + " CP4-ID: 已從子女手機同步子女 IG 帳號"
+        " CP2-TRUSTED: " in line -> line.substringBefore(" CP2-TRUSTED: ") + L(" CP2-TRUSTED: 已略過信任對象、自己或狀態訊息", " CP2-TRUSTED: Skipped a trusted contact, yourself or a status message")
+        " CP1-ID: " in line -> line.substringBefore(" CP1-ID: ") + L(" CP1-ID: 已自動識別子女 IG 帳號", " CP1-ID: Found the child's Instagram account automatically")
+        " CP4-ID: " in line -> line.substringBefore(" CP4-ID: ") + L(" CP4-ID: 已從子女手機同步子女 IG 帳號", " CP4-ID: Synced the child's Instagram account from the child phone")
         else -> line
     }
     private fun scrubbedCheckpointLines(raw: String): List<String> = if (raw.isEmpty()) emptyList() else raw.split("\n").map { scrubCheckpointLine(it) }
@@ -985,7 +985,7 @@ object GuardEngine {
 
     @Synchronized
     fun getCheckpointLogs(ctx: Context): String {
-        val raw = prefs(ctx).getString("checkpoint_logs", null) ?: return "尚未有診斷記錄。"
+        val raw = prefs(ctx).getString("checkpoint_logs", null) ?: return L("尚未有診斷記錄。", "No diagnostic records yet.")
         val clean = scrubbedCheckpointLines(raw).joinToString("\n")
         if (clean != raw) prefs(ctx).edit().putString("checkpoint_logs", clean).apply()
         return clean
@@ -1133,21 +1133,21 @@ object GuardEngine {
     /** Every notification: the app's shield glyph as small icon (the stock lock only if the drawable is missing) and the brand colour. */
     fun notificationIcon(ctx: Context): Int = ctx.resources.getIdentifier("ic_guard_shield", "drawable", ctx.packageName).takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_lock
     val NOTIFICATION_COLOR: Int = 0xFF1565C0.toInt()   // Morning sky brand primary (light accentSeafoam); the shade reads on light and dark shades
-    fun captureScopeSummary(ctx:Context):String = "擴展擷取已啟用 · 傳入訊息" +
-        (if(outgoingCaptureAllowed(ctx))"、已送出的傳出訊息" else "；不含傳出訊息") +
-        (if(trustedContextAllowed(ctx))"；包含信任對象的一般脈絡" else "；不含信任對象的一般脈絡")
+    fun captureScopeSummary(ctx:Context):String = L("擴展擷取已啟用 · 傳入訊息", "Extended capture is on · incoming messages") +
+        (if(outgoingCaptureAllowed(ctx))L("、已送出的傳出訊息", ", sent outgoing messages") else L("；不含傳出訊息", "; no outgoing messages")) +
+        (if(trustedContextAllowed(ctx))L("；包含信任對象的一般脈絡", "; general context from trusted contacts") else L("；不含信任對象的一般脈絡", "; no general context from trusted contacts"))
 
     fun refreshMonitoringDisclosure(ctx: Context) {
         val manager = ctx.getSystemService(NotificationManager::class.java) ?: return
         if (!isChildMode(ctx)) { manager.cancel(7001); return }
-        manager.createNotificationChannel(NotificationChannel("child_disclosure", "子女模式監察提示", NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), NotificationManager.IMPORTANCE_LOW))
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val open = PendingIntent.getActivity(ctx, 7001, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val active = collectionAllowed(ctx) && (!captureServicesAvailable || isNotificationListenerEnabledStatic(ctx) || isAccessibilityEnabledStatic(ctx))
         val notification = Notification.Builder(ctx, "child_disclosure")
             .setSmallIcon(notificationIcon(ctx)).setColor(NOTIFICATION_COLOR)
-            .setContentTitle(if (!collectionAllowed(ctx)) "Convoy · 擷取及傳送已停止" else if (active) "Convoy · 子女監察模式" else "Convoy · 子女模式等待設定")
-            .setContentText(if(!collectionAllowed(ctx))"不擷取新內容，也不傳送待傳記錄。" else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else if(!captureServicesAvailable)ScoresChildCopy.PLAY_EDITION else "IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。"))
+            .setContentTitle(if (!collectionAllowed(ctx)) L("Convoy · 擷取及傳送已停止", "Convoy · Capture and sending stopped") else if (active) L("Convoy · 子女監察模式", "Convoy · Child monitoring mode") else L("Convoy · 子女模式等待設定", "Convoy · Child mode waiting for setup"))
+            .setContentText(if(!collectionAllowed(ctx))L("不擷取新內容，也不傳送待傳記錄。", "Not capturing new content or sending queued records.") else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else if(!captureServicesAvailable)ScoresChildCopy.PLAY_EDITION else L("IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。", "Instagram alerts are sent encrypted to the paired parent. Tap to see permissions and status.")))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
         try { manager.notify(7001, notification) } catch (_: SecurityException) { /* Permission changed while posting. */ }
     }
@@ -1258,7 +1258,7 @@ object GuardEngine {
     }
 
     /** Chat invitations (V43 text and igguard://pair links) are not accepted for new pairings (design 2.8). */
-    const val INVITE_REFUSED = "此手機不再接受聊天邀請或配對連結。請在家長手機選擇「加入子女」，再用此手機掃描家長手機上的 QR 碼。\nThis phone no longer accepts chat invitations or pairing links. On the parent phone choose “Add a child”, then scan the QR code shown there with this phone."
+    val INVITE_REFUSED get() = L("此手機不再接受聊天邀請或配對連結。請在家長手機選擇「加入子女」，再用此手機掃描家長手機上的 QR 碼。\nThis phone no longer accepts chat invitations or pairing links. On the parent phone choose “Add a child”, then scan the QR code shown there with this phone.", "This phone no longer accepts chat invitations or pairing links. On the parent phone choose “Add a child”, then scan the QR code shown there with this phone.")
 
     /** Parent secrets that a pairing link must never remove as a side effect. */
     fun parentSecretsPresent(ctx: Context): Boolean = listOf("parent_master_password", "parent_share_verifier", "parent_signing_public", "parent_signing_private")
@@ -1412,7 +1412,7 @@ object GuardEngine {
             val eventId = result.complete.optString("event_id")
             if (!eventId.startsWith("control:")) return null
             val replaced = if (pairingReplacesChild(ctx)) getOrCreateFamilyToken(ctx) else null
-            if (replaced != null) try { rotateKeyAndNotifyChild(ctx, true); lastResetEvent?.let { deliveryCallbacks.remove(it) } } catch (_: Exception) { addCheckpointLog(ctx, "CP3-PAIR", "未能為被取代的子女手機保留解除指令") }
+            if (replaced != null) try { rotateKeyAndNotifyChild(ctx, true); lastResetEvent?.let { deliveryCallbacks.remove(it) } } catch (_: Exception) { addCheckpointLog(ctx, "CP3-PAIR", L("未能為被取代的子女手機保留解除指令", "Could not keep the release command for the replaced child phone")) }
             val released = (releasedFamilyTokens(ctx) + listOfNotNull(replaced)).distinct().joinToString(",")
             setFamilyToken(ctx, result.token, preserveFamilyHistory = true, qrOnly = true)
             val editor = prefs(ctx).edit().putString(PINNED_CHILD_KEY, key).putLong(PAIRING_PENDING_MS, now).remove("pending_rotation_json").putString(RELEASED_FAMILY_TOKENS, released)
@@ -1424,7 +1424,7 @@ object GuardEngine {
             val frames = AlertFrames.split(result.complete).mapIndexed { index, frame -> "$eventId:$index" to encryptPayload(result.token, frame.toString()) }
             FamilyEvidence(ctx).use { it.enqueueBatch(scope, frames, role = "parent", kind = "control") }
             if (onSent != null) deliveryCallbacks[scope to eventId] = DeliveryCallback(session) { ok, _ -> onSent(ok) }
-            addCheckpointLog(ctx, "CP3-PAIR", "已固定子女手機金鑰，等待子女手機確認")
+            addCheckpointLog(ctx, "CP3-PAIR", L("已固定子女手機金鑰，等待子女手機確認", "Child phone key pinned, waiting for the child phone to confirm"))
             StoredPairing(eventId, session)
         }
         CloudRelay.connect(ctx); retryPendingAlerts(ctx, justQueued = true)
@@ -1442,9 +1442,9 @@ object GuardEngine {
         FamilyEvidence(ctx).use { it.discardPending(getChannelTopic(ctx), "parent") }
         check(prefs(ctx).edit().remove(PINNED_CHILD_KEY).remove(PAIRING_PENDING_MS).remove(CHILD_RECORD_STATE).also { e -> DeliveryHealth.PARENT_KEYS.forEach { e.remove(it) } }.putBoolean(PAIRING_FAILED, true)
             .putBoolean(PAIRING_CANCELLED, force).commit())
-        addCheckpointLog(ctx, "CP3-PAIR", if (force) "家長已取消未完成的配對" else "子女手機未在 10 分鐘內確認；配對已取消")
+        addCheckpointLog(ctx, "CP3-PAIR", if (force) L("家長已取消未完成的配對", "The parent cancelled the unfinished pairing") else L("子女手機未在 10 分鐘內確認；配對已取消", "The child phone did not confirm within 10 minutes; pairing cancelled"))
         relayGeneration++; CloudRelay.disconnect()
-        CloudRelay.retireRoom(ctx) { ok, _ -> addCheckpointLog(ctx, "CP3-PAIR", if (ok) "已刪除未完成配對的中繼房間" else "未能確認刪除未完成配對的中繼房間") }
+        CloudRelay.retireRoom(ctx) { ok, _ -> addCheckpointLog(ctx, "CP3-PAIR", if (ok) L("已刪除未完成配對的中繼房間", "Deleted the relay room of the unfinished pairing") else L("未能確認刪除未完成配對的中繼房間", "Could not confirm that the relay room of the unfinished pairing was deleted")) }
         true
     }
 
@@ -1565,7 +1565,7 @@ object GuardEngine {
                 RiskLocal.sendContentFreeAlerts(ctx,contentFreeAlerts,expectedSession)
             }
         } catch(e:Exception) {
-            accepted.clear();cpLastHttpStatus="未能保留對話 · ${e.javaClass.simpleName} · 請保持畫面並重試"
+            accepted.clear();cpLastHttpStatus=L("未能保留對話 · ${e.javaClass.simpleName} · 請保持畫面並重試", "Could not keep the conversation · ${e.javaClass.simpleName} · keep the screen open and try again")
             return emptyList()
         }
         if(accepted.isNotEmpty()){retryPendingAlerts(ctx,justQueued=true);ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))}
@@ -1610,7 +1610,7 @@ object GuardEngine {
         val existing = getChildSelfHandle(ctx)
         if (clean == existing) return
         setChildSelfHandle(ctx, clean)
-        addCheckpointLog(ctx, "CP1-ID", "已自動識別子女 IG 帳號")
+        addCheckpointLog(ctx, "CP1-ID", L("已自動識別子女 IG 帳號", "Found the child's Instagram account automatically"))
         if (isChildMode(ctx)) {
             sendAlertFromChild(ctx, "tamper_attempt", "Account Guard", "子女手機記錄的 Instagram 帳號已變更。", bypassDedupe = true)
             val token = getOrCreateFamilyToken(ctx)
@@ -1732,10 +1732,10 @@ object GuardEngine {
         onComplete: ((Boolean, String) -> Unit)? = null
     ) {
         if (!transferAllowed(ctx)) {
-            completeAlertCallback(onComplete, false, "尚未同意使用條款，擷取及轉傳未啟用"); return
+            completeAlertCallback(onComplete, false, L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off")); return
         }
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
-            completeAlertCallback(onComplete,false,"家庭配對已變更，原擷取已停止");return
+            completeAlertCallback(onComplete,false,L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped"));return
         }
         val token=expectedSession?.second ?: getOrCreateFamilyToken(ctx)
         val topic=getChannelTopicForToken(token)
@@ -1748,12 +1748,12 @@ object GuardEngine {
         val bypass = bypassDedupe || reason == "test_alert" || reason == "heartbeat_ok"
 
         if (!shouldSendAlert(dedupeKey, windowMs = windowMs, bypassDedupe = bypass)) {
-            addCheckpointLog(ctx, "CP2-DEDUPE", "略過重複警報")
+            addCheckpointLog(ctx, "CP2-DEDUPE", L("略過重複警報", "Skipped a duplicate alert"))
             onComplete?.invoke(false, "Duplicate suppressed")
             return
         }
 
-        addCheckpointLog(ctx, "CP2-MATCH", "[$reason] 已擷取警報；診斷記錄不含訊息內容")
+        addCheckpointLog(ctx, "CP2-MATCH", L("[$reason] 已擷取警報；診斷記錄不含訊息內容", "[$reason] Alert captured; the diagnostic record has no message content"))
 
         val plain = JSONObject().apply {
             put("type", "alert")
@@ -1870,7 +1870,7 @@ object GuardEngine {
         onComplete: ((Boolean, String) -> Unit)?,
         expectedSession: Triple<String,String,Int>? = null
     ) {
-        if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,"擷取與待傳送已停止");return}
+        if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,L("擷取與待傳送已停止", "Capture and queued sending are stopped"));return}
         val payload = JSONObject(plainJson)
         if (payload.optString("type") == "alert") {
             try {
@@ -1887,16 +1887,16 @@ object GuardEngine {
                         FamilyEvidence(ctx).use { it.enqueueBatch(topic,outgoing,waitForReceipt=receiptRequested) };true
                     }
                 }
-                if(!queued){completeAlertCallback(onComplete,false,"家庭配對已變更，原傳送已停止");return}
+                if(!queued){completeAlertCallback(onComplete,false,L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped"));return}
                 if(payload.optString("reason")=="sexual_or_grooming_content")TeenNotice.tell(ctx,TeenNotice.Kind.ALERT)
                 if(onComplete!=null)deliveryCallbacks[topic to payload.getString("event_id")] = DeliveryCallback(queuedSession) { success,message ->
                     val same=captureRelaySession(ctx)==queuedSession
-                    completeAlertCallback(onComplete,same && success,if(same)message else "家庭配對已變更，原傳送已停止")
+                    completeAlertCallback(onComplete,same && success,if(same)message else L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped"))
                 }
-                cpLastHttpStatus = "已加密儲存，等待中繼站接收"
+                cpLastHttpStatus = L("已加密儲存，等待中繼站接收", "Saved encrypted, waiting for the relay to accept it")
                 retryPendingAlerts(ctx, justQueued = true)
             } catch (e: Exception) {
-                cpLastHttpStatus = "未能儲存或傳送 · ${e.javaClass.simpleName}"
+                cpLastHttpStatus = L("未能儲存或傳送 · ${e.javaClass.simpleName}", "Could not save or send · ${e.javaClass.simpleName}")
                 completeAlertCallback(onComplete,false,cpLastHttpStatus)
             }
             return
@@ -1923,13 +1923,13 @@ object GuardEngine {
                 FamilyEvidence(ctx).use{it.enqueueBatch(topic,frames,waitForReceipt=waits,role=origin.first,kind=if(type=="alert_receipt")"receipt" else "control")}
                 if(onComplete!=null)deliveryCallbacks[topic to eventId]=DeliveryCallback(origin){success,message->
                     val same=captureRelaySession(ctx)==origin
-                    completeAlertCallback(onComplete,same && success,if(same)message else "家庭配對已變更，原傳送已停止")
+                    completeAlertCallback(onComplete,same && success,if(same)message else L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped"))
                 }
             }
-            cpLastHttpStatus="指令已加密保留 · 等待中繼確認"
+            cpLastHttpStatus=L("指令已加密保留 · 等待中繼確認", "Command saved encrypted · waiting for the relay to confirm")
             retryPendingAlerts(ctx, justQueued = true)
         } catch(e:Exception) {
-            cpLastHttpStatus="未能保留指令 · ${e.javaClass.simpleName}"
+            cpLastHttpStatus=L("未能保留指令 · ${e.javaClass.simpleName}", "Could not keep the command · ${e.javaClass.simpleName}")
             completeAlertCallback(onComplete,false,cpLastHttpStatus)
         }
     }
@@ -1943,13 +1943,13 @@ object GuardEngine {
         for((key,callback) in deliveryCallbacks.entries.toList()) {
             val scope=key.first
             val active=captureRelaySession(ctx)==callback.origin
-            if(!active){if(deliveryCallbacks.remove(key,callback))completeAlertCallback(callback.complete,false,"家庭配對已變更，原傳送已停止");continue}
+            if(!active){if(deliveryCallbacks.remove(key,callback))completeAlertCallback(callback.complete,false,L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped"));continue}
             var accepted=false;var due=false
             try { FamilyEvidence(ctx).use { db -> accepted=db.unacceptedEventCount(scope,key.second)==0;due=db.eventDue(scope,key.second,System.currentTimeMillis()) } }
             catch (_: Exception) {}
             if(!active || accepted || !due) {
                 if(deliveryCallbacks.remove(key,callback))completeAlertCallback(callback.complete,active && accepted,
-                    if(!active)"家庭配對已變更，原傳送已停止" else if(accepted)cpLastHttpStatus else "未送達：已加密保留，稍後重試")
+                    if(!active)L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped") else if(accepted)cpLastHttpStatus else L("未送達：已加密保留，稍後重試", "Not delivered: kept encrypted, will retry later"))
             }
         }
     }
@@ -2014,12 +2014,12 @@ object GuardEngine {
         val editor=prefs(ctx).edit().putBoolean(CHILD_REMOTE_RESET,true)
         for(key in listOf(PINNED_CHILD_KEY,PAIRING_PENDING_MS,CHILD_RECORD_STATE,REMOTE_RESET_EVENT,"parent_last_child_hb_ms","parent_last_child_hb_text","parent_hb_missing_alerted")+DeliveryHealth.PARENT_KEYS)editor.remove(key)
         check(editor.commit())
-        addCheckpointLog(ctx,"CP3-RESET","子女手機已遠端重設；已停止信任其金鑰，須用 QR 碼重新配對")
+        addCheckpointLog(ctx,"CP3-RESET",L("子女手機已遠端重設；已停止信任其金鑰，須用 QR 碼重新配對", "The child phone was reset remotely; its key is no longer trusted, so pair again with a QR code"))
     }
     fun retryPendingAlerts(ctx: Context, force: Boolean = false, justQueued: Boolean = false) {
         if (!AppConsent.hasAccepted(ctx) || getRole(ctx)=="unconfigured") return
         try{prepareRelayOutbox(ctx)}catch(_:Exception){
-            cpLastHttpStatus="加密佇列需要復原 · 已保留原有片段，請保留 App 資料"
+            cpLastHttpStatus=L("加密佇列需要復原 · 已保留原有片段，請保留 App 資料", "The encrypted queue needs recovery · existing parts are kept, so keep the app data")
             val origin=captureRelaySession(ctx)
             for((key,callback) in deliveryCallbacks.entries.toList())if(callback.origin==origin && deliveryCallbacks.remove(key,callback))completeAlertCallback(callback.complete,false,cpLastHttpStatus)
             return
@@ -2059,7 +2059,7 @@ object GuardEngine {
                             // A signed receipt may have overtaken the publish acknowledgment.
                             val stillPending=FamilyEvidence(app).use{it.pendingEvent(next.second,frame.id)}
                             if(!result.accepted || !frame.waitForReceipt || stillPending)cpLastHttpStatus=result.message
-                            addCheckpointLog(app,if(result.accepted)"CP3-RELAY" else "CP3-ERR",if(result.accepted)"中繼已接收加密封包；家長是否收到另行確認" else result.message)
+                            addCheckpointLog(app,if(result.accepted)"CP3-RELAY" else "CP3-ERR",if(result.accepted)L("中繼已接收加密封包；家長是否收到另行確認", "The relay accepted the encrypted packet; whether the parent received it is confirmed separately") else result.message)
                         }
                         if(!result.accepted){if(result.contextFull || result.expired)continue@deliveryLoop else break@deliveryLoop}
                     }
@@ -2224,21 +2224,21 @@ object GuardEngine {
                 if(role=="child")noteReceiptForDeliveryHealth(ctx,getChannelTopic(ctx),inner.getString("event_id"))
                 if(role=="child" && inner.optString("outcome")=="stored")RiskReporter.confirmed(ctx,getChannelTopic(ctx),inner.getString("event_id"))
                 FamilyEvidence(ctx).use{it.acknowledgeEvent(getChannelTopic(ctx),inner.getString("event_id"))}
-                cpLastHttpStatus = if(inner.optString("outcome")=="discarded") "家長已刪除此記錄 · 停止重試" else "家長手機已確認接收 · 不代表已閱讀"
+                cpLastHttpStatus = if(inner.optString("outcome")=="discarded") L("家長已刪除此記錄 · 停止重試", "The parent deleted this record · retrying stopped") else L("家長手機已確認接收 · 不代表已閱讀", "The parent phone confirmed receipt · this does not mean it was read")
                 ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
             }
             "sync_trusted" -> {
                 val csv = inner.optString("trusted_csv")
                 val list = csv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 setTrustedHandles(ctx, list)
-                addCheckpointLog(ctx, "CP4-SYNC", "已更新信任名單（${list.size} 個帳號）")
+                addCheckpointLog(ctx, "CP4-SYNC", L("已更新信任名單（${list.size} 個帳號）", "Trusted list updated (${list.size} accounts)"))
                 ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
             }
             "sync_child_handle" -> {
                 if (role == "parent") {
                     val detected = inner.optString("child_self_handle")
                     if (detected.isNotEmpty() && applyChildHandleFromRecord(ctx, detected, msgTs)) {
-                        addCheckpointLog(ctx, "CP4-ID", "已從子女手機同步子女 IG 帳號")
+                        addCheckpointLog(ctx, "CP4-ID", L("已從子女手機同步子女 IG 帳號", "Synced the child's Instagram account from the child phone"))
                         ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                     }
                 }
@@ -2255,7 +2255,7 @@ object GuardEngine {
                         .putLong("synced_15m_rt", now + minOf(exp - wallClock(), UNLOCK_CODE_MS))
                         .putLong("synced_15m_start_rt", now).putString("synced_15m_boot", bootMarker(ctx))
                         .apply()
-                    addCheckpointLog(ctx, "CP4-SYNC", "已收到加密的 15 分鐘解鎖碼")
+                    addCheckpointLog(ctx, "CP4-SYNC", L("已收到加密的 15 分鐘解鎖碼", "Received the encrypted 15-minute unlock code"))
                 }
             }
             "key_rotated" -> {
@@ -2267,7 +2267,7 @@ object GuardEngine {
                     // The waiting records moved to the new room (FamilyEvidence.rotate): send them now, not at the next trigger.
                     // Only starts the delivery thread; its relay I/O runs outside pollLock (held here, re-entrant).
                     retryPendingAlerts(ctx, justQueued = true)
-                    addCheckpointLog(ctx, "CP4-KEY", "已自動更新為新的家長家庭金鑰")
+                    addCheckpointLog(ctx, "CP4-KEY", L("已自動更新為新的家長家庭金鑰", "Automatically updated to the new parent family key"))
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
@@ -2276,7 +2276,7 @@ object GuardEngine {
                     grantTemporaryUnlock(ctx, 10 * 60_000L)
                     committedControlState?.let { check(prefs(ctx).edit().putString("control_state_json", it).commit()) }
                     setRole(ctx, "unconfigured")
-                    addCheckpointLog(ctx, "CP4-RESET", "家長已遠端解除並重設子女手機")
+                    addCheckpointLog(ctx, "CP4-RESET", L("家長已遠端解除並重設子女手機", "The parent released and reset the child phone remotely"))
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
@@ -2305,7 +2305,7 @@ object GuardEngine {
                     if (verified != null && reason in setOf("heartbeat_ok", "tamper_attempt")) noteDeliveryHealth(ctx, inner, onNewAlertForParent, deliveryClock())
                     val pending = try { JSONObject(prefs(ctx).getString("pending_rotation_json", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
                     if (token == pending.optString("new_token")) prefs(ctx).edit().remove("pending_rotation_json").apply()
-                    addCheckpointLog(ctx, "CP4-RECV", "已解密 $reason")
+                    addCheckpointLog(ctx, "CP4-RECV", L("已解密 $reason", "Decrypted $reason"))
                     if(ConversationCapture.actionable(inner) || reason=="test_alert")onNewAlertForParent?.invoke(inner)
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
@@ -2324,7 +2324,7 @@ object GuardEngine {
         }
         RelayConsumption.CONSUMED
         } catch(e:Exception) {
-            cpLastPollStatus="本機未能完成儲存 · ${e.javaClass.simpleName} · 保留中繼記錄並重試"
+            cpLastPollStatus=L("本機未能完成儲存 · ${e.javaClass.simpleName} · 保留中繼記錄並重試", "Could not finish saving on this phone · ${e.javaClass.simpleName} · relay record kept, will retry")
             RelayConsumption.RETRY
         }
 
@@ -2520,7 +2520,7 @@ class IgNotificationListener : NotificationListenerService() {
         GuardEngine.cpNotifConnected = true
         GuardEngine.retryPendingAlerts(applicationContext,force=true)
         GuardEngine.refreshMonitoringDisclosure(this)
-        GuardEngine.addCheckpointLog(this, "CP1-NOTIF", "Instagram 通知讀取已連接")
+        GuardEngine.addCheckpointLog(this, "CP1-NOTIF", L("Instagram 通知讀取已連接", "Instagram notification access connected"))
         heartbeatHandler.removeCallbacks(periodicCheckRunnable)
         heartbeatHandler.postDelayed(periodicCheckRunnable, 15_000L)
     }
@@ -2528,7 +2528,7 @@ class IgNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         GuardEngine.cpNotifConnected = false
         heartbeatHandler.removeCallbacks(periodicCheckRunnable)
-        GuardEngine.addCheckpointLog(this, "CP1-NOTIF", "通知讀取已中斷")
+        GuardEngine.addCheckpointLog(this, "CP1-NOTIF", L("通知讀取已中斷", "Notification access disconnected"))
         if (GuardEngine.isChildMode(this) && Build.VERSION.SDK_INT >= 24) {
             try {
                 requestRebind(ComponentName(this, IgNotificationListener::class.java))
@@ -2629,7 +2629,7 @@ class IgNotificationListener : NotificationListenerService() {
             if(GuardEngine.captureRelaySession(this)!=observationSession)return
             val reason = GuardEngine.evaluateMessage(this, resolvedSender, resolvedMessage)
             if (reason == null) {
-                GuardEngine.addCheckpointLog(this, "CP2-TRUSTED", "已略過信任對象、自己或狀態訊息")
+                GuardEngine.addCheckpointLog(this, "CP2-TRUSTED", L("已略過信任對象、自己或狀態訊息", "Skipped a trusted contact, yourself or a status message"))
                 continue
             }
 
@@ -2749,7 +2749,7 @@ class IgAccessibilityService : AccessibilityService() {
         GuardEngine.cpAccConnected = true
         GuardEngine.refreshMonitoringDisclosure(this)
         GuardEngine.scheduleNextRandomHeartbeat(this)
-        GuardEngine.addCheckpointLog(this, "CP1-ACC", "Instagram 畫面保護已連接")
+        GuardEngine.addCheckpointLog(this, "CP1-ACC", L("Instagram 畫面保護已連接", "Instagram screen protection connected"))
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -2784,13 +2784,13 @@ class IgAccessibilityService : AccessibilityService() {
             lastRemoteSyncMs = now
             thread { GuardEngine.pollChannelOnce(applicationContext, since = "all") }
         }
-        if(!GuardEngine.monitoringNoticeAllowed(this)){GuardEngine.cpLastCaptureStatus="監察提示通知已關閉，已暫停擷取";return}
+        if(!GuardEngine.monitoringNoticeAllowed(this)){GuardEngine.cpLastCaptureStatus=L("監察提示通知已關閉，已暫停擷取", "The monitoring notice is turned off, so capture is paused");return}
         if(RiskLocal.uploadOnly(this))return   // manual upload: the Instagram screen is not read
         GuardEngine.cpAccConnected = true
         GuardEngine.cpLastAccTime = GuardEngine.nowTimeStr()
 
-        val root = rootInActiveWindow ?: run{GuardEngine.cpLastCaptureStatus="Instagram 尚未提供可讀取的前景視窗";return}
-        if(root.packageName?.toString()!=GuardEngine.INSTAGRAM_PKG){GuardEngine.cpLastCaptureStatus="目前前景視窗不是 Instagram";return}
+        val root = rootInActiveWindow ?: run{GuardEngine.cpLastCaptureStatus=L("Instagram 尚未提供可讀取的前景視窗", "Instagram has not provided a readable foreground window");return}
+        if(root.packageName?.toString()!=GuardEngine.INSTAGRAM_PKG){GuardEngine.cpLastCaptureStatus=L("目前前景視窗不是 Instagram", "The foreground window is not Instagram");return}
 
         val metrics = resources.displayMetrics
         val rootBounds=Rect();root.getBoundsInScreen(rootBounds)
@@ -2799,7 +2799,7 @@ class IgAccessibilityService : AccessibilityService() {
 
         val items = ArrayList<ScreenNodeItem>(90)
         collectScreenNodes(root,items,0,rootBounds,intArrayOf(0))
-        if (items.isEmpty()){GuardEngine.cpLastCaptureStatus="Instagram 未提供可讀取的文字節點";return}
+        if (items.isEmpty()){GuardEngine.cpLastCaptureStatus=L("Instagram 未提供可讀取的文字節點", "Instagram did not provide readable text nodes");return}
 
         // A named or semantic DM composer remains valid when a keyboard raises it above mid-screen.
         val dmComposerNode = items.firstOrNull { item ->
@@ -2858,7 +2858,7 @@ class IgAccessibilityService : AccessibilityService() {
         // ================= CONTEXT 2: STRICTLY INSIDE A 1-ON-1 / GROUP DM CHAT THREAD =================
         val isStrictlyInsideDmChat = !hasBottomNavTabs && dmComposerNode != null && topHeaderSender.isNotEmpty() && dmComposerNode.top>header!!.bottom
         if (!isStrictlyInsideDmChat) {
-            GuardEngine.cpLastCaptureStatus=when{hasBottomNavTabs->"目前是動態／導覽頁，沒有擷取對話";dmComposerNode==null->"未識別訊息輸入框 · 可讀節點 ${items.size}";topHeaderSender.isEmpty()->"未能確認對話對象 · 可讀節點 ${items.size}";else->"對話標題與輸入框位置不一致"}
+            GuardEngine.cpLastCaptureStatus=when{hasBottomNavTabs->L("目前是動態／導覽頁，沒有擷取對話", "This is a feed or navigation page; no conversation captured");dmComposerNode==null->L("未識別訊息輸入框 · 可讀節點 ${items.size}", "Message box not found · readable nodes ${items.size}");topHeaderSender.isEmpty()->L("未能確認對話對象 · 可讀節點 ${items.size}", "Could not confirm who the conversation is with · readable nodes ${items.size}");else->L("對話標題與輸入框位置不一致", "The conversation title and the message box position do not match")}
             // Issue #4 Fix: User is scrolling Home Feed, Reels, Explore, Stories, or DM Inbox list -> DO NOT read middle-of-screen texts!
             return
         }
@@ -2872,11 +2872,11 @@ class IgAccessibilityService : AccessibilityService() {
             val snapshots=visible.map{CapturedText(topHeaderSender,it.text,it.direction,
                 if(it.direction=="outgoing")account.ifEmpty{"子女"} else "",account,"visible_dm",labelFromToolbar=true)}
             val accepted=GuardEngine.captureMessages(this,snapshots,ConversationCapture.key(account,topHeaderSender),expectedSession=observationSession)
-            GuardEngine.cpLastCaptureStatus="雙向模式 · 可見訊息 ${visible.size} 則 · 本輪保留 ${accepted.size} 則（重複內容不重存）"
+            GuardEngine.cpLastCaptureStatus=L("雙向模式 · 可見訊息 ${visible.size} 則 · 本輪保留 ${accepted.size} 則（重複內容不重存）", "Two-way mode · visible messages ${visible.size} · kept this round ${accepted.size} (repeats are not stored again)")
             return
         }
 
-        GuardEngine.cpLastCaptureStatus="僅傳入警報模式 · 雙向範圍尚未確認"
+        GuardEngine.cpLastCaptureStatus=L("僅傳入警報模式 · 雙向範圍尚未確認", "Incoming-alerts-only mode · two-way scope not confirmed yet")
 
         // Read incoming left-aligned bubbles between the confirmed header and composer, including above a keyboard:
         // - Left edge must start near the left margin (<= 24% width)
@@ -3064,16 +3064,16 @@ class ParentAlertService : Service() {
                     .setData(Uri.Builder().scheme("igguard").authority("evidence").appendPath(scope).appendPath(eventId).build())
             val openIntent = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val generic = when(reason) {
-                "test_alert" -> "已收到子女手機的加密測試。可在裝置與傳送查看記錄。"
-                "sexual_or_grooming_content" -> "偵測到需留意的關鍵字。開啟查看記錄及尋求協助建議。"
-                "scores_threshold" -> "有對話的風險分數已達 50 或以上。開啟 App 查看分數。"
-                else -> "有新的家庭提醒，請開啟 App 查看。"
+                "test_alert" -> L("已收到子女手機的加密測試。可在裝置與傳送查看記錄。", "The encrypted test from the child phone arrived. See the record under Device and sending.")
+                "sexual_or_grooming_content" -> L("偵測到需留意的關鍵字。開啟查看記錄及尋求協助建議。", "A keyword that needs attention matched. Open to see the record and get help advice.")
+                "scores_threshold" -> L("有對話的風險分數已達 50 或以上。開啟 App 查看分數。", "A conversation's risk score reached 50 or more. Open the app to see the score.")
+                else -> L("有新的家庭提醒，請開啟 App 查看。", "There is a new family alert. Open the app to see it.")
             }
             val publicNotice = Notification.Builder(this, "ig_guard_alerts")
-                .setContentTitle("Convoy · 家庭提醒").setContentText("解鎖後開啟 App 查看。")
+                .setContentTitle(L("Convoy · 家庭提醒", "Convoy · Family alert")).setContentText(L("解鎖後開啟 App 查看。", "Unlock your phone, then open the app to see it."))
                 .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).build()
             val notif = Notification.Builder(this, "ig_guard_alerts")
-                .setContentTitle(if(reason == "sexual_or_grooming_content") "Convoy · 有一則需要留意的對話" else "Convoy · 家庭提醒")
+                .setContentTitle(if(reason == "sexual_or_grooming_content") L("Convoy · 有一則需要留意的對話", "Convoy · A conversation needs your attention") else L("Convoy · 家庭提醒", "Convoy · Family alert"))
                 .setContentText(generic).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicNotice)
                 .setOnlyAlertOnce(!elevate).addExtras(Bundle().apply{putInt("ig_review_priority",maxOf(priority,previous?.extras?.getInt("ig_review_priority",0)?:0))})
                 .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).setContentIntent(openIntent).setAutoCancel(true).build()
@@ -3102,8 +3102,8 @@ class ParentAlertService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val fgNotif = Notification.Builder(this, "ig_guard_monitor")
-            .setContentTitle("Convoy · 家長守護連線中")
-            .setContentText(if (GuardEngine.pinnedChildKey(this) != null) "已核實配對 · 加密即時守護" else "核對圖案：${GuardEngine.getSafetyEmojis(this)} · 加密即時守護")
+            .setContentTitle(L("Convoy · 家長守護連線中", "Convoy · Parent connection active"))
+            .setContentText(if (GuardEngine.pinnedChildKey(this) != null) L("已核實配對 · 加密即時守護", "Verified pairing · live encrypted connection") else L("核對圖案：${GuardEngine.getSafetyEmojis(this)} · 加密即時守護", "Check pictures: ${GuardEngine.getSafetyEmojis(this)} · live encrypted connection"))
             .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -3122,9 +3122,9 @@ class ParentAlertService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         stopForeground(STOP_FOREGROUND_REMOVE)
-        val text = "提醒可能延遲最多約 15 分鐘，直至再次開啟 App。\nAlerts may arrive up to about 15 minutes late until you open the app again."
+        val text = L("提醒可能延遲最多約 15 分鐘，直至再次開啟 App。\nAlerts may arrive up to about 15 minutes late until you open the app again.", "Alerts may arrive up to about 15 minutes late until you open the app again.")
         getSystemService(NotificationManager::class.java)?.notify(1, Notification.Builder(this, "ig_guard_monitor")
-            .setContentTitle("Convoy · 背景接收已暫停 / Background connection paused").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentTitle(L("Convoy · 背景接收已暫停 / Background connection paused", "Convoy · Background connection paused")).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build())
@@ -3185,11 +3185,11 @@ class MainActivity : Activity() {
             orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(48),dp(24),dp(24));tag="parent_privacy_lock"
             isSaveFromParentEnabled=false;setBackgroundColor(color(t.bgCanvas))
         }
-        box.addView(label("家長資料已鎖定\nParent data is locked",27f,t.textPrimary,true))
-        box.addView(label("使用手機的生物辨識或螢幕鎖驗證後查看。背景接收仍會繼續；請勿與其他人共用手機解鎖憑證。\nAuthenticate with your device lock to view family records. Background delivery continues.",15f,t.textSecondary,topPad=16,bottomPad=24))
-        box.addView(Button(this).apply {text="驗證並開啟 / Authenticate";tag="parent_authenticate";actionLook(this,t.btnPrimaryBg,t.btnPrimaryText,t);setOnClickListener{requestParentAuthentication()}})
-        box.addView(Button(this).apply {text="設定手機螢幕鎖 / Set device lock";actionLook(this,t.btnSecondaryBg,t.btnSecondaryText,t);setOnClickListener{
-            try{startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){Toast.makeText(this@MainActivity,"請在 Android 設定啟用螢幕鎖。",Toast.LENGTH_LONG).show()}
+        box.addView(label(L("家長資料已鎖定\nParent data is locked", "Parent data is locked"),27f,t.textPrimary,true))
+        box.addView(label(L("使用手機的生物辨識或螢幕鎖驗證後查看。背景接收仍會繼續；請勿與其他人共用手機解鎖憑證。\nAuthenticate with your device lock to view family records. Background delivery continues.", "Verify with your phone's biometrics or screen lock to view them. Background delivery continues. Do not share your phone's unlock credentials with anyone."),15f,t.textSecondary,topPad=16,bottomPad=24))
+        box.addView(Button(this).apply {text=L("驗證並開啟 / Authenticate", "Authenticate and open");tag="parent_authenticate";actionLook(this,t.btnPrimaryBg,t.btnPrimaryText,t);setOnClickListener{requestParentAuthentication()}})
+        box.addView(Button(this).apply {text=L("設定手機螢幕鎖 / Set device lock", "Set a device lock");actionLook(this,t.btnSecondaryBg,t.btnSecondaryText,t);setOnClickListener{
+            try{startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){Toast.makeText(this@MainActivity,L("請在 Android 設定啟用螢幕鎖。", "Turn on a screen lock in Android settings."),Toast.LENGTH_LONG).show()}
         }})
         setContentView(box)
     }
@@ -3204,12 +3204,12 @@ class MainActivity : Activity() {
         if((!GuardEngine.isParentMode(this) && !anyRole) || parentAuthPending)return
         val keyguard=getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
         if(keyguard?.isDeviceSecure != true){
-            if(GuardEngine.isParentMode(this)){Toast.makeText(this,"請先設定 Android 螢幕鎖。",Toast.LENGTH_LONG).show();renderParentLock()}
+            if(GuardEngine.isParentMode(this)){Toast.makeText(this,L("請先設定 Android 螢幕鎖。", "Set an Android screen lock first."),Toast.LENGTH_LONG).show();renderParentLock()}
             else {
                 // Not a parent screen: explain and stay where we are instead of showing a dead lock screen.
-                alert().setTitle("需要手機螢幕鎖").setMessage("要確認這個操作，請先在 Android 設定螢幕鎖，然後再試一次。")
-                    .setNegativeButton("知道了",null)
-                    .setPositiveButton("開啟安全設定"){_,_->try{startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){}}.show()
+                alert().setTitle(L("需要手機螢幕鎖", "A phone screen lock is needed")).setMessage(L("要確認這個操作，請先在 Android 設定螢幕鎖，然後再試一次。", "To confirm this action, first set a screen lock in Android settings, then try again."))
+                    .setNegativeButton(L("知道了", "Got it"),null)
+                    .setPositiveButton(L("開啟安全設定", "Open security settings")){_,_->try{startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){}}.show()
             }
             return
         }
@@ -3217,14 +3217,14 @@ class MainActivity : Activity() {
         try {
             if(Build.VERSION.SDK_INT>=30) {
                 val signal=android.os.CancellationSignal();parentAuthSignal=signal;val ticket=++parentAuthTicket
-                android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(if(fresh)"再次驗證以繼續" else "開啟 Convoy 家長資料")
+                android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(if(fresh)L("再次驗證以繼續", "Verify again to continue") else L("開啟 Convoy 家長資料", "Open Convoy parent data"))
                     .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                     .build().authenticate(signal,mainExecutor,object:android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
                         override fun onAuthenticationSucceeded(result:android.hardware.biometrics.BiometricPrompt.AuthenticationResult){if(ticket==parentAuthTicket)completeParentAuthentication(true)}
                         override fun onAuthenticationError(code:Int,message:CharSequence){if(ticket==parentAuthTicket)completeParentAuthentication(false)}
                     })
             } else {
-                val request=keyguard.createConfirmDeviceCredentialIntent(if(fresh)"再次驗證以繼續" else "Convoy 家長資料",if(fresh)"驗證後才會執行此操作。" else "驗證後查看家庭記錄及配對設定。")
+                val request=keyguard.createConfirmDeviceCredentialIntent(if(fresh)L("再次驗證以繼續", "Verify again to continue") else L("Convoy 家長資料", "Convoy parent data"),if(fresh)L("驗證後才會執行此操作。", "This action runs only after you verify.") else L("驗證後查看家庭記錄及配對設定。", "Verify to view family records and pairing settings."))
                     ?: throw SecurityException("Device authentication is unavailable")
                 startActivityForResult(request,parentAuthRequest)
             }
@@ -3238,7 +3238,7 @@ class MainActivity : Activity() {
             parentAuthPending=false;parentAuthSession=null;parentAuthAction=null;parentAuthSignal=null;parentAuthFresh=false
             if(isDestroyed)return
             if(success && expected!=null && expected==GuardEngine.captureRelaySession(this))action?.invoke()
-            else Toast.makeText(this,"驗證未完成，操作已取消。",Toast.LENGTH_SHORT).show()
+            else Toast.makeText(this,L("驗證未完成，操作已取消。", "Verification was not completed, so the action was cancelled."),Toast.LENGTH_SHORT).show()
             return
         }
         parentAuthPending=false;parentAuthSession=null;parentAuthAction=null;parentAuthSignal=null;parentAuthFresh=false
@@ -3246,7 +3246,7 @@ class MainActivity : Activity() {
         if(!success || expected==null || expected!=GuardEngine.captureRelaySession(this) || !GuardEngine.isParentMode(this)){
             // A cancelled re-check only cancels the action; the already authenticated session stays as it was.
             if(fresh && expected!=null && expected==GuardEngine.captureRelaySession(this) && GuardEngine.isParentMode(this) && parentAccess.isUnlocked(expected)){
-                Toast.makeText(this,"驗證未完成，操作已取消。",Toast.LENGTH_SHORT).show();return
+                Toast.makeText(this,L("驗證未完成，操作已取消。", "Verification was not completed, so the action was cancelled."),Toast.LENGTH_SHORT).show();return
             }
             parentAccess.lock();renderUi();return
         }
@@ -3652,14 +3652,14 @@ class MainActivity : Activity() {
         setIntent(Intent(Intent.ACTION_MAIN))
         @Suppress("DEPRECATION") val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
         if (!InstagramImport.allowed(this)) {
-            Toast.makeText(this, "只有子女手機選擇「手動上載」後，才能匯入檔案。 · Files can only be imported on the child phone after it chose manual upload.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, L("只有子女手機選擇「手動上載」後，才能匯入檔案。 · Files can only be imported on the child phone after it chose manual upload.", "Files can only be imported on the child phone after it chose manual upload."), Toast.LENGTH_LONG).show()
             return
         }
         val t = currentTheme()
-        showSheet("匯入這個檔案？ · Import this file?") { dialog ->
+        showSheet(L("匯入這個檔案？ · Import this file?", "Import this file?")) { dialog ->
             addView(label(sharedFileName(uri), 14f, t.textPrimary, bottomPad = 12))
-            addView(actionButton("匯入 · Import", t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
-            addView(actionButton("取消 · Cancel", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "share_import_cancel" })
+            addView(actionButton(L("匯入 · Import", "Import"), t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
+            addView(actionButton(L("取消 · Cancel", "Cancel"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "share_import_cancel" })
         }
     }
     private fun sharedFileName(uri: Uri): String = try {
@@ -3668,16 +3668,16 @@ class MainActivity : Activity() {
     /** Design 2.8: an invitation link or text never pairs this phone; the person is told to use the QR code instead. */
     private fun showInviteRefused() {
         val t = currentTheme()
-        showSheet("請改用 QR 碼 · Use the QR code") { dialog ->
+        showSheet(L("請改用 QR 碼 · Use the QR code", "Use the QR code")) { dialog ->
             addView(stateNote(Note.WARNING, GuardEngine.INVITE_REFUSED, t, cardTag = "invite_refused"))
-            addView(actionButton("關閉 · Close", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
+            addView(actionButton(L("關閉 · Close", "Close"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
         }
     }
     /** Plain explanation when a phone that holds parent authority is offered a pairing link. */
     private fun showPairingBlock(): Boolean {
         val message = when (GuardEngine.pairingBlock(this)) {
-            GuardEngine.PairingBlock.PARENT_ROLE -> "此手機是家長手機，不能用配對邀請改成子女手機。請先離開家庭或重設，再使用邀請。"
-            GuardEngine.PairingBlock.PARENT_DATA_PRESENT -> "此手機仍保存家長資料，不會被配對邀請刪除。請先離開家庭或重設，再使用邀請。"
+            GuardEngine.PairingBlock.PARENT_ROLE -> L("此手機是家長手機，不能用配對邀請改成子女手機。請先離開家庭或重設，再使用邀請。", "This phone is a parent phone, so a pairing invitation cannot turn it into a child phone. Leave the family or reset it first, then use the invitation.")
+            GuardEngine.PairingBlock.PARENT_DATA_PRESENT -> L("此手機仍保存家長資料，不會被配對邀請刪除。請先離開家庭或重設，再使用邀請。", "This phone still holds parent data, and a pairing invitation will not delete it. Leave the family or reset it first, then use the invitation.")
             null -> return false
         }
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -3687,7 +3687,7 @@ class MainActivity : Activity() {
         section = "permissions"
         if (activityVisible) syncRoleServices()
         renderUi(animate = true)
-        Toast.makeText(this, "已完成家庭配對。", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, L("已完成家庭配對。", "Family pairing is complete."), Toast.LENGTH_LONG).show()
     }
     override fun onResume() {
         super.onResume()
@@ -3758,7 +3758,7 @@ class MainActivity : Activity() {
         val next = selectedEntryRole
         val proceed: () -> Unit = proceed@{
             if (current == "parent") {
-                if (!GuardEngine.leaveParentRole(this)) { Toast.makeText(this, "未能完成；家長資料已保留。請重試。", Toast.LENGTH_LONG).show(); return@proceed }
+                if (!GuardEngine.leaveParentRole(this)) { Toast.makeText(this, L("未能完成；家長資料已保留。請重試。", "Could not finish; the parent data is kept. Please try again."), Toast.LENGTH_LONG).show(); return@proceed }
             } else if (current != "unconfigured") GuardEngine.setRole(this, "unconfigured")
             if (current != "unconfigured") syncRoleServices()
             section = if (next == "parent") "parent_setup" else "child_setup"
@@ -3766,30 +3766,30 @@ class MainActivity : Activity() {
         }
         when (current) {
             "child" -> verifyParentForRoleChange(onSuccess = proceed)
-            "parent" -> alert(critical = true).setTitle("離開家長身份？")
-                .setMessage("離開後，此手機會刪除家長主密碼與簽署金鑰，之後無法再管理已配對的子女手機。子女手機會一直受到保護，直到收到解除指令。已保存的家庭記錄會留在本機。")
-                .setNegativeButton("取消", null).setPositiveButton("離開家庭") { _, _ ->
-                    requireFreshParentAuth { releaseChildSheet("離開家長身份", "下一步會顯示目前的家長主密碼，並可同時解除子女手機。") { _, _ -> proceed() } }
+            "parent" -> alert(critical = true).setTitle(L("離開家長身份？", "Leave the parent role?"))
+                .setMessage(L("離開後，此手機會刪除家長主密碼與簽署金鑰，之後無法再管理已配對的子女手機。子女手機會一直受到保護，直到收到解除指令。已保存的家庭記錄會留在本機。", "After you leave, this phone deletes the parent master password and the signing key, and can no longer manage paired child phones. The child phone stays protected until it receives a release command. Saved family records stay on this phone."))
+                .setNegativeButton(L("取消", "Cancel"), null).setPositiveButton(L("離開家庭", "Leave family")) { _, _ ->
+                    requireFreshParentAuth { releaseChildSheet(L("離開家長身份", "Leave the parent role"), L("下一步會顯示目前的家長主密碼，並可同時解除子女手機。", "Next, the current parent master password is shown, and you can release the child phone at the same time.")) { _, _ -> proceed() } }
                 }.show()
             else -> proceed()
         }
     }
     /** [announceLeaving]: a role change tells the parent the child is leaving; the scoring model import/removal checks only the password. */
-    private fun verifyParentForRoleChange(title: String = "切換身份，需要家長確認。", announceLeaving: Boolean = true, onSuccess: () -> Unit) {
+    private fun verifyParentForRoleChange(title: String = L("切換身份，需要家長確認。", "Switching roles needs parent confirmation."), announceLeaving: Boolean = true, onSuccess: () -> Unit) {
         val t = currentTheme()
         showSheet(title) { dialog ->
-            addView(label("為保護既有家庭設定，請輸入目前的家長主密碼。", 14f, t.textSecondary, bottomPad = 18))
-            val password = inputBox(t, "家長主密碼", "", isPassword = true, remember = false).apply { tag = "role_password" }
+            addView(label(L("為保護既有家庭設定，請輸入目前的家長主密碼。", "To protect the existing family settings, enter the current parent master password."), 14f, t.textSecondary, bottomPad = 18))
+            val password = inputBox(t, L("家長主密碼", "Parent master password"), "", isPassword = true, remember = false).apply { tag = "role_password" }
             addView(password)
             val error = label("", 13f, t.warmCoral); addView(error)
             lateinit var verify: Button
-            verify = actionButton("驗證並繼續", t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
+            verify = actionButton(L("驗證並繼續", "Verify and continue"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
                 error.setTextColor(color(t.warmCoral)) // errors; the progress line below switches to the status colour
                 val remaining = GuardEngine.checkPasswordLockoutRemainingSec(this@MainActivity)
-                if (remaining > 0) { error.text = "輸入已鎖定，請等 $remaining 秒，或由家長手機遠端救援。"; return@actionButton }
+                if (remaining > 0) { error.text = L("輸入已鎖定，請等 $remaining 秒，或由家長手機遠端救援。", "Input is locked. Wait $remaining seconds, or use remote rescue from the parent phone."); return@actionButton }
                 if (!GuardEngine.passwordCheckRunning.compareAndSet(false, true)) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
                 val entered = password.text.toString()
-                fun checking(on: Boolean) { verify.isEnabled = !on; password.isEnabled = !on; verify.text = if (on) "核對中… · Checking…" else "驗證並繼續" }
+                fun checking(on: Boolean) { verify.isEnabled = !on; password.isEnabled = !on; verify.text = if (on) L("核對中… · Checking…", "Checking…") else L("驗證並繼續", "Verify and continue") }
                 checking(true)
                 // PBKDF2 takes seconds on older phones: off the main thread, as for the QR join (Join this family).
                 thread {
@@ -3798,10 +3798,10 @@ class MainActivity : Activity() {
                         GuardEngine.passwordCheckRunning.set(false)
                         GuardEngine.recordPasswordAttempt(this@MainActivity, ok) // every attempt counts, even if the sheet was closed meanwhile
                         if (isDestroyed || !dialog.isShowing) return@runOnUiThread
-                        if (!ok) { checking(false); error.text = "家長主密碼不正確。"; password.error = "請重新輸入"; return@runOnUiThread }
-                        inputDrafts.remove("家長主密碼")
+                        if (!ok) { checking(false); error.text = L("家長主密碼不正確。", "The parent master password is not correct."); password.error = L("請重新輸入", "Please enter it again"); return@runOnUiThread }
+                        inputDrafts.remove(L("家長主密碼", "Parent master password"))
                         if (!announceLeaving) { dialog.dismiss(); onSuccess(); return@runOnUiThread }
-                        error.setTextColor(color(t.textSecondary)); error.text = "正在通知家長手機…"
+                        error.setTextColor(color(t.textSecondary)); error.text = L("正在通知家長手機…", "Telling the parent phone…")
                         thread {
                             GuardEngine.announceChildLeaving(this@MainActivity, 6_000L)
                             runOnUiThread { if (!isDestroyed && dialog.isShowing) { dialog.dismiss(); onSuccess() } }
@@ -3855,7 +3855,7 @@ class MainActivity : Activity() {
         contentFrame.addView(scrollView, FrameLayout.LayoutParams(-1, -1))
         unlockTimerText = null
         if (role == "parent" && GuardEngine.parentKeyMigrationPending(this))
-            rootContainer.addView(stateNote(Note.WARNING, "金鑰升級尚未完成：目前仍使用原有簽署金鑰，接收及指令不受影響；下次開啟 App 會再試一次。", t))
+            rootContainer.addView(stateNote(Note.WARNING, L("金鑰升級尚未完成：目前仍使用原有簽署金鑰，接收及指令不受影響；下次開啟 App 會再試一次。", "The key upgrade is not finished: the existing signing key is still in use, and receiving and commands are not affected. The app will try again the next time you open it."), t))
         when {
             section == "role" -> renderRoleChoice(t)
             section == "parent_setup" && role == "unconfigured" -> renderParentSetup(t)
@@ -3878,11 +3878,11 @@ class MainActivity : Activity() {
     private fun buildHeader(t: ThemeColors, role: String) {
         fixedHeader.removeAllViews(); fixedHeader.setBackgroundColor(color(t.bgCanvas))
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(60) }
-        if (section.endsWith("_setup")) row.addView(iconButton("arrow-left", "返回身份選擇") { navigateTo("role") })
+        if (section.endsWith("_setup")) row.addView(iconButton("arrow-left", L("返回身份選擇", "Back to role choice")) { navigateTo("role") })
         else row.addView(icon("shield-check", t.accentSeafoam, 28))
         row.addView(label("Convoy", 18f, t.textPrimary, true).apply { setPadding(dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
         lateinit var themeToggle: View
-        themeToggle = iconButton(if (GuardEngine.isBrightTheme(this)) "moon" else "sun", "切換淺色或深色模式") {
+        themeToggle = iconButton(if (GuardEngine.isBrightTheme(this)) "moon" else "sun", L("切換淺色或深色模式", "Switch between light and dark mode")) {
             switchTheme(!GuardEngine.isBrightTheme(this), themeToggle)
         }
         row.addView(themeToggle)
@@ -3909,8 +3909,8 @@ class MainActivity : Activity() {
             @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.OPAQUE
         }
         bottomNav.background = pill; bottomNav.setPadding(dp(12), dp(8), dp(12), dp(10))
-        val destinations = if (role == "parent") listOf(Triple("overview", "house", "總覽"), Triple("alerts", "bell-simple", "提醒"), Triple("family", "users-three", "家庭"), Triple("settings", "gear-six", "設定"))
-            else listOf(Triple("overview", "house", "總覽"), Triple("permissions", "shield", "權限"), Triple("unlock", "key", "解鎖"), Triple("settings", "gear-six", "設定"))
+        val destinations = if (role == "parent") listOf(Triple("overview", "house", L("總覽", "Overview")), Triple("alerts", "bell-simple", L("提醒", "Alerts")), Triple("family", "users-three", L("家庭", "Family")), Triple("settings", "gear-six", L("設定", "Settings")))
+            else listOf(Triple("overview", "house", L("總覽", "Overview")), Triple("permissions", "shield", L("權限", "Permissions")), Triple("unlock", "key", L("解鎖", "Unlock")), Triple("settings", "gear-six", L("設定", "Settings")))
         for ((destination, glyph, title) in destinations) {
             val selected = section == destination || (destination == "overview" && section in setOf("scores", "scores_consent", "scores_change", "parent_view", "help"))
             val tab = LinearLayout(this).apply {
@@ -3955,46 +3955,46 @@ class MainActivity : Activity() {
         val t = currentTheme()
         statusText.text = when (GuardEngine.getRole(this)) {
             "parent" -> when {
-                GuardEngine.childRemotelyReset(this) -> "子女手機已遠端重設 · 須用 QR 碼重新配對"
-                GuardEngine.childPairingFailed(this) && GuardEngine.pinnedChildKey(this) == null -> "未與任何子女手機配對 · 須用 QR 碼重新配對"
-                GuardEngine.isChildHeartbeatOverdue(this) -> "子女回報逾時 · 請查看連接狀態"
-                GuardEngine.hasChildHeartbeat(this) -> "已收到子女回報 · 加密守護通道"
+                GuardEngine.childRemotelyReset(this) -> L("子女手機已遠端重設 · 須用 QR 碼重新配對", "Child phone was reset remotely · pair again with a QR code")
+                GuardEngine.childPairingFailed(this) && GuardEngine.pinnedChildKey(this) == null -> L("未與任何子女手機配對 · 須用 QR 碼重新配對", "Not paired with any child phone · pair again with a QR code")
+                GuardEngine.isChildHeartbeatOverdue(this) -> L("子女回報逾時 · 請查看連接狀態", "Child report overdue · check the connection status")
+                GuardEngine.hasChildHeartbeat(this) -> L("已收到子女回報 · 加密守護通道", "Child report received · encrypted channel")
                 else -> childReportWaiting()
             }
             "child" -> {
-                val line = if (RiskLocal.uploadOnly(this)) (if (RiskLocal.captureHeld(this)) "擷取已停止，等你決定 · 不讀取 Instagram" else "手動上載 · 不讀取 Instagram") else {
-                    val notification = if (!GuardEngine.isNotificationListenerEnabledStatic(this)) "通知未授權" else if (GuardEngine.cpNotifConnected) "通知已連接" else "通知等待連接"
-                    val screen = if (!GuardEngine.isAccessibilityEnabledStatic(this)) "畫面未授權" else if (GuardEngine.cpAccConnected) "畫面已連接" else "畫面等待連接"
-                    val capture=if(GuardEngine.fullCaptureEnabled(this))"雙向擷取已啟用" else "只擷取傳入警報"
+                val line = if (RiskLocal.uploadOnly(this)) (if (RiskLocal.captureHeld(this)) L("擷取已停止，等你決定 · 不讀取 Instagram", "Capture stopped, waiting for your choice · Instagram is not read") else L("手動上載 · 不讀取 Instagram", "Manual upload · Instagram is not read")) else {
+                    val notification = if (!GuardEngine.isNotificationListenerEnabledStatic(this)) L("通知未授權", "Notifications not allowed") else if (GuardEngine.cpNotifConnected) L("通知已連接", "Notifications connected") else L("通知等待連接", "Notifications waiting to connect")
+                    val screen = if (!GuardEngine.isAccessibilityEnabledStatic(this)) L("畫面未授權", "Screen not allowed") else if (GuardEngine.cpAccConnected) L("畫面已連接", "Screen connected") else L("畫面等待連接", "Screen waiting to connect")
+                    val capture=if(GuardEngine.fullCaptureEnabled(this))L("雙向擷取已啟用", "Two-way capture on") else L("只擷取傳入警報", "Incoming alerts only")
                     "$notification · $screen · $capture"
                 }
-                line + GuardEngine.pendingDeliveryCount(this).let { if (it > 0) " · 待確認 $it" else "" } + if (GuardEngine.isTemporarilyUnlocked(this)) " · 暫時解鎖中" else ""
+                line + GuardEngine.pendingDeliveryCount(this).let { if (it > 0) L(" · 待確認 $it", " · Waiting for confirmation $it") else "" } + if (GuardEngine.isTemporarilyUnlocked(this)) L(" · 暫時解鎖中", " · Temporarily unlocked") else ""
             }
-            else -> "選擇這部手機的身份"
+            else -> L("選擇這部手機的身份", "Choose this phone's role")
         }
         statusText.setTextColor(color(if (GuardEngine.isParentMode(this) && GuardEngine.isChildHeartbeatOverdue(this)) t.warmCoral else t.textSecondary))
-        unlockTimerText?.text = if (GuardEngine.getUnlockRemainingSeconds(this) > 0) "暫時解鎖中 · 剩餘 ${formatSeconds(GuardEngine.getUnlockRemainingSeconds(this))}" else "保護已重新上鎖"
+        unlockTimerText?.text = if (GuardEngine.getUnlockRemainingSeconds(this) > 0) L("暫時解鎖中 · 剩餘 ${formatSeconds(GuardEngine.getUnlockRemainingSeconds(this))}", "Temporarily unlocked · ${formatSeconds(GuardEngine.getUnlockRemainingSeconds(this))} left") else L("保護已重新上鎖", "Protection is locked again")
     }
     /** No heartbeat yet: a scores-mode report from the child phone still counts as having heard from it. */
     private fun childReportWaiting(): String =
-        FamilyEvidence(this).use { it.scoresModeState(GuardEngine.getChannelTopic(this)) }?.let { "已收到子女手機報告 · 最後 ${ScoresUi.time(it.receivedAt)}" } ?: "等待子女手機回報"
+        FamilyEvidence(this).use { it.scoresModeState(GuardEngine.getChannelTopic(this)) }?.let { L("已收到子女手機報告 · 最後 ${ScoresUi.time(it.receivedAt)}", "Child phone report received · last ${ScoresUi.time(it.receivedAt)}") } ?: L("等待子女手機回報", "Waiting for the child phone to report")
     private fun formatSeconds(seconds: Long) = "%02d:%02d".format(seconds / 60, seconds % 60)
     private fun heading(title: String, subtitle: String, t: ThemeColors) {
         rootContainer.addView(label(title, 27f, t.textPrimary, true, bottomPad = 10))
         if (subtitle.isNotEmpty()) rootContainer.addView(label(subtitle, 14f, t.textSecondary, bottomPad = 22))
     }
     private fun renderRoleChoice(t: ThemeColors) {
-        rootContainer.addView(label("每一段成長，都值得守護", 12f, t.accentSeafoam, true, bottomPad = 14))
-        rootContainer.addView(label("一起，\n守護成長。", 36f, t.textPrimary, true, bottomPad = 18))
-        rootContainer.addView(label("選擇這部手機的使用者。\n讓每個人都有適合自己的守護方式。", 14f, t.textSecondary, bottomPad = 28))
-        for ((role, title, description) in listOf(Triple("parent", "我是家長", "查看提醒、管理家庭與保護設定。"), Triple("child", "這是子女手機", "連結家人，建立安心的上網空間。"))) {
+        rootContainer.addView(label(L("每一段成長，都值得守護", "Every stage of growing up is worth looking after"), 12f, t.accentSeafoam, true, bottomPad = 14))
+        rootContainer.addView(label(L("一起，\n守護成長。", "Together,\nwe watch over growing up."), 36f, t.textPrimary, true, bottomPad = 18))
+        rootContainer.addView(label(L("選擇這部手機的使用者。\n讓每個人都有適合自己的守護方式。", "Choose who uses this phone.\nEveryone gets the kind of protection that suits them."), 14f, t.textSecondary, bottomPad = 28))
+        for ((role, title, description) in listOf(Triple("parent", L("我是家長", "I'm a parent"), L("查看提醒、管理家庭與保護設定。", "See alerts and manage the family and protection settings.")), Triple("child", L("這是子女手機", "This is a child's phone"), L("連結家人，建立安心的上網空間。", "Connect with your family and build a calmer space online.")))) {
             val selected = selectedEntryRole == role
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(20), dp(16), dp(20)); minimumHeight = dp(100)
                 background = ripple(if (selected) t.bgChip else t.bgCard, 14, if (selected) t.accentSeafoam else t.accentPowderSky)
                 isClickable = true; isFocusable = true; isSelected = selected
-                contentDescription = "$title。$description"
+                contentDescription = L("$title。$description", "$title. $description")
                 tag = "entry_$role"; setOnClickListener { selectEntryRole(role) }
                 describeAsControl(choice=true)
             }
@@ -4007,37 +4007,37 @@ class MainActivity : Activity() {
             rootContainer.addView(card, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(12)) })
         }
         if (GuardEngine.pairingBlock(this) == GuardEngine.PairingBlock.PARENT_DATA_PRESENT)
-            rootContainer.addView(row("key", "移除此手機上的家長資料", "此手機已不是家長手機，但仍保存家長主密碼或簽署金鑰。", t) {
-                alert(critical = true).setTitle("移除家長資料？")
-                    .setMessage("將刪除此手機上的家長主密碼與簽署金鑰，之後無法再管理已配對的子女手機。子女手機會一直受到保護，直到收到解除指令或輸入原本的家長主密碼。")
-                    .setNegativeButton("取消", null).setPositiveButton("移除家長資料") { _, _ ->
+            rootContainer.addView(row("key", L("移除此手機上的家長資料", "Remove parent data from this phone"), L("此手機已不是家長手機，但仍保存家長主密碼或簽署金鑰。", "This phone is no longer a parent phone, but it still holds the parent master password or signing key."), t) {
+                alert(critical = true).setTitle(L("移除家長資料？", "Remove parent data?"))
+                    .setMessage(L("將刪除此手機上的家長主密碼與簽署金鑰，之後無法再管理已配對的子女手機。子女手機會一直受到保護，直到收到解除指令或輸入原本的家長主密碼。", "This deletes the parent master password and signing key on this phone, and you can no longer manage paired child phones. The child phone stays protected until it receives a release command or the original parent master password is entered."))
+                    .setNegativeButton(L("取消", "Cancel"), null).setPositiveButton(L("移除家長資料", "Remove parent data")) { _, _ ->
                         requireFreshDeviceAuth {
                             if (GuardEngine.getRole(this) == "unconfigured" && GuardEngine.removeLeftoverParentData(this)) renderUi()
-                            else Toast.makeText(this, "未能完成；家長資料已保留。請重試。", Toast.LENGTH_LONG).show()
+                            else Toast.makeText(this, L("未能完成；家長資料已保留。請重試。", "Could not finish; the parent data is kept. Please try again."), Toast.LENGTH_LONG).show()
                         }
                     }.show()
             })
         rootContainer.addView(Space(this), LinearLayout.LayoutParams(1, 0, 1f))
-        rootContainer.addView(actionButton("繼續", t.btnPrimaryBg, t.btnPrimaryText) { continueEntryRole() }.apply {
+        rootContainer.addView(actionButton(L("繼續", "Continue"), t.btnPrimaryBg, t.btnPrimaryText) { continueEntryRole() }.apply {
             isEnabled = selectedEntryRole.isNotEmpty(); tag = "continue_role"
         })
-        rootContainer.addView(label("配對後，子女手機切換身份需要家長驗證。", 12f, t.textMuted, topPad = 10).apply { gravity = Gravity.CENTER })
+        rootContainer.addView(label(L("配對後，子女手機切換身份需要家長驗證。", "After pairing, switching roles on the child phone needs the parent's verification."), 12f, t.textMuted, topPad = 10).apply { gravity = Gravity.CENTER })
     }
     private fun renderParentSetup(t: ThemeColors) {
-        heading("從一個安心的家開始。", "設定只由家長保管的主密碼，再邀請子女手機加入。", t)
-        rootContainer.addView(label("家長主密碼", 14f, t.textPrimary, true, bottomPad = 10))
-        val password = inputBox(t, "最少 12 位字元，包含字母及數字", "", true); rootContainer.addView(password)
+        heading(L("從一個安心的家開始。", "Start with a calm home."), L("設定只由家長保管的主密碼，再邀請子女手機加入。", "Set a master password that only the parent keeps, then invite the child phone to join."), t)
+        rootContainer.addView(label(L("家長主密碼", "Parent master password"), 14f, t.textPrimary, true, bottomPad = 10))
+        val password = inputBox(t, L("最少 12 位字元，包含字母及數字", "At least 12 characters, with letters and numbers"), "", true); rootContainer.addView(password)
         val error = label("", 13f, t.warmCoral); rootContainer.addView(error)
-        rootContainer.addView(label("建議使用下方產生的高強度密碼。配對邀請帶有由密碼推算的驗證資料，簡短或常見的密碼較易被猜中。", 13f, t.textSecondary, bottomPad = 8).apply { tag = "password_recommendation" })
-        rootContainer.addView(textAction("產生高強度密碼") {
+        rootContainer.addView(label(L("建議使用下方產生的高強度密碼。配對邀請帶有由密碼推算的驗證資料，簡短或常見的密碼較易被猜中。", "Use the strong password generated below. A pairing invitation carries verification data worked out from the password, so a short or common password is easier to guess."), 13f, t.textSecondary, bottomPad = 8).apply { tag = "password_recommendation" })
+        rootContainer.addView(textAction(L("產生高強度密碼", "Generate a strong password")) {
             password.setText(GuardEngine.generateRandomStrongPassword()); error.text = ""; password.error = null
         })
         lateinit var create: Button
-        create = actionButton("建立家庭", t.btnPrimaryBg, t.btnPrimaryText) {
+        create = actionButton(L("建立家庭", "Create family"), t.btnPrimaryBg, t.btnPrimaryText) {
             val candidate = password.text.toString().trim()
-            if (!GuardEngine.isStrongPasswordValid(candidate)) { error.text = "請輸入最少 12 位字元，並同時包含字母及數字，避免常見密碼（例如 password、123456）。"; password.error = "密碼長度或格式不正確"; return@actionButton }
+            if (!GuardEngine.isStrongPasswordValid(candidate)) { error.text = L("請輸入最少 12 位字元，並同時包含字母及數字，避免常見密碼（例如 password、123456）。", "Enter at least 12 characters with both letters and numbers, and avoid common passwords (for example password, 123456)."); password.error = L("密碼長度或格式不正確", "The password length or format is not right"); return@actionButton }
             if (!GuardEngine.passwordCheckRunning.compareAndSet(false, true)) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
-            fun working(on: Boolean) { create.isEnabled = !on; password.isEnabled = !on; create.text = if (on) "核對中… · Checking…" else "建立家庭" }
+            fun working(on: Boolean) { create.isEnabled = !on; password.isEnabled = !on; create.text = if (on) L("核對中… · Checking…", "Checking…") else L("建立家庭", "Create family") }
             working(true)
             thread {
                 val created = try {
@@ -4046,35 +4046,35 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     GuardEngine.passwordCheckRunning.set(false)
                     if (isDestroyed) return@runOnUiThread
-                    if (!created) { working(false); error.text = "未能建立家庭，請重試。"; return@runOnUiThread }
+                    if (!created) { working(false); error.text = L("未能建立家庭，請重試。", "Could not create the family. Please try again."); return@runOnUiThread }
                     section = "overview"; syncRoleServices(); renderUi(animate = true)
                 }
             }
         }
         rootContainer.addView(create)
-        rootContainer.addView(label("主密碼用於保護角色切換及解鎖設定，請妥善保管。", 13f, t.textSecondary, topPad = 16))
+        rootContainer.addView(label(L("主密碼用於保護角色切換及解鎖設定，請妥善保管。", "The master password protects role switching and unlock settings. Keep it safe."), 13f, t.textSecondary, topPad = 16))
     }
     private fun renderChildSetup(t: ThemeColors) {
-        heading("讓家人，安心相連。", "請家長在家長手機選擇「加入子女」，再用此手機掃描家長手機上的 QR 碼。", t)
+        heading(L("讓家人，安心相連。", "Connect your family, with peace of mind."), L("請家長在家長手機選擇「加入子女」，再用此手機掃描家長手機上的 QR 碼。", "Ask your parent to choose “Add a child” on the parent phone, then scan the QR code on the parent phone with this phone."), t)
         // The primary action first: at large font sizes the warning card would push it below the fold.
-        rootContainer.addView(actionButton("掃描 QR 碼 · Scan QR code", t.btnPrimaryBg, t.btnPrimaryText) { showChildPairingSheet() }.apply { tag = "scan_qr" })
-        rootContainer.addView(stateNote(Note.WARNING, "只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。\nScan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person.", t))
-        rootContainer.addView(label("相機只在掃描時使用，不會儲存或傳送任何影像。兩部手機需要在一起。\nThe camera is used only while scanning; no image is stored or sent. Both phones need to be together.", 13f, t.textSecondary, topPad = 18))
+        rootContainer.addView(actionButton(L("掃描 QR 碼 · Scan QR code", "Scan QR code"), t.btnPrimaryBg, t.btnPrimaryText) { showChildPairingSheet() }.apply { tag = "scan_qr" })
+        rootContainer.addView(stateNote(Note.WARNING, L("只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。\nScan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person.", "Scan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person."), t))
+        rootContainer.addView(label(L("相機只在掃描時使用，不會儲存或傳送任何影像。兩部手機需要在一起。\nThe camera is used only while scanning; no image is stored or sent. Both phones need to be together.", "The camera is used only while scanning; no image is stored or sent. Both phones need to be together."), 13f, t.textSecondary, topPad = 18))
     }
 
     private fun renderParentOverview(t: ThemeColors) {
-        heading("家人，安心相連。", "今天的守護資訊，都在這裡。", t)
+        heading(L("家人，安心相連。", "Family, connected with peace of mind."), L("今天的守護資訊，都在這裡。", "Today's family information is all here."), t)
         val connected = GuardEngine.hasChildHeartbeat(this)
         val card = makeCard(t)
         val handle = GuardEngine.getChildSelfHandle(this)
-        card.addView(label(if (handle.isEmpty()) "子女手機" else "@$handle", 16f, t.textPrimary, true, bottomPad = 8))
+        card.addView(label(if (handle.isEmpty()) L("子女手機", "Child phone") else "@$handle", 16f, t.textPrimary, true, bottomPad = 8))
         GuardEngine.expireUnconfirmedChildPairing(this)
         val trust = GuardEngine.childTrust(this)
-        val waiting = if (connected) "" else if (trust == GuardEngine.ChildTrust.REMOTE_RESET) "已遠端重設 · Remotely reset"
-            else if (trust == GuardEngine.ChildTrust.PAIRING_FAILED) "未與任何子女手機配對 · Not paired with any child phone" else childReportWaiting()
-        card.addView(label(if (connected) (if (trust == GuardEngine.ChildTrust.NOT_VERIFIED) "未核實 · " else "") + GuardEngine.getLastChildHeartbeatInfo(this) else waiting, 13f, t.textSecondary))
+        val waiting = if (connected) "" else if (trust == GuardEngine.ChildTrust.REMOTE_RESET) L("已遠端重設 · Remotely reset", "Remotely reset")
+            else if (trust == GuardEngine.ChildTrust.PAIRING_FAILED) L("未與任何子女手機配對 · Not paired with any child phone", "Not paired with any child phone") else childReportWaiting()
+        card.addView(label(if (connected) (if (trust == GuardEngine.ChildTrust.NOT_VERIFIED) L("未核實 · ", "Not verified · ") else "") + GuardEngine.getLastChildHeartbeatInfo(this) else waiting, 13f, t.textSecondary))
         if (connected && GuardEngine.isChildCaptureHeld(this)) card.addView(label(ScoresUi.PARENT_CAPTURE_HELD, 13f, t.textPrimary, true, topPad = 6))
-        if (!connected && trust == GuardEngine.ChildTrust.NO_CHILD) card.addView(textAction("加入子女 · Add a child") { startParentPairing() })
+        if (!connected && trust == GuardEngine.ChildTrust.NO_CHILD) card.addView(textAction(L("加入子女 · Add a child", "Add a child")) { startParentPairing() })
         rootContainer.addView(card)
         renderChildTrust(trust, t)
         if (!GuardEngine.captureServicesAvailable && (trust == GuardEngine.ChildTrust.VERIFIED || trust == GuardEngine.ChildTrust.NOT_VERIFIED) && GuardEngine.scoresModePolicy(this)?.enabled != true)
@@ -4086,28 +4086,28 @@ class MainActivity : Activity() {
                 }.apply { tag = "play_edition_turn_on" })
             })
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-            rootContainer.addView(textAction("尚未授權系統通知 · 前往設定") { navigateTo("settings") })
+            rootContainer.addView(textAction(L("尚未授權系統通知 · 前往設定", "System notifications are not allowed yet · go to Settings")) { navigateTo("settings") })
         }
         rootContainer.addView(scoresOverviewRow(t))
         renderWeeklyCharts(t)
         GuardEngine.prepareParentArchive(this)
         val latest = FamilyEvidence(this).use{it.messages(GuardEngine.getChannelTopic(this),EvidenceQuery(),limit=1).firstOrNull()}
         if (latest != null) {
-            sectionTitle("最新提醒", t)
+            sectionTitle(L("最新提醒", "Latest alerts"), t)
             rootContainer.addView(row("bell-simple", alertTitle(latest.optString("reason")), latest.optString("time"), t) { showAlertDetails(latest, t) })
-            rootContainer.addView(textAction("查看全部提醒") { navigateTo("alerts") })
+            rootContainer.addView(textAction(L("查看全部提醒", "See all alerts")) { navigateTo("alerts") })
         }
     }
     private fun renderWeeklyCharts(t: ThemeColors) {
         val stats = GuardEngine.getParentStatistics(this)
         chartZone = stats.zone; displayedChartDate = stats.dates.last()
         val values = stats.dailyTotals()
-        sectionTitle("本週守護摘要", t)
+        sectionTitle(L("本週守護摘要", "This week's summary"), t)
         val card = makeCard(t)
-        card.addView(label("${values.sum()} 則", 34f, t.textPrimary, true, bottomPad = 6))
+        card.addView(label(L("${values.sum()} 則", "${values.sum()} alerts"), 34f, t.textPrimary, true, bottomPad = 6))
         card.addView(label("${stats.dates.first()} — ${stats.dates.last()} · ${stats.zone.id}", 12f, t.textMuted, bottomPad = 16))
         val tabs = LinearLayout(this)
-        for ((mode, title) in listOf("trend" to "每日趨勢", "types" to "警報分類")) {
+        for ((mode, title) in listOf("trend" to L("每日趨勢", "Daily trend"), "types" to L("警報分類", "Alert types"))) {
             tabs.addView(choiceButton(title, chartMode == mode, t) { chartMode = mode; renderUi(animate = true) },
                 LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, if (mode == "trend") dp(8) else 0, 0) })
         }
@@ -4115,13 +4115,13 @@ class MainActivity : Activity() {
         val line = chartMode == "trend"
         card.addView(AlertChartView(if (line) values else stats.typeTotals(), if (line) stats.dates.map { it.takeLast(2) } else AlertStatistics.labels, line, t),
             LinearLayout.LayoutParams(-1, (dp(if (line) 185 else 250) * resources.configuration.fontScale).toInt()))
-        card.addView(label(if (values.sum() == 0L) "此期間尚未記錄安全警報。" else "不包括例行心跳、配對成功及測試訊息。", 12f, t.textMuted, topPad = 10))
-        card.addView(textAction("統計說明與重設") {
-            showSheet("關於這份守護摘要") { dialog ->
-                addView(label("最近 7 個日曆天的安全警報。折線顯示每天合計，分類顯示各類型的期間總數。\n\n統計時區：${stats.zone.id}\n持續統計開始：${Instant.ofEpochMilli(stats.state.optLong("coverage_start")).atZone(stats.zone).toLocalDate()}\n\n" + if (stats.state.optBoolean("history_partial")) "已匯入可用舊記錄；早期版本只保留 60 則，因此較早數字可能不完整。" else "清除收件匣不會清除統計。", 14f, t.textSecondary, bottomPad = 18))
-                addView(actionButton("重設統計數字", t.btnSecondaryBg, t.btnSecondaryText) {
-                    alert().setTitle("重設統計？").setMessage("清除圖表計數，保留收件匣及去重記錄。舊警報不會重新計入。")
-                        .setNegativeButton("取消", null).setPositiveButton("重設") { _, _ -> GuardEngine.resetParentStatistics(this@MainActivity); dialog.dismiss(); renderUi() }.show()
+        card.addView(label(if (values.sum() == 0L) L("此期間尚未記錄安全警報。", "No safety alerts were recorded in this period.") else L("不包括例行心跳、配對成功及測試訊息。", "Routine check-ins, successful pairings and test messages are not counted."), 12f, t.textMuted, topPad = 10))
+        card.addView(textAction(L("統計說明與重設", "About the numbers and reset")) {
+            showSheet(L("關於這份守護摘要", "About this summary")) { dialog ->
+                addView(label(L("最近 7 個日曆天的安全警報。折線顯示每天合計，分類顯示各類型的期間總數。\n\n統計時區：${stats.zone.id}\n持續統計開始：${Instant.ofEpochMilli(stats.state.optLong("coverage_start")).atZone(stats.zone).toLocalDate()}\n\n", "Safety alerts from the last 7 calendar days. The line shows the daily total; the types show each type's total for the period.\n\nStatistics time zone: ${stats.zone.id}\nCounting since: ${Instant.ofEpochMilli(stats.state.optLong("coverage_start")).atZone(stats.zone).toLocalDate()}\n\n") + if (stats.state.optBoolean("history_partial")) L("已匯入可用舊記錄；早期版本只保留 60 則，因此較早數字可能不完整。", "Available older records were imported. Early versions kept only 60, so earlier numbers may be incomplete.") else L("清除收件匣不會清除統計。", "Clearing the inbox does not clear the statistics."), 14f, t.textSecondary, bottomPad = 18))
+                addView(actionButton(L("重設統計數字", "Reset the statistics"), t.btnSecondaryBg, t.btnSecondaryText) {
+                    alert().setTitle(L("重設統計？", "Reset statistics?")).setMessage(L("清除圖表計數，保留收件匣及去重記錄。舊警報不會重新計入。", "This clears the chart counts and keeps the inbox and the duplicate-check records. Old alerts are not counted again."))
+                        .setNegativeButton(L("取消", "Cancel"), null).setPositiveButton(L("重設", "Reset")) { _, _ -> GuardEngine.resetParentStatistics(this@MainActivity); dialog.dismiss(); renderUi() }.show()
                 })
             }
         })
@@ -4129,7 +4129,7 @@ class MainActivity : Activity() {
     }
     private inner class AlertChartView(private val values: List<Long>, private val names: List<String>, private val line: Boolean, private val t: ThemeColors) : View(this@MainActivity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font() }
-        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES; contentDescription = names.indices.joinToString("；") { "${names[it]}：${values[it]} 則" } }
+        init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES; contentDescription = names.indices.joinToString(L("；", "; ")) { L("${names[it]}：${values[it]} 則", "${names[it]}: ${values[it]} alerts") } }
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             paint.textSize = 12f * resources.displayMetrics.scaledDensity
@@ -4166,53 +4166,53 @@ class MainActivity : Activity() {
         }
     }
     private fun renderParentFamily(t: ThemeColors) {
-        heading("一起建立，安心的界線。", "家庭配對、信任好友與臨時解鎖。", t)
-        rootContainer.addView(row("link", "加入子女 · Add a child", "以 QR 碼當面配對子女手機", t) { startParentPairing() })
-        rootContainer.addView(row("key", "15 分鐘臨時解鎖", "給需要的片刻空間，無需透露主密碼", t) { requireFreshParentAuth {
+        heading(L("一起建立，安心的界線。", "Set calm boundaries together."), L("家庭配對、信任好友與臨時解鎖。", "Family pairing, trusted friends and temporary unlock."), t)
+        rootContainer.addView(row("link", L("加入子女 · Add a child", "Add a child"), L("以 QR 碼當面配對子女手機", "Pair the child phone in person with a QR code"), t) { startParentPairing() })
+        rootContainer.addView(row("key", L("15 分鐘臨時解鎖", "15-minute temporary unlock"), L("給需要的片刻空間，無需透露主密碼", "A moment of space when it is needed, without sharing the master password"), t) { requireFreshParentAuth {
             displayed15MinCode = GuardEngine.generate15MinUnlockCode(this)
             GuardEngine.push15MinUnlockCodeFromParent(this, displayed15MinCode)
-            showSheet("給孩子，15 分鐘的空間。") { dialog ->
-                addView(label("把這個臨時碼告訴子女。", 14f, t.textSecondary))
+            showSheet(L("給孩子，15 分鐘的空間。", "Give your child 15 minutes of space.")) { dialog ->
+                addView(label(L("把這個臨時碼告訴子女。", "Tell your child this temporary code."), 14f, t.textSecondary))
                 addView(label(displayed15MinCode, 32f, t.textPrimary, true, topPad = 22, bottomPad = 22).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
-                addView(label("正在透過加密通道傳送。子女手機收到後才能使用；有效期為產生後 15 分鐘。", 13f, t.textSecondary, bottomPad = 18))
-                addView(actionButton("複製解鎖碼", t.btnPrimaryBg, t.btnPrimaryText) { copyText("IGGuardUnlock", displayed15MinCode); dialog.dismiss() })
+                addView(label(L("正在透過加密通道傳送。子女手機收到後才能使用；有效期為產生後 15 分鐘。", "Sending through the encrypted channel. It works only after the child phone receives it, and is valid for 15 minutes after it is made."), 13f, t.textSecondary, bottomPad = 18))
+                addView(actionButton(L("複製解鎖碼", "Copy unlock code"), t.btnPrimaryBg, t.btnPrimaryText) { copyText("IGGuardUnlock", displayed15MinCode); dialog.dismiss() })
             }
         } })
         renderScoresSwitch(t)
-        sectionTitle("信任好友", t)
+        sectionTitle(L("信任好友", "Trusted friends"), t)
         val current = GuardEngine.getTrustedHandles(this)
-        if (current.isEmpty()) rootContainer.addView(stateNote(Note.EMPTY, "尚未加入信任好友。請確認對方身份後，再加入名單。", t))
-        for (handle in current) rootContainer.addView(row("users-three", "@$handle", "已獲家長批准 · 點按管理", t) {
-            alert().setTitle("移除 @$handle？").setMessage("對方的新訊息將重新依照既有保護規則檢查。")
-                .setNegativeButton("保留", null).setPositiveButton("移除") { _, _ ->
+        if (current.isEmpty()) rootContainer.addView(stateNote(Note.EMPTY, L("尚未加入信任好友。請確認對方身份後，再加入名單。", "No trusted friends yet. Check who the person is before adding them to the list."), t))
+        for (handle in current) rootContainer.addView(row("users-three", "@$handle", L("已獲家長批准 · 點按管理", "Approved by a parent · tap to manage"), t) {
+            alert().setTitle(L("移除 @$handle？", "Remove @$handle?")).setMessage(L("對方的新訊息將重新依照既有保護規則檢查。", "Their new messages will be checked again under the usual protection rules."))
+                .setNegativeButton(L("保留", "Keep"), null).setPositiveButton(L("移除", "Remove")) { _, _ ->
                     clearTrustDraft(); GuardEngine.setTrustedHandles(this, GuardEngine.getTrustedHandles(this) - handle)
                     GuardEngine.syncTrustedFromParent(this); renderUi()
                 }.show()
         })
-        rootContainer.addView(label("編輯信任名單", 14f, t.textPrimary, true, topPad = 22, bottomPad = 10))
-        val handles = inputBox(t, "輸入好友帳號，以逗號分隔", current.joinToString(", ")); rootContainer.addView(handles)
-        rootContainer.addView(actionButton("儲存並加密同步", t.btnPrimaryBg, t.btnPrimaryText) {
+        rootContainer.addView(label(L("編輯信任名單", "Edit trusted list"), 14f, t.textPrimary, true, topPad = 22, bottomPad = 10))
+        val handles = inputBox(t, L("輸入好友帳號，以逗號分隔", "Enter friends' accounts, separated by commas"), current.joinToString(", ")); rootContainer.addView(handles)
+        rootContainer.addView(actionButton(L("儲存並加密同步", "Save and sync encrypted"), t.btnPrimaryBg, t.btnPrimaryText) {
             val updated = handles.text.toString().split(',', '，')
             clearTrustDraft(); GuardEngine.setTrustedHandles(this, updated); GuardEngine.syncTrustedFromParent(this)
-            Toast.makeText(this, "信任名單已儲存並同步。", Toast.LENGTH_SHORT).show(); renderUi()
+            Toast.makeText(this, L("信任名單已儲存並同步。", "Trusted list saved and synced."), Toast.LENGTH_SHORT).show(); renderUi()
         })
         val self = GuardEngine.getChildSelfHandle(this)
-        rootContainer.addView(label(if (self.isEmpty()) "子女 Instagram 帳號會在收到通知或開啟個人檔案後自動識別。" else "子女 Instagram 帳號：@$self", 13f, t.textSecondary, topPad = 12))
+        rootContainer.addView(label(if (self.isEmpty()) L("子女 Instagram 帳號會在收到通知或開啟個人檔案後自動識別。", "The child's Instagram account is found automatically after a notification arrives or the profile is opened.") else L("子女 Instagram 帳號：@$self", "Child's Instagram account: @$self"), 13f, t.textSecondary, topPad = 12))
     }
     // ================= QR pairing screens (design m2 rev. 3, 2.5 and 8.1-8.2) =================
     /** Parent overview: the child's verification state. NOT_VERIFIED (a 5.2 pairing) is a permanent, non-blocking banner. */
     private fun renderChildTrust(trust: GuardEngine.ChildTrust, t: ThemeColors) {
         when (trust) {
             GuardEngine.ChildTrust.NOT_VERIFIED -> rootContainer.addView(noticeCard(t, cardTag = "child_not_verified").apply {
-                addView(iconLine("shield-warning", t.warmHoney, "此子女手機未核實 · This child phone is not verified", t, 15f))
-                addView(label("此配對在舊版本以聊天邀請建立，未能證明訊息來自子女手機。提醒照常運作至 2027 年 3 月 31 日；由 2027 年 4 月 1 日起不再接收此配對的記錄，請重新配對。\nPaired with an older version through a chat invitation: messages cannot be proven to come from the child's phone. Alerts keep working until 31 March 2027; from 1 April 2027 this pairing delivers nothing, so pair again.", 13f, t.textSecondary, topPad = 6))
-                addView(textAction("重新配對以核實 · Pair again to verify") { startParentPairing() })
+                addView(iconLine("shield-warning", t.warmHoney, L("此子女手機未核實 · This child phone is not verified", "This child phone is not verified"), t, 15f))
+                addView(label(L("此配對在舊版本以聊天邀請建立，未能證明訊息來自子女手機。提醒照常運作至 2027 年 3 月 31 日；由 2027 年 4 月 1 日起不再接收此配對的記錄，請重新配對。\nPaired with an older version through a chat invitation: messages cannot be proven to come from the child's phone. Alerts keep working until 31 March 2027; from 1 April 2027 this pairing delivers nothing, so pair again.", "Paired with an older version through a chat invitation: messages cannot be proven to come from the child's phone. Alerts keep working until 31 March 2027; from 1 April 2027 this pairing delivers nothing, so pair again."), 13f, t.textSecondary, topPad = 6))
+                addView(textAction(L("重新配對以核實 · Pair again to verify", "Pair again to verify")) { startParentPairing() })
             })
             GuardEngine.ChildTrust.PAIRING -> {
-                rootContainer.addView(stateNote(Note.LOADING, "配對尚未完成 · 等待子女手機首次已核實回報。\nPairing not complete yet · waiting for the child phone's first verified report.", t, cardTag = "child_pairing_pending"))
-                rootContainer.addView(textAction("立即重試傳送 · Retry now") { CloudRelay.retryNow(this); GuardEngine.retryPendingAlerts(this, force = true) })
+                rootContainer.addView(stateNote(Note.LOADING, L("配對尚未完成 · 等待子女手機首次已核實回報。\nPairing not complete yet · waiting for the child phone's first verified report.", "Pairing not complete yet · waiting for the child phone's first verified report."), t, cardTag = "child_pairing_pending"))
+                rootContainer.addView(textAction(L("立即重試傳送 · Retry now", "Retry now")) { CloudRelay.retryNow(this); GuardEngine.retryPendingAlerts(this, force = true) })
                 // The 10-minute rollback at once (unpin, drop M3, retire the new room), then a new QR.
-                rootContainer.addView(actionButton("取消並重新配對 · Cancel and pair again", t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
+                rootContainer.addView(actionButton(L("取消並重新配對 · Cancel and pair again", "Cancel and pair again"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
                     requireFreshParentAuth {
                         if (!GuardEngine.expireUnconfirmedChildPairing(this, force = true)) return@requireFreshParentAuth
                         // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
@@ -4222,13 +4222,13 @@ class MainActivity : Activity() {
             }
             GuardEngine.ChildTrust.PAIRING_FAILED -> {
                 rootContainer.addView(stateNote(Note.ERROR, if (GuardEngine.childPairingCancelled(this))
-                    "配對已取消。此手機現時沒有與任何子女手機配對，之前的配對亦已結束；請用 QR 碼重新配對。\nPairing cancelled. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code."
-                    else "上次配對未完成：子女手機未在 10 分鐘內確認。此手機現時沒有與任何子女手機配對，之前的配對亦已結束；請用 QR 碼重新配對。\nThe last pairing did not complete: the child phone did not confirm within 10 minutes. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code.", t, cardTag = "child_pairing_failed"))
-                rootContainer.addView(textAction("重新配對 · Pair again") { startParentPairing() })
+                    L("配對已取消。此手機現時沒有與任何子女手機配對，之前的配對亦已結束；請用 QR 碼重新配對。\nPairing cancelled. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code.", "Pairing cancelled. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code.")
+                    else L("上次配對未完成：子女手機未在 10 分鐘內確認。此手機現時沒有與任何子女手機配對，之前的配對亦已結束；請用 QR 碼重新配對。\nThe last pairing did not complete: the child phone did not confirm within 10 minutes. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code.", "The last pairing did not complete: the child phone did not confirm within 10 minutes. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code."), t, cardTag = "child_pairing_failed"))
+                rootContainer.addView(textAction(L("重新配對 · Pair again", "Pair again")) { startParentPairing() })
             }
             GuardEngine.ChildTrust.REMOTE_RESET -> {
-                rootContainer.addView(stateNote(Note.WARNING, "子女手機已遠端重設。此手機現時沒有與任何子女手機配對，亦不會接受來自該手機的回報；請用 QR 碼重新配對。\nThe child phone was remotely reset. This phone is now not paired with any child phone and accepts no reports from it. Pair again with the QR code.", t, cardTag = "child_remote_reset"))
-                rootContainer.addView(textAction("重新配對 · Pair again") { startParentPairing() })
+                rootContainer.addView(stateNote(Note.WARNING, L("子女手機已遠端重設。此手機現時沒有與任何子女手機配對，亦不會接受來自該手機的回報；請用 QR 碼重新配對。\nThe child phone was remotely reset. This phone is now not paired with any child phone and accepts no reports from it. Pair again with the QR code.", "The child phone was remotely reset. This phone is now not paired with any child phone and accepts no reports from it. Pair again with the QR code."), t, cardTag = "child_remote_reset"))
+                rootContainer.addView(textAction(L("重新配對 · Pair again", "Pair again")) { startParentPairing() })
             }
             else -> {}
         }
@@ -4238,18 +4238,18 @@ class MainActivity : Activity() {
     /** P1: a fresh device authentication first, then the QR sheet. */
     private fun startParentPairing() {
         if (!GuardEngine.pairingReplacesChild(this)) { requireFreshParentAuth { showParentPairingSheet() }; return }
-        alert(critical = true).setTitle("取代目前的子女手機？ · Replace the current child phone?")
-            .setMessage("每個家庭只配對一部子女手機。完成新的配對後，目前的子女手機會被解除並停止傳送記錄；它會在下次連線時收到解除指令。\n" +
-                "A family pairs one child phone. Once the new pairing completes, the current child phone will be released and stop sending records; it gets the release when it next connects.")
-            .setNegativeButton("取消 / Cancel", null)
-            .setPositiveButton("繼續配對 / Continue") { _, _ -> requireFreshParentAuth { showParentPairingSheet() } }.show()
+        alert(critical = true).setTitle(L("取代目前的子女手機？ · Replace the current child phone?", "Replace the current child phone?"))
+            .setMessage(L("每個家庭只配對一部子女手機。完成新的配對後，目前的子女手機會被解除並停止傳送記錄；它會在下次連線時收到解除指令。\n" +
+                "A family pairs one child phone. Once the new pairing completes, the current child phone will be released and stop sending records; it gets the release when it next connects.", "A family pairs one child phone. Once the new pairing completes, the current child phone will be released and stop sending records; it gets the release when it next connects."))
+            .setNegativeButton(L("取消 / Cancel", "Cancel"), null)
+            .setPositiveButton(L("繼續配對 / Continue", "Continue")) { _, _ -> requireFreshParentAuth { showParentPairingSheet() } }.show()
     }
     /** P2-P6 on one sheet. FLAG_SECURE comes from showSheet; this sheet alone also keeps the screen on. Closing it for any reason but the
      *  accept's own authentication prompt ends the pairing and retires its room. */
     private fun showParentPairingSheet() {
         val t = currentTheme()
         parentPairing?.cancel()
-        showTrackedSheet("加入子女 · Add a child", onDismiss = { if (!parentAuthPending) parentPairing?.cancel() }) { dialog ->
+        showTrackedSheet(L("加入子女 · Add a child", "Add a child"), onDismiss = { if (!parentAuthPending) parentPairing?.cancel() }) { dialog ->
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val body = this
             var link: ParentPairingLink? = null
@@ -4258,48 +4258,48 @@ class MainActivity : Activity() {
             try { link.begin() } catch (_: Exception) {
                 // The parent signing key cannot be loaded (e.g. its first creation was interrupted): say so; nothing is replaced.
                 addView(stateNote(Note.ERROR, parentCancelText(Pairing.CancelReason.KEY_UNAVAILABLE), t, cardTag = "pairing_stopped"))
-                addView(actionButton("關閉 · Close", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
+                addView(actionButton(L("關閉 · Close", "Close"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
             }
         }
     }
     private fun parentCancelText(reason: Pairing.CancelReason): String = when (reason) {
-        Pairing.CancelReason.EXPIRED -> "QR 碼已過期，或未在 10 分鐘內接受。\nThe QR code expired, or it was not accepted within 10 minutes."
-        Pairing.CancelReason.SECOND_PHONE -> "此 QR 碼被多於一部手機使用，已停止。請再試一次。\nMore than one phone used this QR code; pairing stopped. Please try again."
-        Pairing.CancelReason.WRONG_DIGITS -> "輸入錯誤 3 次，配對已取消。請重新顯示 QR 碼。\nWrong digits 3 times; pairing cancelled. Show a new QR code."
-        Pairing.CancelReason.USER_CANCEL -> "配對已取消。\nPairing cancelled."
-        Pairing.CancelReason.BAD_MESSAGE -> "收到未能核實的回應，配對已停止。請再試一次。\nA reply could not be verified; pairing stopped. Please try again."
-        Pairing.CancelReason.KEY_UNAVAILABLE -> "未能使用此手機的簽署金鑰。\nThis phone's signing key is unavailable."
+        Pairing.CancelReason.EXPIRED -> L("QR 碼已過期，或未在 10 分鐘內接受。\nThe QR code expired, or it was not accepted within 10 minutes.", "The QR code expired, or it was not accepted within 10 minutes.")
+        Pairing.CancelReason.SECOND_PHONE -> L("此 QR 碼被多於一部手機使用，已停止。請再試一次。\nMore than one phone used this QR code; pairing stopped. Please try again.", "More than one phone used this QR code; pairing stopped. Please try again.")
+        Pairing.CancelReason.WRONG_DIGITS -> L("輸入錯誤 3 次，配對已取消。請重新顯示 QR 碼。\nWrong digits 3 times; pairing cancelled. Show a new QR code.", "Wrong digits 3 times; pairing cancelled. Show a new QR code.")
+        Pairing.CancelReason.USER_CANCEL -> L("配對已取消。\nPairing cancelled.", "Pairing cancelled.")
+        Pairing.CancelReason.BAD_MESSAGE -> L("收到未能核實的回應，配對已停止。請再試一次。\nA reply could not be verified; pairing stopped. Please try again.", "A reply could not be verified; pairing stopped. Please try again.")
+        Pairing.CancelReason.KEY_UNAVAILABLE -> L("未能使用此手機的簽署金鑰。\nThis phone's signing key is unavailable.", "This phone's signing key is unavailable.")
     }
     private fun fillParentPairing(body: LinearLayout, dialog: Dialog, link: ParentPairingLink, t: ThemeColors) {
         val state = link.machine.state
         val phase = listOf(state, link.relay, link.outcome, link.qrText != null)
         val countdown = body.findViewWithTag<TextView>("pairing_countdown")
-        fun left(): String { val s = ((link.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L; return "尚餘 %d:%02d · %d:%02d left".format(s / 60, s % 60, s / 60, s % 60) }
+        fun left(): String { val s = ((link.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L; return L("尚餘 %d:%02d · %d:%02d left", "%d:%02d left").format(s / 60, s % 60, s / 60, s % 60) }
         // The ticker reports every second: only the countdown changes then, so a field being typed in is never rebuilt.
         if (body.tag == phase) { countdown?.text = left(); return }
         body.tag = phase
         body.removeAllViews()
-        fun closeButton(title: String = "取消 · Cancel") = body.addView(actionButton(title, t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
+        fun closeButton(title: String = L("取消 · Cancel", "Cancel")) = body.addView(actionButton(title, t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
         fun stopped(text: String) {
             body.addView(stateNote(Note.ERROR, text, t, cardTag = "pairing_stopped"))
-            body.addView(actionButton("再試一次 · Try again", t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startParentPairing() })
-            closeButton("關閉 · Close")
+            body.addView(actionButton(L("再試一次 · Try again", "Try again"), t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startParentPairing() })
+            closeButton(L("關閉 · Close", "Close"))
         }
         when {
             link.outcome == ParentPairingLink.Outcome.ACCEPTED -> {
-                body.addView(stateNote(Note.LOADING, "正在完成… 子女手機收到確認後，會傳送第一個已核實回報。\nFinishing… once the child phone has the confirmation, it sends its first verified report.", t, cardTag = "pairing_finishing"))
-                closeButton("關閉 · Close")
+                body.addView(stateNote(Note.LOADING, L("正在完成… 子女手機收到確認後，會傳送第一個已核實回報。\nFinishing… once the child phone has the confirmation, it sends its first verified report.", "Finishing… once the child phone has the confirmation, it sends its first verified report."), t, cardTag = "pairing_finishing"))
+                closeButton(L("關閉 · Close", "Close"))
             }
-            link.outcome == ParentPairingLink.Outcome.NOT_STORED -> stopped("中繼或本機未能完成，原有配對沒有改變。請再試一次。\nThe pairing could not be stored; nothing changed. Please try again.")
-            link.relay == ParentPairingLink.Relay.TOO_OLD -> stopped("中繼站版本過舊，未能安全配對。\nThe relay is too old to pair safely.")
-            link.relay == ParentPairingLink.Relay.REFUSED -> stopped("中繼站拒絕了配對房間，配對已停止。\nThe relay refused the pairing room; pairing stopped.")
-            link.relay == ParentPairingLink.Relay.UNREACHABLE -> stopped("未能連接中繼站，請檢查網絡後再試。\nThe relay could not be reached. Check the connection and try again.")
+            link.outcome == ParentPairingLink.Outcome.NOT_STORED -> stopped(L("中繼或本機未能完成，原有配對沒有改變。請再試一次。\nThe pairing could not be stored; nothing changed. Please try again.", "The pairing could not be stored; nothing changed. Please try again."))
+            link.relay == ParentPairingLink.Relay.TOO_OLD -> stopped(L("中繼站版本過舊，未能安全配對。\nThe relay is too old to pair safely.", "The relay is too old to pair safely."))
+            link.relay == ParentPairingLink.Relay.REFUSED -> stopped(L("中繼站拒絕了配對房間，配對已停止。\nThe relay refused the pairing room; pairing stopped.", "The relay refused the pairing room; pairing stopped."))
+            link.relay == ParentPairingLink.Relay.UNREACHABLE -> stopped(L("未能連接中繼站，請檢查網絡後再試。\nThe relay could not be reached. Check the connection and try again.", "The relay could not be reached. Check the connection and try again."))
             state is ParentPairingState.Cancelled -> stopped(parentCancelText(state.reason))
             state is ParentPairingState.ShowingQr -> {
                 val qr = link.qrText
-                if (qr == null) body.addView(stateNote(Note.LOADING, "正在連接中繼站…\nConnecting to the relay…", t, cardTag = "pairing_connecting"))
+                if (qr == null) body.addView(stateNote(Note.LOADING, L("正在連接中繼站…\nConnecting to the relay…", "Connecting to the relay…"), t, cardTag = "pairing_connecting"))
                 else {
-                    body.addView(label("此 QR 碼 3 分鐘內有效，只可使用一次。請在子女手機掃描，勿拍照或傳送。\nValid for 3 minutes, once. Scan it with the child's phone; do not photograph or send it.", 14f, t.textSecondary, bottomPad = 14))
+                    body.addView(label(L("此 QR 碼 3 分鐘內有效，只可使用一次。請在子女手機掃描，勿拍照或傳送。\nValid for 3 minutes, once. Scan it with the child's phone; do not photograph or send it.", "Valid for 3 minutes, once. Scan it with the child's phone; do not photograph or send it."), 14f, t.textSecondary, bottomPad = 14))
                     val size = minOf(resources.displayMetrics.widthPixels - dp(48), dp(300))
                     body.addView(QrImageView(this).apply { show(qr, size); tag = "pairing_qr" }, LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.CENTER_HORIZONTAL })
                     body.addView(label(left(), 14f, t.textPrimary, true, topPad = 12, bottomPad = 12).apply { gravity = Gravity.CENTER; tag = "pairing_countdown" })
@@ -4310,12 +4310,12 @@ class MainActivity : Activity() {
                 val ready = state is ParentPairingState.ReadyToAccept
                 val pictures = (state as? ParentPairingState.EnterDigits)?.pictures ?: (state as ParentPairingState.ReadyToAccept).pictures
                 val model = (state as? ParentPairingState.EnterDigits)?.childModel ?: (state as ParentPairingState.ReadyToAccept).childModel
-                body.addView(label("已收到子女手機回應 · The child phone answered", 13f, t.textSecondary, bottomPad = 8))
-                body.addView(label("輸入子女手機上的 6 位數字\nType the 6 digits shown on the child's phone", 16f, t.textPrimary, true, bottomPad = 12))
+                body.addView(label(L("已收到子女手機回應 · The child phone answered", "The child phone answered"), 13f, t.textSecondary, bottomPad = 8))
+                body.addView(label(L("輸入子女手機上的 6 位數字\nType the 6 digits shown on the child's phone", "Type the 6 digits shown on the child's phone"), 16f, t.textPrimary, true, bottomPad = 12))
                 if (!ready) {
                     val tries = (state as ParentPairingState.EnterDigits).triesLeft
                     val field = EditText(this).apply {
-                        hint = "6 位數字"; contentDescription = "子女手機上的 6 位數字 · The 6 digits on the child's phone"; textSize = 26f; typeface = font(true); gravity = Gravity.CENTER
+                        hint = "6 位數字"; contentDescription = L("子女手機上的 6 位數字 · The 6 digits on the child's phone", "The 6 digits on the child's phone"); textSize = 26f; typeface = font(true); gravity = Gravity.CENTER
                         letterSpacing = .3f; setTextColor(color(t.textPrimary)); setHintTextColor(color(t.textMuted)); background = focusSurface(t.bgInput, 10, t.accentPowderSky)
                         // Digits only, no suggestions, never offered to autofill; at most 6.
                         inputType = InputType.TYPE_CLASS_NUMBER; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -4331,13 +4331,13 @@ class MainActivity : Activity() {
                         })
                     }
                     body.addView(field, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(8)) })
-                    if (tries < Pairing.MAX_DIGIT_TRIES) body.addView(label("數字不正確，尚餘 $tries 次。\nWrong digits, $tries tries left.", 13f, t.warmCoral, bottomPad = 8).apply { tag = "pairing_tries" })
+                    if (tries < Pairing.MAX_DIGIT_TRIES) body.addView(label(L("數字不正確，尚餘 $tries 次。\nWrong digits, $tries tries left.", "Wrong digits, $tries tries left."), 13f, t.warmCoral, bottomPad = 8).apply { tag = "pairing_tries" })
                     field.requestFocus()
-                } else body.addView(stateNote(Note.EMPTY, "數字正確 · The digits match", t, cardTag = "pairing_digits_ok"))
+                } else body.addView(stateNote(Note.EMPTY, L("數字正確 · The digits match", "The digits match"), t, cardTag = "pairing_digits_ok"))
                 body.addView(label(pictures, 30f, t.textPrimary, topPad = 6, bottomPad = 4).apply { gravity = Gravity.CENTER; tag = "pairing_pictures" })
-                body.addView(label("兩部手機會顯示相同圖案，只作輔助。\nBoth phones show the same pictures, as a visual aid only.", 12f, t.textMuted, bottomPad = 10).apply { gravity = Gravity.CENTER })
-                body.addView(label("子女手機型號（由該手機提供）：$model\nChild phone model (as it reports it): $model", 13f, t.textSecondary, bottomPad = 12))
-                body.addView(actionButton("接受 · Accept", t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
+                body.addView(label(L("兩部手機會顯示相同圖案，只作輔助。\nBoth phones show the same pictures, as a visual aid only.", "Both phones show the same pictures, as a visual aid only."), 12f, t.textMuted, bottomPad = 10).apply { gravity = Gravity.CENTER })
+                body.addView(label(L("子女手機型號（由該手機提供）：$model\nChild phone model (as it reports it): $model", "Child phone model (as it reports it): $model"), 13f, t.textSecondary, bottomPad = 12))
+                body.addView(actionButton(L("接受 · Accept", "Accept"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
                     // The parent confirms with a fresh device authentication, as for every other sensitive parent action.
                     requireFreshParentAuth {
                         val ok = link.accept()
@@ -4345,14 +4345,14 @@ class MainActivity : Activity() {
                         // approved, does not lock the parent UI (the pattern of showCompromiseRecovery). Exactly the session that
                         // completeParentPairing created is granted, never a fresh one: any later change still locks.
                         if (ok) link.acceptedSession?.let { parentAccess.authenticated(it) }
-                        Toast.makeText(this, if (ok) "已接受，等待子女手機確認。" else "未能完成配對，原有配對沒有改變。", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, if (ok) L("已接受，等待子女手機確認。", "Accepted. Waiting for the child phone to confirm.") else L("未能完成配對，原有配對沒有改變。", "Could not complete the pairing; the existing pairing is unchanged."), Toast.LENGTH_LONG).show()
                         renderUi()
                     }
                 }.apply { isEnabled = ready; tag = "pairing_accept" })
-                body.addView(label("按「接受」後，用此手機的螢幕鎖或生物辨識確認。\nAfter Accept you confirm it with this phone's screen lock or biometric.", 12f, t.textMuted, bottomPad = 6))
+                body.addView(label(L("按「接受」後，用此手機的螢幕鎖或生物辨識確認。\nAfter Accept you confirm it with this phone's screen lock or biometric.", "After Accept you confirm it with this phone's screen lock or biometric."), 12f, t.textMuted, bottomPad = 6))
                 closeButton()
             }
-            else -> closeButton("關閉 · Close")
+            else -> closeButton(L("關閉 · Close", "Close"))
         }
         if (dialog.isShowing) fitSheet(dialog)
     }
@@ -4378,7 +4378,7 @@ class MainActivity : Activity() {
         childPairing?.cancel(); childPairing = null
         scannedQr = null; scanProblem = null; cameraAsked = false; cameraDenied = false; cameraBroken = false; childJoinPassword = null; childPairingStored = null
         var mine: Dialog? = null
-        showTrackedSheet("加入家庭 · Join a family", onDismiss = {
+        showTrackedSheet(L("加入家庭 · Join a family", "Join a family"), onDismiss = {
             if (childSheetDialog === mine) {
                 pairingScanner?.stop(); pairingScanner = null
                 if (childPairing?.machine?.state != ChildPairingState.Paired) { childPairing?.cancel(); childPairing = null; childJoinPassword = null }
@@ -4397,21 +4397,21 @@ class MainActivity : Activity() {
         val fields = text.split('.')
         scanProblem = when {
             PairingCrypto.parsePairingQr(text, now) != null -> null
-            fields.size == 4 && fields[0] == PairingCrypto.QR_PREFIX && (fields[3].toLongOrNull() ?: Long.MAX_VALUE) <= now -> "QR 碼已過期。請在家長手機重新顯示 QR 碼。\nThe QR code has expired. Show a new one on the parent phone."
-            fields.size == 4 && PairingCrypto.parsePairingQr(text, (fields[3].toLongOrNull() ?: 0L) - 1) != null -> "此手機的時間比家長手機慢。請檢查手機的日期和時間，然後再掃描。\nThis phone's clock is behind the parent phone. Check the date and time, then scan again."
-            else -> "這不是 Convoy 配對碼。\nThis is not a Convoy pairing code."
+            fields.size == 4 && fields[0] == PairingCrypto.QR_PREFIX && (fields[3].toLongOrNull() ?: Long.MAX_VALUE) <= now -> L("QR 碼已過期。請在家長手機重新顯示 QR 碼。\nThe QR code has expired. Show a new one on the parent phone.", "The QR code has expired. Show a new one on the parent phone.")
+            fields.size == 4 && PairingCrypto.parsePairingQr(text, (fields[3].toLongOrNull() ?: 0L) - 1) != null -> L("此手機的時間比家長手機慢。請檢查手機的日期和時間，然後再掃描。\nThis phone's clock is behind the parent phone. Check the date and time, then scan again.", "This phone's clock is behind the parent phone. Check the date and time, then scan again.")
+            else -> L("這不是 Convoy 配對碼。\nThis is not a Convoy pairing code.", "This is not a Convoy pairing code.")
         }
         scannedQr = if (scanProblem == null) text else null
         childSheetBody?.tag = null
         fillChildPairing()
     }
     private fun childCancelText(link: ChildPairingLink, reason: Pairing.CancelReason): String = if (link.parentStopped)
-        "家長手機已停止這次配對（已取消或 QR 碼已過期）。請在家長手機重新顯示 QR 碼，再掃描一次。\nThe parent phone stopped this pairing (cancelled, or its QR code expired). Show a new QR code on the parent phone and scan it again."
-        else if (link.refused) "中繼站未能完成配對，請重新配對。\nThe relay could not complete the pairing. Please pair again." else when (reason) {
-        Pairing.CancelReason.EXPIRED -> "配對已逾時：QR 碼已過期，或家長未確認。請重新配對。\nPairing timed out: the QR code expired or the parent did not confirm. Please pair again."
-        Pairing.CancelReason.BAD_MESSAGE -> "這不是有效的 Convoy 配對碼，或配對訊息未能核實。請重新掃描家長手機上的新 QR 碼。\nNot a valid Convoy pairing code, or a pairing message could not be verified. Scan a new QR code."
-        Pairing.CancelReason.KEY_UNAVAILABLE -> "此手機未能建立配對金鑰，請稍後再試。\nThis phone could not create its pairing key. Please try later."
-        else -> "配對已取消。\nPairing cancelled."
+        L("家長手機已停止這次配對（已取消或 QR 碼已過期）。請在家長手機重新顯示 QR 碼，再掃描一次。\nThe parent phone stopped this pairing (cancelled, or its QR code expired). Show a new QR code on the parent phone and scan it again.", "The parent phone stopped this pairing (cancelled, or its QR code expired). Show a new QR code on the parent phone and scan it again.")
+        else if (link.refused) L("中繼站未能完成配對，請重新配對。\nThe relay could not complete the pairing. Please pair again.", "The relay could not complete the pairing. Please pair again.") else when (reason) {
+        Pairing.CancelReason.EXPIRED -> L("配對已逾時：QR 碼已過期，或家長未確認。請重新配對。\nPairing timed out: the QR code expired or the parent did not confirm. Please pair again.", "Pairing timed out: the QR code expired or the parent did not confirm. Please pair again.")
+        Pairing.CancelReason.BAD_MESSAGE -> L("這不是有效的 Convoy 配對碼，或配對訊息未能核實。請重新掃描家長手機上的新 QR 碼。\nNot a valid Convoy pairing code, or a pairing message could not be verified. Scan a new QR code.", "Not a valid Convoy pairing code, or a pairing message could not be verified. Scan a new QR code.")
+        Pairing.CancelReason.KEY_UNAVAILABLE -> L("此手機未能建立配對金鑰，請稍後再試。\nThis phone could not create its pairing key. Please try later.", "This phone could not create its pairing key. Please try later.")
+        else -> L("配對已取消。\nPairing cancelled.", "Pairing cancelled.")
     }
     private fun fillChildPairing() {
         val body = childSheetBody ?: return; val dialog = childSheetDialog ?: return
@@ -4424,38 +4424,38 @@ class MainActivity : Activity() {
         fun waited(): String {
             val gone = ((System.currentTimeMillis() - (link?.confirmedAt ?: 0L)).coerceAtLeast(0L)) / 1000L
             val left = (Pairing.CONFIRM_WINDOW_MS / 1000L - gone).coerceAtLeast(0L)
-            return "已等候 %d:%02d · 尚餘 %d:%02d\nWaited %d:%02d · %d:%02d left".format(gone / 60, gone % 60, left / 60, left % 60, gone / 60, gone % 60, left / 60, left % 60)
+            return L("已等候 %d:%02d · 尚餘 %d:%02d\nWaited %d:%02d · %d:%02d left", "Waited %d:%02d · %d:%02d left").format(gone / 60, gone % 60, left / 60, left % 60, gone / 60, gone % 60, left / 60, left % 60)
         }
         // The ticker reports every second: only the waiting time changes then.
         if (body.tag == phase) { body.findViewWithTag<TextView>("child_wait_time")?.text = waited(); return }
         body.tag = phase
         pairingScanner?.stop(); pairingScanner = null
         body.removeAllViews()
-        fun closeButton(title: String = "取消 · Cancel") = body.addView(actionButton(title, t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
+        fun closeButton(title: String = L("取消 · Cancel", "Cancel")) = body.addView(actionButton(title, t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
         fun again(text: String) {
             body.addView(stateNote(Note.ERROR, text, t, cardTag = "child_pairing_stopped"))
-            body.addView(actionButton("重新掃描 · Scan again", t.btnPrimaryBg, t.btnPrimaryText) { showChildPairingSheet() })
-            closeButton("關閉 · Close")
+            body.addView(actionButton(L("重新掃描 · Scan again", "Scan again"), t.btnPrimaryBg, t.btnPrimaryText) { showChildPairingSheet() })
+            closeButton(L("關閉 · Close", "Close"))
         }
         val state = link?.machine?.state
         when {
             link == null && scannedQr == null -> {
                 // C1/C2: the camera permission is asked here, and only here.
-                body.addView(label("只可掃描你自己家長手機上的 QR 碼。\nScan only the QR code shown on your own parent's phone.", 14f, t.textSecondary, bottomPad = 12))
+                body.addView(label(L("只可掃描你自己家長手機上的 QR 碼。\nScan only the QR code shown on your own parent's phone.", "Scan only the QR code shown on your own parent's phone."), 14f, t.textSecondary, bottomPad = 12))
                 scanProblem?.let { body.addView(stateNote(Note.WARNING, it, t, cardTag = "scan_problem")) }
                 val granted = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                 when {
                     !granted && cameraDenied -> {
-                        body.addView(stateNote(Note.WARNING, "需要相機才可掃描家長手機上的 QR 碼。\nThe camera is needed to scan the QR code on the parent's phone.", t, cardTag = "camera_denied"))
-                        body.addView(actionButton("開啟 App 設定 · Open app settings", t.btnPrimaryBg, t.btnPrimaryText) {
+                        body.addView(stateNote(Note.WARNING, L("需要相機才可掃描家長手機上的 QR 碼。\nThe camera is needed to scan the QR code on the parent's phone.", "The camera is needed to scan the QR code on the parent's phone."), t, cardTag = "camera_denied"))
+                        body.addView(actionButton(L("開啟 App 設定 · Open app settings", "Open app settings"), t.btnPrimaryBg, t.btnPrimaryText) {
                             launchSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                         })
                     }
                     !granted -> {
-                        body.addView(stateNote(Note.LOADING, "正在等待相機權限…\nWaiting for camera permission…", t))
+                        body.addView(stateNote(Note.LOADING, L("正在等待相機權限…\nWaiting for camera permission…", "Waiting for camera permission…"), t))
                         if (!cameraAsked) { cameraAsked = true; requestPermissions(arrayOf(android.Manifest.permission.CAMERA), CAMERA_REQUEST) }
                     }
-                    cameraBroken -> body.addView(actionButton("再試一次 · Try again", t.btnPrimaryBg, t.btnPrimaryText) { cameraBroken = false; scanProblem = null; fillChildPairing() })
+                    cameraBroken -> body.addView(actionButton(L("再試一次 · Try again", "Try again"), t.btnPrimaryBg, t.btnPrimaryText) { cameraBroken = false; scanProblem = null; fillChildPairing() })
                     else -> {
                         val scanner = QrScannerView(this).apply {
                             tag = "qr_scanner"
@@ -4464,9 +4464,9 @@ class MainActivity : Activity() {
                                 if (e == ScanError.NO_PERMISSION) cameraDenied = true
                                 else cameraBroken = true
                                 if (e != ScanError.NO_PERMISSION) scanProblem = when (e) {
-                                    ScanError.NO_CAMERA -> "此手機沒有可用的相機。\nThis phone has no usable camera."
-                                    ScanError.CAMERA_IN_USE -> "相機正由其他 App 使用，請關閉後再試。\nAnother app is using the camera."
-                                    else -> "未能開啟相機，請再試一次。\nThe camera could not be opened. Please try again."
+                                    ScanError.NO_CAMERA -> L("此手機沒有可用的相機。\nThis phone has no usable camera.", "This phone has no usable camera.")
+                                    ScanError.CAMERA_IN_USE -> L("相機正由其他 App 使用，請關閉後再試。\nAnother app is using the camera.", "Another app is using the camera.")
+                                    else -> L("未能開啟相機，請再試一次。\nThe camera could not be opened. Please try again.", "The camera could not be opened. Please try again.")
                                 }
                                 pairingScanner = null; fillChildPairing()
                             }
@@ -4481,20 +4481,20 @@ class MainActivity : Activity() {
             link == null -> {
                 // C3: consent and the warning, then the join press creates K and sends M1.
                 val repair = GuardEngine.isChildMode(this)
-                body.addView(label(if (repair) "此手機已配對子女保護。更換家庭需要目前的家長主密碼，並會先通知原本的家長手機。\nThis phone is already a protected child phone: the current parent password is needed, and the old parent phone is told first."
-                    else "確認後，此手機會切換為子女模式，並加入掃描到的家庭。\nAfter you confirm, this phone switches to child mode and joins the family you scanned.", 14f, t.textSecondary, bottomPad = 12))
-                body.addView(stateNote(Note.WARNING, "只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。\nScan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person.", t, cardTag = "join_warning"))
-                val password = if (repair) inputBox(t, "家長主密碼", "", isPassword = true, remember = false).apply { tag = "repair_password" }.also { body.addView(it) } else null
+                body.addView(label(if (repair) L("此手機已配對子女保護。更換家庭需要目前的家長主密碼，並會先通知原本的家長手機。\nThis phone is already a protected child phone: the current parent password is needed, and the old parent phone is told first.", "This phone is already a protected child phone: the current parent password is needed, and the old parent phone is told first.")
+                    else L("確認後，此手機會切換為子女模式，並加入掃描到的家庭。\nAfter you confirm, this phone switches to child mode and joins the family you scanned.", "After you confirm, this phone switches to child mode and joins the family you scanned."), 14f, t.textSecondary, bottomPad = 12))
+                body.addView(stateNote(Note.WARNING, L("只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。\nScan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person.", "Scan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person."), t, cardTag = "join_warning"))
+                val password = if (repair) inputBox(t, L("家長主密碼", "Parent master password"), "", isPassword = true, remember = false).apply { tag = "repair_password" }.also { body.addView(it) } else null
                 val error = label("", 13f, t.warmCoral); body.addView(error)
-                body.addView(actionButton("加入此家庭 · Join this family", t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
+                body.addView(actionButton(L("加入此家庭 · Join this family", "Join this family"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
                     val qr = scannedQr ?: return@actionButton
                     if (!repair) { startChildPairing(qr); return@actionButton }
                     val remaining = GuardEngine.checkPasswordLockoutRemainingSec(this)
-                    if (remaining > 0) { error.text = "輸入已鎖定，請等 $remaining 秒。"; return@actionButton }
+                    if (remaining > 0) { error.text = L("輸入已鎖定，請等 $remaining 秒。", "Input is locked. Wait $remaining seconds."); return@actionButton }
                     if (!GuardEngine.passwordCheckRunning.compareAndSet(false, true)) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
                     val entered = password?.text?.toString().orEmpty()
                     val join = body.findViewWithTag<Button>("join_family"); val shown = body.tag
-                    fun checking(on: Boolean) { join.isEnabled = !on; password?.isEnabled = !on; join.text = if (on) "核對中… · Checking…" else "加入此家庭 · Join this family" }
+                    fun checking(on: Boolean) { join.isEnabled = !on; password?.isEnabled = !on; join.text = if (on) L("核對中… · Checking…", "Checking…") else L("加入此家庭 · Join this family", "Join this family") }
                     checking(true)
                     // PBKDF2 takes seconds on older phones: off the main thread, so taps meanwhile hit this screen (Join disabled), not the next one.
                     thread {
@@ -4503,7 +4503,7 @@ class MainActivity : Activity() {
                             GuardEngine.passwordCheckRunning.set(false)
                             GuardEngine.recordPasswordAttempt(this, ok) // every attempt counts, even if the sheet was closed meanwhile
                             if (isDestroyed || childSheetBody !== body || body.tag !== shown) return@runOnUiThread
-                            if (!ok) { checking(false); error.text = "家長主密碼不正確。"; password?.error = "請重新輸入"; return@runOnUiThread }
+                            if (!ok) { checking(false); error.text = L("家長主密碼不正確。", "The parent master password is not correct."); password?.error = L("請重新輸入", "Please enter it again"); return@runOnUiThread }
                             childJoinPassword = entered
                             startChildPairing(qr)
                         }
@@ -4512,30 +4512,30 @@ class MainActivity : Activity() {
                 closeButton()
             }
             state is ChildPairingState.Cancelled -> again(childCancelText(link, state.reason))
-            state == ChildPairingState.AwaitingReply -> { body.addView(stateNote(Note.LOADING, "已傳送到家長手機 · 等待家長手機回應\nSent to the parent phone · waiting for its answer", t, cardTag = "child_waiting_reply")); closeButton() }
+            state == ChildPairingState.AwaitingReply -> { body.addView(stateNote(Note.LOADING, L("已傳送到家長手機 · 等待家長手機回應\nSent to the parent phone · waiting for its answer", "Sent to the parent phone · waiting for its answer"), t, cardTag = "child_waiting_reply")); closeButton() }
             state is ChildPairingState.ShowingDigits -> {
-                body.addView(label("請讓家長在家長手機輸入以下 6 位數字\nAsk your parent to type these 6 digits on the parent phone", 16f, t.textPrimary, true, bottomPad = 12))
+                body.addView(label(L("請讓家長在家長手機輸入以下 6 位數字\nAsk your parent to type these 6 digits on the parent phone", "Ask your parent to type these 6 digits on the parent phone"), 16f, t.textPrimary, true, bottomPad = 12))
                 body.addView(label(state.digits.chunked(3).joinToString(" "), 42f, t.textPrimary, true, bottomPad = 8).apply { gravity = Gravity.CENTER; tag = "child_digits"; letterSpacing = .08f })
                 body.addView(label(state.pictures, 30f, t.textPrimary, bottomPad = 4).apply { gravity = Gravity.CENTER; tag = "child_pictures" })
-                body.addView(label("兩部手機會顯示相同圖案，只作輔助。\nBoth phones show the same pictures, as a visual aid only.", 12f, t.textMuted, bottomPad = 12).apply { gravity = Gravity.CENTER })
-                body.addView(actionButton("確認加入 · Confirm", t.btnPrimaryBg, t.btnPrimaryText, critical = true) { link.confirm() }.apply { tag = "child_confirm" })
+                body.addView(label(L("兩部手機會顯示相同圖案，只作輔助。\nBoth phones show the same pictures, as a visual aid only.", "Both phones show the same pictures, as a visual aid only."), 12f, t.textMuted, bottomPad = 12).apply { gravity = Gravity.CENTER })
+                body.addView(actionButton(L("確認加入 · Confirm", "Confirm"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) { link.confirm() }.apply { tag = "child_confirm" })
                 closeButton()
             }
             state == ChildPairingState.AwaitingComplete -> {
-                body.addView(stateNote(Note.LOADING, "等待家長確認\nWaiting for the parent to confirm", t, cardTag = "child_waiting_parent"))
+                body.addView(stateNote(Note.LOADING, L("等待家長確認\nWaiting for the parent to confirm", "Waiting for the parent to confirm"), t, cardTag = "child_waiting_parent"))
                 body.addView(label(waited(), 14f, t.textPrimary, true, topPad = 8, bottomPad = 8).apply { tag = "child_wait_time" })
-                body.addView(label("家長手機可能已停止這次配對。如等候太久，可按「取消」，再掃描家長手機上的新 QR 碼。\nThe parent phone may have stopped this pairing. If this takes too long, tap Cancel and scan a new QR code on the parent phone.", 13f, t.textSecondary, bottomPad = 12).apply { tag = "child_wait_hint" })
+                body.addView(label(L("家長手機可能已停止這次配對。如等候太久，可按「取消」，再掃描家長手機上的新 QR 碼。\nThe parent phone may have stopped this pairing. If this takes too long, tap Cancel and scan a new QR code on the parent phone.", "The parent phone may have stopped this pairing. If this takes too long, tap Cancel and scan a new QR code on the parent phone."), 13f, t.textSecondary, bottomPad = 12).apply { tag = "child_wait_hint" })
                 closeButton()
             }
             state == ChildPairingState.Paired -> when (childPairingStored) {
-                null -> body.addView(stateNote(Note.LOADING, "正在完成配對…\nFinishing the pairing…", t))
+                null -> body.addView(stateNote(Note.LOADING, L("正在完成配對…\nFinishing the pairing…", "Finishing the pairing…"), t))
                 true -> {
-                    body.addView(stateNote(Note.EMPTY, "家長已確認此手機。\nThe parent confirmed this phone.", t, cardTag = "child_paired"))
-                    body.addView(actionButton("繼續 · Continue", t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); finishPairing(); openDirectNotificationToggle() })
+                    body.addView(stateNote(Note.EMPTY, L("家長已確認此手機。\nThe parent confirmed this phone.", "The parent confirmed this phone."), t, cardTag = "child_paired"))
+                    body.addView(actionButton(L("繼續 · Continue", "Continue"), t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); finishPairing(); openDirectNotificationToggle() })
                 }
-                false -> again("未能完成配對：家長主密碼不正確或輸入已鎖定。原有配對沒有改變。\nThe pairing could not be completed: wrong parent password or input locked. Nothing changed.")
+                false -> again(L("未能完成配對：家長主密碼不正確或輸入已鎖定。原有配對沒有改變。\nThe pairing could not be completed: wrong parent password or input locked. Nothing changed.", "The pairing could not be completed: wrong parent password or input locked. Nothing changed."))
             }
-            else -> closeButton("關閉 · Close")
+            else -> closeButton(L("關閉 · Close", "Close"))
         }
         if (dialog.isShowing) fitSheet(dialog)
     }
@@ -4555,25 +4555,25 @@ class MainActivity : Activity() {
         if (!link.join(qr)) scannedQr = null
         fillChildPairing()
     }
-    private fun clearTrustDraft() { inputDrafts.remove("輸入好友帳號，以逗號分隔") }
+    private fun clearTrustDraft() { inputDrafts.remove(L("輸入好友帳號，以逗號分隔", "Enter friends' accounts, separated by commas")) }
     private fun addTrustedSender(handle: String) {
         clearTrustDraft()
         val next = GuardEngine.getTrustedHandles(this).toMutableSet(); next.add(handle)
         GuardEngine.setTrustedHandles(this, next)
-        Toast.makeText(this, "已將 @$handle 加入信任名單。", Toast.LENGTH_SHORT).show(); renderUi()
+        Toast.makeText(this, L("已將 @$handle 加入信任名單。", "@$handle was added to the trusted list."), Toast.LENGTH_SHORT).show(); renderUi()
     }
     private fun alertTitle(reason: String) = when (reason) {
-        "sexual_or_grooming_content" -> "一則需要優先留意的對話"
-        "stranger_message" -> "未在信任名單中的訊息 / 回覆"
-        "tamper_attempt" -> "防篡改或裝置離線提醒"
-        "heartbeat_ok" -> "子女手機連線回報"
-        "pairing_verified" -> "子女手機已成功配對"
-        "test_alert" -> "子女手機連線測試"
-        "unlock_used" -> "子女使用了臨時解鎖碼"
-        "archive_recovery" -> "待復原的舊格式資料"
-        "conversation_context" -> "對話訊息"
-        "flagged_contact_follow_up" -> "已標記聯絡對象的後續訊息"
-        else -> "家庭守護通知"
+        "sexual_or_grooming_content" -> L("一則需要優先留意的對話", "A conversation that needs attention first")
+        "stranger_message" -> L("未在信任名單中的訊息 / 回覆", "Messages or replies from people not on the trusted list")
+        "tamper_attempt" -> L("防篡改或裝置離線提醒", "Tamper or device offline alert")
+        "heartbeat_ok" -> L("子女手機連線回報", "Child phone connection report")
+        "pairing_verified" -> L("子女手機已成功配對", "Child phone paired successfully")
+        "test_alert" -> L("子女手機連線測試", "Child phone connection test")
+        "unlock_used" -> L("子女使用了臨時解鎖碼", "Your child used a temporary unlock code")
+        "archive_recovery" -> L("待復原的舊格式資料", "Old-format data waiting to be recovered")
+        "conversation_context" -> L("對話訊息", "Conversation message")
+        "flagged_contact_follow_up" -> L("已標記聯絡對象的後續訊息", "Follow-up message from a flagged contact")
+        else -> L("家庭守護通知", "Family notice")
     }
     private fun evidenceTime(stamp: Long): String = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.TRADITIONAL_CHINESE).format(Date(stamp))
     private fun shortEvidence(text:String):String {
@@ -4582,39 +4582,39 @@ class MainActivity : Activity() {
         return clean.substring(0,end)+(if(end<clean.length)"…" else "")
     }
     private fun evidenceSpeaker(message:JSONObject):String {
-        val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")"作者未確認" else message.optString("sender","未識別來源")}
+        val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")L("作者未確認", "Author not confirmed") else message.optString("sender",L("未識別來源", "Unknown source"))}
         return when(message.optString("direction","unknown")) {
-            "incoming"->"對方 · $author"
-            "outgoing"->"子女 · ${message.optString("author").ifBlank{"子女"}}"
-            else->if(message.optBoolean("content_free"))"帳戶 · $author" else "方向未能判斷 · $author"
+            "incoming"->L("對方 · $author", "Other person · $author")
+            "outgoing"->L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
+            else->if(message.optBoolean("content_free"))L("帳戶 · $author", "Account · $author") else L("方向未能判斷 · $author", "Direction unclear · $author")
         }
     }
-    private val NO_TEXT_NOTE="此提醒不含訊息文字：僅分數模式不分享訊息內容。"
+    private val NO_TEXT_NOTE get()=L("此提醒不含訊息文字：僅分數模式不分享訊息內容。", "This alert has no message text: scores-only mode does not share message content.")
     private fun evidenceBody(message:JSONObject):String =
         message.optString("text").ifBlank{
             if(message.optBoolean("content_free"))NO_TEXT_NOTE else if(message.optString("type")!="captured_message")ScoresUi.NO_TEXT_PLAIN else ""
         }
     private fun evidenceSource(message:JSONObject):String=when(message.optString("source_context")) {
-        "notification"->if(message.optString("conversation_kind")=="group")"群組通知擷取" else "通知擷取"
-        "visible_dm"->"畫面擷取 · 方向按介面資訊及版面辨識"
-        "comment_story_draft"->"舊版留言 / 限時動態草稿 · 未確認送出"
-        else->"舊記錄 · 來源未詳"
+        "notification"->if(message.optString("conversation_kind")=="group")L("群組通知擷取", "Group notification capture") else L("通知擷取", "Notification capture")
+        "visible_dm"->L("畫面擷取 · 方向按介面資訊及版面辨識", "Screen capture · direction worked out from the screen layout")
+        "comment_story_draft"->L("舊版留言 / 限時動態草稿 · 未確認送出", "Old comment / story draft · not confirmed as sent")
+        else->L("舊記錄 · 來源未詳", "Old record · source unknown")
     }
     private fun evidenceClock(message:JSONObject):String {
         val stamp=message.optLong("ts_ms").takeIf{it>0}?:message.optLong("received_at_ms")
-        val qualifier=if(message.optString("type")!="captured_message")"舊記錄時間" else if(message.optLong("message_time_ms")>0)"訊息時間" else "擷取時間"
-        return "${evidenceTime(stamp)} · $qualifier"+if(message.has("screen_order"))" · 按畫面先後排列" else ""
+        val qualifier=if(message.optString("type")!="captured_message")L("舊記錄時間", "Old record time") else if(message.optLong("message_time_ms")>0)L("訊息時間", "Message time") else L("擷取時間", "Capture time")
+        return "${evidenceTime(stamp)} · $qualifier"+if(message.has("screen_order"))L(" · 按畫面先後排列", " · in screen order") else ""
     }
     private fun reviewCategory(reason:String):String=when(reason){
-        "sexual_or_grooming_content"->"關鍵字相符"
-        "stranger_message"->"未核准聯絡對象"
-        "flagged_contact_follow_up"->"已標記對象後續"
-        else->"裝置提醒"
+        "sexual_or_grooming_content"->L("關鍵字相符", "Keyword match")
+        "stranger_message"->L("未核准聯絡對象", "Unapproved contact")
+        "flagged_contact_follow_up"->L("已標記對象後續", "Flagged contact follow-up")
+        else->L("裝置提醒", "Device alert")
     }
     private fun signalLabels(message:JSONObject):String {
         val signals=message.optJSONArray("signals")?:return ""
         return (0 until signals.length()).mapNotNull{when(signals.optString(it)){
-            "image_request"->"影像要求";"secrecy"->"保密用語";"sexual_language"->"性相關用語";else->null
+            "image_request"->L("影像要求", "Image request");"secrecy"->L("保密用語", "Secrecy wording");"sexual_language"->L("性相關用語", "Sexual wording");else->null
         }}.distinct().joinToString(" / ")
     }
     private fun openConversation(key:String?,label:String) {
@@ -4624,25 +4624,25 @@ class MainActivity : Activity() {
     private fun renderParentAlerts(t: ThemeColors) {
         GuardEngine.prepareParentArchive(this)
         val inConversation=evidenceSender!=null
-        heading(evidenceSender ?: when(evidenceSection){"review"->"需要跟進";"device"->"裝置與傳送";else->"對話記錄"},
-            if(inConversation)"只顯示實際擷取內容，按可確認的先後順序整理。" else "按對話對象整理。一般訊息與需要跟進的內容分開。",t)
-        if(inConversation)backLink("返回對話列表") { evidenceSender=null;evidenceConversationKey=null;evidenceDirection="all";evidencePage=0;renderUi(animate=true) }
+        heading(evidenceSender ?: when(evidenceSection){"review"->L("需要跟進", "Needs follow-up");"device"->L("裝置與傳送", "Device and sending");else->L("對話記錄", "Conversation records")},
+            if(inConversation)L("只顯示實際擷取內容，按可確認的先後順序整理。", "Only what was actually captured is shown, arranged in an order that can be confirmed.") else L("按對話對象整理。一般訊息與需要跟進的內容分開。", "Arranged by who the conversation is with. Ordinary messages are kept apart from items that need follow-up."),t)
+        if(inConversation)backLink(L("返回對話列表", "Back to conversation list")) { evidenceSender=null;evidenceConversationKey=null;evidenceDirection="all";evidencePage=0;renderUi(animate=true) }
         else {
             val tabs=LinearLayout(this)
-            for((key,title) in listOf("conversations" to "對話記錄","review" to "需要跟進","device" to "裝置與傳送")) {
+            for((key,title) in listOf("conversations" to L("對話記錄", "Conversation records"),"review" to L("需要跟進", "Needs follow-up"),"device" to L("裝置與傳送", "Device and sending"))) {
                 tabs.addView(choiceButton(title,evidenceSection==key,t){evidenceSection=key;evidencePage=0;alertFilter="all";evidenceDirection="all";renderUi(animate=true)}.apply{textSize=13f},
                     LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(0,0,if(key=="device")0 else dp(8),0)})
             }
             rootContainer.addView(tabs)
-            if(GuardEngine.captureServicesAvailable)rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))"雙向擷取已確認 · 查看範圍" else "雙向擷取尚未確認 · 前往設定"){showFullCaptureSetup(t)})
+            if(GuardEngine.captureServicesAvailable)rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))L("雙向擷取已確認 · 查看範圍", "Two-way capture confirmed · view scope") else L("雙向擷取尚未確認 · 前往設定", "Two-way capture not confirmed yet · go to Settings")){showFullCaptureSetup(t)})
         }
-        if(inConversation)rootContainer.addView(textAction("排序與擷取說明") {
-            showSheet("排序與擷取說明") { dialog ->
-                addView(label("按訊息時間或重疊畫面的先後排列；無法對齊的片段保留擷取順序。通知時間與畫面順序可能無法互相對齊。\n\n只包含實際擷取內容。未顯示或未擷取的訊息無法復原，這不是完整 Instagram 對話備份。",14f,t.textSecondary,bottomPad=18))
-                addView(actionButton("關閉",t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
+        if(inConversation)rootContainer.addView(textAction(L("排序與擷取說明", "About ordering and capture")) {
+            showSheet(L("排序與擷取說明", "About ordering and capture")) { dialog ->
+                addView(label(L("按訊息時間或重疊畫面的先後排列；無法對齊的片段保留擷取順序。通知時間與畫面順序可能無法互相對齊。\n\n只包含實際擷取內容。未顯示或未擷取的訊息無法復原，這不是完整 Instagram 對話備份。", "Arranged by message time or by overlapping screens; parts that cannot be lined up keep the order they were captured in. Notification times and screen order may not line up with each other.\n\nOnly what was actually captured is included. Messages that were not shown or not captured cannot be recovered, and this is not a full backup of an Instagram conversation."),14f,t.textSecondary,bottomPad=18))
+                addView(actionButton(L("關閉", "Close"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
             }
         })
-        val search=inputBox(t,"搜尋帳號或訊息",evidenceSearch,remember=false).apply{tag="evidence_search";maxLines=1}
+        val search=inputBox(t,L("搜尋帳號或訊息", "Search accounts or messages"),evidenceSearch,remember=false).apply{tag="evidence_search";maxLines=1}
         val searchUpdate=Runnable{evidencePage=0;renderUi()}
         search.addTextChangedListener(object:TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
@@ -4650,18 +4650,18 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s:Editable?)=Unit
         });rootContainer.addView(search)
         val tools=mutableListOf<Button>()
-        tools.add(textAction(if(evidenceDays==0)"全部日期" else "最近 $evidenceDays 日"){
-            alert().setTitle("篩選日期").setItems(arrayOf("全部日期","最近 7 日","最近 30 日","最近 90 日")){_,i->evidenceDays=listOf(0,7,30,90)[i];evidencePage=0;renderUi()}.show()
+        tools.add(textAction(if(evidenceDays==0)L("全部日期", "All dates") else L("最近 $evidenceDays 日", "Last $evidenceDays days")){
+            alert().setTitle(L("篩選日期", "Filter by date")).setItems(arrayOf(L("全部日期", "All dates"),L("最近 7 日", "Last 7 days"),L("最近 30 日", "Last 30 days"),L("最近 90 日", "Last 90 days"))){_,i->evidenceDays=listOf(0,7,30,90)[i];evidencePage=0;renderUi()}.show()
         })
-        tools.add(textAction(if(evidenceSaved)"已儲存 ✓" else "只看已儲存"){evidenceSaved=!evidenceSaved;evidencePage=0;renderUi()}.apply{isSelected=evidenceSaved})
-        if(inConversation)tools.add(textAction(when(evidenceDirection){"incoming"->"只看對方";"outgoing"->"只看子女";"unknown"->"方向未詳";else->"全部方向"}){
-            alert().setTitle("訊息方向").setItems(arrayOf("全部方向","只看對方","只看子女","方向未能判斷")){_,i->evidenceDirection=listOf("all","incoming","outgoing","unknown")[i];evidencePage=0;renderUi()}.show()
+        tools.add(textAction(if(evidenceSaved)L("已儲存 ✓", "Saved ✓") else L("只看已儲存", "Saved only")){evidenceSaved=!evidenceSaved;evidencePage=0;renderUi()}.apply{isSelected=evidenceSaved})
+        if(inConversation)tools.add(textAction(when(evidenceDirection){"incoming"->L("只看對方", "Other person only");"outgoing"->L("只看子女", "Child only");"unknown"->L("方向未詳", "Direction unknown");else->L("全部方向", "All directions")}){
+            alert().setTitle(L("訊息方向", "Message direction")).setItems(arrayOf(L("全部方向", "All directions"),L("只看對方", "Other person only"),L("只看子女", "Child only"),L("方向未能判斷", "Direction unclear"))){_,i->evidenceDirection=listOf("all","incoming","outgoing","unknown")[i];evidencePage=0;renderUi()}.show()
         })
-        if(evidenceSection=="review" && !inConversation)rootContainer.addView(textAction(when(evidenceReview){"follow_up"->"篩選：待跟進";"reviewed"->"篩選：已查看";"all"->"篩選：全部狀態";else->"篩選：新記錄"}){
-            alert().setTitle("跟進狀態").setItems(arrayOf("新記錄","待跟進","已查看","全部狀態")){_,i->evidenceReview=listOf("new","follow_up","reviewed","all")[i];evidencePage=0;renderUi()}.show()
+        if(evidenceSection=="review" && !inConversation)rootContainer.addView(textAction(when(evidenceReview){"follow_up"->L("篩選：待跟進", "Filter: to follow up");"reviewed"->L("篩選：已查看", "Filter: seen");"all"->L("篩選：全部狀態", "Filter: all statuses");else->L("篩選：新記錄", "Filter: new")}){
+            alert().setTitle(L("跟進狀態", "Follow-up status")).setItems(arrayOf(L("新記錄", "New"),L("待跟進", "To follow up"),L("已查看", "Seen"),L("全部狀態", "All statuses"))){_,i->evidenceReview=listOf("new","follow_up","reviewed","all")[i];evidencePage=0;renderUi()}.show()
         })
-        if(evidenceSection!="device")tools.add(textAction(when(alertFilter){"high"->"關鍵字";"stranger"->"未核准";"followup"->"後續訊息";else->"內容分類"}){
-            alert().setTitle("內容分類").setItems(arrayOf("全部內容","關鍵字相符","未核准聯絡對象","已標記對象後續")){_,i->alertFilter=listOf("all","high","stranger","followup")[i];evidencePage=0;renderUi()}.show()
+        if(evidenceSection!="device")tools.add(textAction(when(alertFilter){"high"->L("關鍵字", "Keywords");"stranger"->L("未核准", "Unapproved");"followup"->L("後續訊息", "Follow-ups");else->L("內容分類", "Content type")}){
+            alert().setTitle(L("內容分類", "Content type")).setItems(arrayOf(L("全部內容", "All content"),L("關鍵字相符", "Keyword matches"),L("未核准聯絡對象", "Unapproved contacts"),L("已標記對象後續", "Flagged contact follow-up"))){_,i->alertFilter=listOf("all","high","stranger","followup")[i];evidencePage=0;renderUi()}.show()
         })
         for(pair in tools.chunked(2)) {
             val toolRow=LinearLayout(this)
@@ -4675,7 +4675,7 @@ class MainActivity : Activity() {
             if(inConversation)evidenceCursors[evidencePage] else null)
         val scope=GuardEngine.getChannelTopic(this);val session=GuardEngine.captureRelaySession(this);val container=rootContainer
         val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};container.addView(results)
-        results.addView(stateNote(Note.LOADING,"正在搜尋本機記錄…",t,"evidence_loading"))
+        results.addView(stateNote(Note.LOADING,L("正在搜尋本機記錄…", "Searching the records on this phone…"),t,"evidence_loading"))
         thread {
             try {
                 val contacts:List<ConversationSummary>;val messages:List<JSONObject>;val incomplete:Int
@@ -4690,14 +4690,14 @@ class MainActivity : Activity() {
                     val more=if(!inConversation && query.section!="device")contacts.size>30 else messages.size>30
                     if(!inConversation && query.section!="device") {
                         for(contact in contacts.take(30)) {
-                            val category=contact.categories.map{reviewCategory(it)}.distinct().joinToString(" / ").ifEmpty{"一般對話"}
-                            val caption=(if(contact.kind=="group")"群組 · " else "")+"${contact.account.ifBlank{"帳號未確認"}} · 最近記錄 ${evidenceTime(contact.latest)}\n${contact.count} 則記錄 · ${contact.unreviewed} 則需查看 · $category\n${shortEvidence(contact.preview.ifBlank{if(contact.contentFree)NO_TEXT_NOTE else ScoresUi.NO_TEXT_PLAIN})}"
+                            val category=contact.categories.map{reviewCategory(it)}.distinct().joinToString(" / ").ifEmpty{L("一般對話", "Ordinary conversation")}
+                            val caption=(if(contact.kind=="group")L("群組 · ", "Group · ") else "")+L("${contact.account.ifBlank{"帳號未確認"}} · 最近記錄 ${evidenceTime(contact.latest)}\n${contact.count} 則記錄 · ${contact.unreviewed} 則需查看 · $category\n${shortEvidence(contact.preview.ifBlank{if(contact.contentFree)NO_TEXT_NOTE else ScoresUi.NO_TEXT_PLAIN})}", "${contact.account.ifBlank{"Account not confirmed"}} · latest record ${evidenceTime(contact.latest)}\n${contact.count} records · ${contact.unreviewed} to review · $category\n${shortEvidence(contact.preview.ifBlank{if(contact.contentFree)NO_TEXT_NOTE else ScoresUi.NO_TEXT_PLAIN})}")
                             val display=ConversationCapture.displayLabel(contact.label,contact.unidentified)
                             results.addView(row("chat-circle",display,caption,t){openConversation(contact.key,display)}.apply{
                                 tag="conversation_${contact.key}";getChildAt(0).tag="evidence_contact_${contact.label.trim().removePrefix("@").lowercase(Locale.ROOT)}"
                             })
                         }
-                        if(contacts.isEmpty())results.addView(stateNote(Note.EMPTY,if(query.section=="review")"沒有符合條件的跟進項目。" else "尚無符合條件的對話記錄。",t))
+                        if(contacts.isEmpty())results.addView(stateNote(Note.EMPTY,if(query.section=="review")L("沒有符合條件的跟進項目。", "No follow-up items match.") else L("尚無符合條件的對話記錄。", "No conversation records match yet."),t))
                     } else {
                         var day=""
                         val shown=if(inConversation)messages.takeLast(30)else messages.take(30)
@@ -4707,28 +4707,28 @@ class MainActivity : Activity() {
                         }
                         for(message in shown) {
                             val stamp=message.optLong("ts_ms").takeIf{it>0}?:message.optLong("received_at_ms")
-                            val date=(if(message.optLong("message_time_ms")>0)"訊息日期 " else "擷取日期 ")+evidenceTime(stamp).substringBefore(" ")
+                            val date=(if(message.optLong("message_time_ms")>0)L("訊息日期 ", "Message date ") else L("擷取日期 ", "Capture date "))+evidenceTime(stamp).substringBefore(" ")
                             if(date!=day){day=date;results.addView(label(day,12f,t.textMuted,topPad=18,bottomPad=8))}
                             if(inConversation)results.addView(conversationBubble(message,t))
                             else results.addView(row("info",alertTitle(message.optString("reason")),"${evidenceClock(message)}\n${shortEvidence(evidenceBody(message))}",t){showAlertDetails(message,t)})
                         }
-                        if(shown.isEmpty())results.addView(stateNote(Note.EMPTY,"沒有符合條件的訊息。",t))
+                        if(shown.isEmpty())results.addView(stateNote(Note.EMPTY,L("沒有符合條件的訊息。", "No messages match."),t))
                     }
-                    if(incomplete>0)results.addView(stateNote(Note.WARNING,"另有 $incomplete 則訊息尚未完整接收，內容可能缺少。",t))
+                    if(incomplete>0)results.addView(stateNote(Note.WARNING,L("另有 $incomplete 則訊息尚未完整接收，內容可能缺少。", "$incomplete more messages have not been fully received, so some content may be missing."),t))
                     val paging=LinearLayout(this)
-                    if(evidencePage>0)paging.addView(textAction(if(inConversation)"較新訊息" else "上一頁"){evidencePage--;scrollView.scrollTo(0,0);renderUi()},LinearLayout.LayoutParams(0,-2,1f))
-                    paging.addView(label("第 ${evidencePage+1} 頁",13f,t.textMuted).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(48),1f))
-                    if(more)paging.addView(textAction(if(inConversation)"較早訊息" else "下一頁"){evidencePage++;scrollView.scrollTo(0,0);renderUi()},LinearLayout.LayoutParams(0,-2,1f))
+                    if(evidencePage>0)paging.addView(textAction(if(inConversation)L("較新訊息", "Newer messages") else L("上一頁", "Previous page")){evidencePage--;scrollView.scrollTo(0,0);renderUi()},LinearLayout.LayoutParams(0,-2,1f))
+                    paging.addView(label(L("第 ${evidencePage+1} 頁", "Page ${evidencePage+1}"),13f,t.textMuted).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(48),1f))
+                    if(more)paging.addView(textAction(if(inConversation)L("較早訊息", "Older messages") else L("下一頁", "Next page")){evidencePage++;scrollView.scrollTo(0,0);renderUi()},LinearLayout.LayoutParams(0,-2,1f))
                     results.addView(paging)
                 }
             } catch(_:Exception) {
-                uiHandler.post{if(!isDestroyed && rootContainer===container && GuardEngine.captureRelaySession(this)==session){results.removeAllViews();results.addView(stateNote(Note.ERROR,"未能讀取本機記錄，請保留資料並重試。",t))}}
+                uiHandler.post{if(!isDestroyed && rootContainer===container && GuardEngine.captureRelaySession(this)==session){results.removeAllViews();results.addView(stateNote(Note.ERROR,L("未能讀取本機記錄，請保留資料並重試。", "Could not read the records on this phone. Keep the data and try again."),t))}}
             }
         }
-        rootContainer.addView(textAction("重新同步可用記錄"){thread{GuardEngine.pollChannelOnce(applicationContext,since="all")};Toast.makeText(this,"正在同步；未擷取或中繼站已過期的內容無法復原。",Toast.LENGTH_LONG).show()})
-        if(!inConversation)rootContainer.addView(textAction("刪除此家庭的全部證據", t.warmCoral){
-            alert(critical = true).setTitle("永久刪除證據？").setMessage("將刪除此家庭本機記錄及收藏。圖表統計保留；操作無法復原。")
-                .setNegativeButton("取消",null).setPositiveButton("永久刪除"){_,_->requireFreshParentAuth{GuardEngine.clearParentAlerts(this);evidencePage=0;renderUi()}}.show()
+        rootContainer.addView(textAction(L("重新同步可用記錄", "Sync available records again")){thread{GuardEngine.pollChannelOnce(applicationContext,since="all")};Toast.makeText(this,L("正在同步；未擷取或中繼站已過期的內容無法復原。", "Syncing. Content that was not captured, or that has expired on the relay, cannot be recovered."),Toast.LENGTH_LONG).show()})
+        if(!inConversation)rootContainer.addView(textAction(L("刪除此家庭的全部證據", "Delete all evidence for this family"), t.warmCoral){
+            alert(critical = true).setTitle(L("永久刪除證據？", "Delete the evidence for good?")).setMessage(L("將刪除此家庭本機記錄及收藏。圖表統計保留；操作無法復原。", "This deletes this family's records and saved items on this phone. The chart statistics are kept. This cannot be undone."))
+                .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("永久刪除", "Delete for good")){_,_->requireFreshParentAuth{GuardEngine.clearParentAlerts(this);evidencePage=0;renderUi()}}.show()
         })
     }
     private fun conversationBubble(message:JSONObject,t:ThemeColors):View {
@@ -4741,15 +4741,15 @@ class MainActivity : Activity() {
             describeAsControl()
             setOnClickListener(sessionClick{showAlertDetails(message,t)})
         }
-        bubble.addView(label((if(message.optBoolean("_saved"))"已儲存 · " else "")+evidenceSpeaker(message),13f,t.textPrimary,true,bottomPad=6))
-        if(ConversationCapture.actionable(message))bubble.addView(label(alertTitle(message.optString("reason"))+" · "+when(message.optString("_review_state")){"reviewed"->"已查看";"follow_up"->"待跟進";else->"新記錄"},12f,t.warmCoral,bottomPad=6))
+        bubble.addView(label((if(message.optBoolean("_saved"))L("已儲存 · ", "Saved · ") else "")+evidenceSpeaker(message),13f,t.textPrimary,true,bottomPad=6))
+        if(ConversationCapture.actionable(message))bubble.addView(label(alertTitle(message.optString("reason"))+" · "+when(message.optString("_review_state")){"reviewed"->L("已查看", "Seen");"follow_up"->L("待跟進", "To follow up");else->L("新記錄", "New")},12f,t.warmCoral,bottomPad=6))
         if(signalLabels(message).isNotEmpty())bubble.addView(label(signalLabels(message),12f,t.warmHoney,bottomPad=6))
         bubble.addView(label(shortEvidence(evidenceBody(message)),15f,t.textPrimary,bottomPad=8).apply{maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END})
-        bubble.addView(label("${evidenceClock(message)}\n${evidenceSource(message)}"+(if(message.optBoolean("possible_duplicate"))" · 可能重複" else ""),12f,t.textMuted))
+        bubble.addView(label("${evidenceClock(message)}\n${evidenceSource(message)}"+(if(message.optBoolean("possible_duplicate"))L(" · 可能重複", " · possible duplicate") else ""),12f,t.textMuted))
         val details=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(10),0,0)}
-        details.addView(label("查看完整記錄",12f,t.accentSeafoam,true),LinearLayout.LayoutParams(0,-2,1f))
+        details.addView(label(L("查看完整記錄", "See the full record"),12f,t.accentSeafoam,true),LinearLayout.LayoutParams(0,-2,1f))
         details.addView(icon("caret-right",t.accentSeafoam,16));bubble.addView(details)
-        bubble.contentDescription="${evidenceSpeaker(message)}。${shortEvidence(evidenceBody(message))}。${evidenceClock(message)}。點按查看完整內容"
+        bubble.contentDescription=L("${evidenceSpeaker(message)}。${shortEvidence(evidenceBody(message))}。${evidenceClock(message)}。點按查看完整內容", "${evidenceSpeaker(message)}. ${shortEvidence(evidenceBody(message))}. ${evidenceClock(message)}. Tap to see the full content")
         val gap=Space(this)
         if(outgoing)holder.addView(gap,LinearLayout.LayoutParams(0,1,.1f))
         holder.addView(bubble,LinearLayout.LayoutParams(0,-2,.9f))
@@ -4763,29 +4763,29 @@ class MainActivity : Activity() {
         val stored = FamilyEvidence(this).use { it.pruneExpired(scope);it.find(scope,id) } ?: return
         val unidentified=ConversationCapture.unidentifiedLegacyLabel(stored)
         showSheet(if(stored.optString("type")=="captured_message")ConversationCapture.displayLabel(stored.optString("conversation_label"),unidentified)else alertTitle(stored.optString("reason"))) { dialog ->
-            val reason = stored.optString("reason");val sender = stored.optString("sender","未識別來源")
+            val reason = stored.optString("reason");val sender = stored.optString("sender",L("未識別來源", "Unknown source"))
             addView(label("${evidenceSpeaker(stored)}\n${evidenceClock(stored)}\n${evidenceSource(stored)}",13f,t.textSecondary,bottomPad=16))
-            if(unidentified)addView(stateNote(Note.WARNING,"舊版曾把導覽按鈕當作對話名稱，這些內容可能來自不同對話。原文保留，無法可靠還原對象，請勿據此判定發訊人。",t))
-            addView(label(if(reason=="archive_recovery")"原始舊資料未能自動解析，完整原始內容保留於此，可複製後尋求復原協助。" else if(stored.optBoolean("_legacy_partial"))"舊版本記錄，內容可能已截短，無法復原未保留的部分。" else "保留 App 實際擷取的文字，未必涵蓋 Instagram 原始對話的全部內容。",12f,t.textMuted,bottomPad=14))
+            if(unidentified)addView(stateNote(Note.WARNING,L("舊版曾把導覽按鈕當作對話名稱，這些內容可能來自不同對話。原文保留，無法可靠還原對象，請勿據此判定發訊人。", "An older version used a navigation button as the conversation name, so these items may come from different conversations. The original text is kept, but who it was with cannot be restored reliably, so do not use it to decide who sent a message."),t))
+            addView(label(if(reason=="archive_recovery")L("原始舊資料未能自動解析，完整原始內容保留於此，可複製後尋求復原協助。", "The old data could not be read automatically. The full original content is kept here, and you can copy it to ask for recovery help.") else if(stored.optBoolean("_legacy_partial"))L("舊版本記錄，內容可能已截短，無法復原未保留的部分。", "Record from an older version. The content may have been shortened, and the parts that were not kept cannot be recovered.") else L("保留 App 實際擷取的文字，未必涵蓋 Instagram 原始對話的全部內容。", "Keeps the text the app actually captured. It may not cover everything in the original Instagram conversation."),12f,t.textMuted,bottomPad=14))
             addView(label(evidenceBody(stored),16f,t.textPrimary,bottomPad=20).apply{setTextIsSelectable(true)})
-            if(reason=="sexual_or_grooming_content")addView(actionButton("尋求協助建議",t.btnSecondaryBg,t.btnSecondaryText) { dialog.dismiss();showSafetyAdvice(stored,t) })
+            if(reason=="sexual_or_grooming_content")addView(actionButton(L("尋求協助建議", "Get help advice"),t.btnSecondaryBg,t.btnSecondaryText) { dialog.dismiss();showSafetyAdvice(stored,t) })
             fun actions(vararg buttons:Button) {
                 val vertical=resources.configuration.fontScale>1.3f
                 val row=LinearLayout(this@MainActivity).apply{orientation=if(vertical)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL}
                 buttons.forEach{button->row.addView(button,LinearLayout.LayoutParams(if(vertical)-1 else 0,-2,if(vertical)0f else 1f).apply{setMargins(0,dp(4),dp(4),dp(8))})}
                 addView(row)
             }
-            actions(actionButton(if(stored.optBoolean("_saved"))"取消儲存" else "儲存此訊息",t.btnSecondaryBg,t.btnSecondaryText) {
+            actions(actionButton(if(stored.optBoolean("_saved"))L("取消儲存", "Remove from saved") else L("儲存此訊息", "Save this message"),t.btnSecondaryBg,t.btnSecondaryText) {
                 FamilyEvidence(this@MainActivity).use{it.save(scope,id,!stored.optBoolean("_saved"))};dialog.dismiss();renderUi()
-            },actionButton("複製完整記錄",t.btnSecondaryBg,t.btnSecondaryText) { copyText("Convoy 證據","對話：$sender\n作者：${evidenceSpeaker(stored)}\n時間：${evidenceClock(stored)}\n來源：${evidenceSource(stored)}\n\n${stored.optString("text")}") })
-            addView(actionButton("明確保留供檢視（一次，90 天）",t.btnSecondaryBg,t.btnSecondaryText){
+            },actionButton(L("複製完整記錄", "Copy the full record"),t.btnSecondaryBg,t.btnSecondaryText) { copyText(L("Convoy 證據", "Convoy evidence"),L("對話：$sender\n作者：${evidenceSpeaker(stored)}\n時間：${evidenceClock(stored)}\n來源：${evidenceSource(stored)}\n\n${stored.optString("text")}", "Conversation: $sender\nAuthor: ${evidenceSpeaker(stored)}\nTime: ${evidenceClock(stored)}\nSource: ${evidenceSource(stored)}\n\n${stored.optString("text")}")) })
+            addView(actionButton(L("明確保留供檢視（一次，90 天）", "Keep for review on purpose (once, 90 days)"),t.btnSecondaryBg,t.btnSecondaryText){
                 val kept=FamilyEvidence(this@MainActivity).use{it.preserveForReview(scope,id)}
-                Toast.makeText(this@MainActivity,if(kept)"已限期保留 90 天。" else "已保留或已到期；不會延長既有期限。",Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity,if(kept)L("已限期保留 90 天。", "Kept for 90 days.") else L("已保留或已到期；不會延長既有期限。", "Already kept, or already expired. The existing time limit is not extended."),Toast.LENGTH_LONG).show()
                 dialog.dismiss();renderUi()
             })
-            addView(label("收藏不會取消到期日；如需延長，請使用上方明確保留。",12f,t.textMuted,bottomPad=12))
+            addView(label(L("收藏不會取消到期日；如需延長，請使用上方明確保留。", "Saving an item does not remove its expiry date. To extend it, use Keep for review on purpose above."),12f,t.textMuted,bottomPad=12))
             if(ConversationCapture.actionable(stored)) {
-                actions(*listOf("reviewed" to "標記已查看","follow_up" to "標記待跟進","new" to "標記為新記錄").map{(state,title)->
+                actions(*listOf("reviewed" to L("標記已查看", "Mark as seen"),"follow_up" to L("標記待跟進", "Mark to follow up"),"new" to L("標記為新記錄", "Mark as new")).map{(state,title)->
                     actionButton(title,t.btnSecondaryBg,t.btnSecondaryText) {
                         FamilyEvidence(this@MainActivity).use{it.review(scope,id,state)};dialog.dismiss();renderUi()
                     }
@@ -4795,30 +4795,30 @@ class MainActivity : Activity() {
             if(matches!=null && matches.length()>0) {
                 val phrases=(0 until matches.length()).mapNotNull { index ->
                     matches.optJSONObject(index)?.let { match ->
-                        val field=if(match.optString("field")=="author")"作者標籤" else "訊息"
-                        "$field：「${match.optString("phrase")}」"
+                        val field=if(match.optString("field")=="author")L("作者標籤", "Author label") else L("訊息", "Message")
+                        L("$field：「${match.optString("phrase")}」", "$field: “${match.optString("phrase")}”")
                     }
                 }.distinct()
-                addView(stateNote(Note.ERROR,"關鍵字相符，不代表已確認誘導或侵害。\n"+phrases.joinToString("；"),t))
+                addView(stateNote(Note.ERROR,L("關鍵字相符，不代表已確認誘導或侵害。\n", "A keyword matched. This does not confirm that anyone is trying to manipulate or harm a child.\n")+phrases.joinToString(L("；", "; ")),t))
             }
-            if(stored.optBoolean("possible_duplicate"))addView(stateNote(Note.WARNING,"此項擷取可能與其他來源重複；無法確認為獨立訊息。",t))
+            if(stored.optBoolean("possible_duplicate"))addView(stateNote(Note.WARNING,L("此項擷取可能與其他來源重複；無法確認為獨立訊息。", "This capture may duplicate one from another source; it cannot be confirmed as a separate message."),t))
             // One button style in this sheet: every action is a secondary button; delete keeps the danger colour on its label.
-            if(stored.optString("_conversation_key").isNotEmpty())addView(actionButton("查看此對象的對話",t.btnSecondaryBg,t.btnSecondaryText) {
+            if(stored.optString("_conversation_key").isNotEmpty())addView(actionButton(L("查看此對象的對話", "See the conversation with this person"),t.btnSecondaryBg,t.btnSecondaryText) {
                 dialog.dismiss();evidenceSearch="";evidenceSaved=false;openConversation(stored.optString("_conversation_key"),ConversationCapture.displayLabel(stored.optString("_conversation_label",sender),unidentified))
             })
             val handle = sender.trim().lowercase(Locale.US).removePrefix("@")
             if(!unidentified && reason in setOf("stranger_message","sexual_or_grooming_content") && !sender.startsWith("子女留言") &&
                 stored.optString("conversation_kind")!="group" && handle.matches(Regex("[a-z0-9._]{2,30}")) &&
                 handle !in GuardEngine.getTrustedHandles(this@MainActivity) && !GuardEngine.isChildSelfHandle(this@MainActivity,handle) && !handle.contains("instagram")) {
-                addView(actionButton("加入信任好友並解除封鎖",t.btnSecondaryBg,t.btnSecondaryText) { addTrustedSender(handle);GuardEngine.syncTrustedFromParent(this@MainActivity);dialog.dismiss() })
+                addView(actionButton(L("加入信任好友並解除封鎖", "Add as trusted friend and unblock"),t.btnSecondaryBg,t.btnSecondaryText) { addTrustedSender(handle);GuardEngine.syncTrustedFromParent(this@MainActivity);dialog.dismiss() })
             }
-            addView(actionButton("刪除此記錄",t.btnSecondaryBg,t.warmCoral) {
-                alert(critical = true).setTitle("永久刪除此記錄？").setMessage("此操作會移除本機文字及收藏，無法復原。")
-                    .setNegativeButton("取消",null).setPositiveButton("刪除") { _,_ ->
+            addView(actionButton(L("刪除此記錄", "Delete this record"),t.btnSecondaryBg,t.warmCoral) {
+                alert(critical = true).setTitle(L("永久刪除此記錄？", "Delete this record for good?")).setMessage(L("此操作會移除本機文字及收藏，無法復原。", "This removes the text and the saved item on this phone. It cannot be undone."))
+                    .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("刪除", "Delete")) { _,_ ->
                         FamilyEvidence(this@MainActivity).use{it.deleteMessage(scope,id)};dialog.dismiss();renderUi()
                     }.show()
             })
-            addView(actionButton("關閉",t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
+            addView(actionButton(L("關閉", "Close"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
         }
     }
     private fun maybeShowSafetyAdvice() {
@@ -4830,15 +4830,15 @@ class MainActivity : Activity() {
     private fun showSafetyAdvice(alert: JSONObject?,t: ThemeColors) {
         if(!GuardEngine.isParentMode(this))return
         val scope = GuardEngine.getChannelTopic(this)
-        showSheet("先了解，再尋求合適協助。") { dialog ->
-            addView(label(if(alert==null)"分數只是一個參考訊號，不代表已確認任何事情。請先冷靜了解情況，避免責備孩子。" else "偵測到需留意的關鍵字，不代表已確認誘導或侵害。請先冷靜了解情況，避免責備孩子。",15f,t.textPrimary,bottomPad=18))
-            addView(label("保留相關記錄，與孩子確認是否感到不安、被威脅或被要求保密。若有疑慮，請向學校社工、合資格兒童保障或心理專業人士尋求協助。",14f,t.textSecondary,bottomPad=18))
-            addView(stateNote(Note.ERROR,"如在香港遇到即時人身危險，請致電 999；其他地區請使用當地緊急求助號碼。App 不能代替專業評估或緊急支援。",t))
-            if(alert!=null)addView(actionButton("查看相關記錄",t.btnSecondaryBg,t.btnSecondaryText) {
+        showSheet(L("先了解，再尋求合適協助。", "Understand first, then look for the right help.")) { dialog ->
+            addView(label(if(alert==null)L("分數只是一個參考訊號，不代表已確認任何事情。請先冷靜了解情況，避免責備孩子。", "A score is only a rough signal and does not confirm anything. Stay calm, find out what is happening, and avoid blaming your child.") else L("偵測到需留意的關鍵字，不代表已確認誘導或侵害。請先冷靜了解情況，避免責備孩子。", "A keyword that needs attention matched. This does not confirm that anyone is trying to manipulate or harm a child. Stay calm, find out what is happening, and avoid blaming your child."),15f,t.textPrimary,bottomPad=18))
+            addView(label(L("保留相關記錄，與孩子確認是否感到不安、被威脅或被要求保密。若有疑慮，請向學校社工、合資格兒童保障或心理專業人士尋求協助。", "Keep the related records, and check with your child whether they feel uneasy, threatened or were asked to keep secrets. If you are worried, ask a school social worker, a qualified child-protection professional or a mental health professional for help."),14f,t.textSecondary,bottomPad=18))
+            addView(stateNote(Note.ERROR,L("如在香港遇到即時人身危險，請致電 999；其他地區請使用當地緊急求助號碼。App 不能代替專業評估或緊急支援。", "If someone is in immediate danger in Hong Kong, call 999. Elsewhere, use your local emergency number. The app cannot replace professional assessment or emergency help."),t))
+            if(alert!=null)addView(actionButton(L("查看相關記錄", "See the related records"),t.btnSecondaryBg,t.btnSecondaryText) {
                 dialog.dismiss();section="alerts";evidenceSearch="";openConversation(alert.optString("_conversation_key").takeIf{it.isNotEmpty()},alert.optString("_conversation_label").ifBlank{alert.optString("sender")})
                 showAlertDetails(alert,t)
             })
-            addView(actionButton("我明白",t.btnPrimaryBg,t.btnPrimaryText){dialog.dismiss()})
+            addView(actionButton(L("我明白", "I understand"),t.btnPrimaryBg,t.btnPrimaryText){dialog.dismiss()})
         }
         // One sheet covers the current burst; individual records keep an advice action for later review.
         if(alert!=null)FamilyEvidence(this).use{it.acknowledgeAdvice(scope)}
@@ -4864,46 +4864,46 @@ class MainActivity : Activity() {
     /** The mode is in a content-free state on this child phone (agreed, paused or withdrawn): message text stays here. */
     private fun scoresContentFree(): Boolean = GuardEngine.isChildMode(this) && RiskLocal.contentFree(this)
     private fun childDisclaimerText(): String = if (!GuardEngine.captureServicesAvailable) ScoresChildCopy.PLAY_DISCLAIMER else if (scoresContentFree()) ScoresChildCopy.MODE_DISCLAIMER
-        else "僅供符合 Instagram 最低年齡要求（至少 13 歲或當地更高要求）的家庭使用。此版本不讀取未送出草稿。通知與可見 DM 擷取可能不完整；警報會加密轉傳至配對家長。可在「擷取範圍與停止」停止擷取及待傳送；Android 權限可另行關閉，已送達副本需另行刪除。"
+        else L("僅供符合 Instagram 最低年齡要求（至少 13 歲或當地更高要求）的家庭使用。此版本不讀取未送出草稿。通知與可見 DM 擷取可能不完整；警報會加密轉傳至配對家長。可在「擷取範圍與停止」停止擷取及待傳送；Android 權限可另行關閉，已送達副本需另行刪除。", "For families whose children meet Instagram's minimum age (at least 13, or higher where local rules say so). This version does not read unsent drafts. Capture from notifications and visible DMs may be incomplete. Alerts are sent encrypted to the paired parent. You can stop capture and queued sending under “Capture scope and stop”. Android permissions can be turned off separately, and copies that already arrived must be deleted separately.")
     private fun childCaptureStatus():String=when {
-        !GuardEngine.collectionAllowed(this)->"已停止擷取及傳送；Android 權限不會自動移除。"
+        !GuardEngine.collectionAllowed(this)->L("已停止擷取及傳送；Android 權限不會自動移除。", "Capture and sending are stopped. Android permissions are not removed automatically.")
         RiskLocal.captureHeld(this)->ScoresChildCopy.HELD_STATUS
         scoresContentFree()->ScoresChildCopy.MODE_CAPTURE_STATUS
         GuardEngine.fullCaptureEnabled(this)->GuardEngine.captureScopeSummary(this)
-        GuardEngine.pendingCapturePolicy(this).isNotEmpty()->"只擷取傳入警報 · 已收到家長設定，點按此處閱讀及確認雙向範圍。"
-        else->"只擷取傳入警報 · 請家長先傳送雙向擷取設定，點按查看步驟。"
+        GuardEngine.pendingCapturePolicy(this).isNotEmpty()->L("只擷取傳入警報 · 已收到家長設定，點按此處閱讀及確認雙向範圍。", "Incoming alerts only · parent settings received. Tap here to read and confirm the two-way scope.")
+        else->L("只擷取傳入警報 · 請家長先傳送雙向擷取設定，點按查看步驟。", "Incoming alerts only · ask your parent to send the two-way capture settings first. Tap to see the steps.")
     }
     private fun withdrawWithNotice(discard: Boolean, dialog: Dialog) {
-        Toast.makeText(this, "正在通知家長手機，然後停止…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L("正在通知家長手機，然後停止…", "Telling the parent phone, then stopping…"), Toast.LENGTH_SHORT).show()
         thread {
             val failed = try { GuardEngine.withdrawCollection(applicationContext, discard, noticeWaitMs = 6_000L); false } catch (_: Exception) { true }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                if (failed) Toast.makeText(this, "未能完成停止擷取；目前的設定保持不變，請重試。", Toast.LENGTH_LONG).show()
+                if (failed) Toast.makeText(this, L("未能完成停止擷取；目前的設定保持不變，請重試。", "Could not finish stopping capture. The current settings are unchanged. Please try again."), Toast.LENGTH_LONG).show()
                 else dialog.dismiss()
                 renderUi()
             }
         }
     }
     private fun showCapturePrivacy(t: ThemeColors) {
-        showSheet("你的擷取範圍") { dialog ->
-            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_PRIVACY_INTRO else "停止會同時阻止新擷取與尚未送出的內容。已送達家長的副本需在家長手機另行刪除。重新開始不會自動恢復雙向擷取，也不會重傳舊範圍的待傳記錄。",14f,t.textSecondary,bottomPad=12))
+        showSheet(L("你的擷取範圍", "Your capture scope")) { dialog ->
+            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_PRIVACY_INTRO else L("停止會同時阻止新擷取與尚未送出的內容。已送達家長的副本需在家長手機另行刪除。重新開始不會自動恢復雙向擷取，也不會重傳舊範圍的待傳記錄。", "Stopping blocks both new capture and content not yet sent. Copies that already reached your parent must be deleted separately on the parent phone. Starting again does not turn two-way capture back on, and does not resend queued records from the old scope."),14f,t.textSecondary,bottomPad=12))
             if(!GuardEngine.collectionAllowed(this@MainActivity)) {
-                addView(actionButton("清除舊待傳記錄並重新開始傳入警報",t.btnPrimaryBg,t.btnPrimaryText,critical=true){
+                addView(actionButton(L("清除舊待傳記錄並重新開始傳入警報", "Clear old queued records and restart incoming alerts"),t.btnPrimaryBg,t.btnPrimaryText,critical=true){
                     GuardEngine.resumeCollection(this@MainActivity);dialog.dismiss();syncRoleServices();renderUi()
                 })
             } else {
-                val outgoing=checkRow("允許已送出的傳出訊息（不含草稿）",GuardEngine.outgoingCaptureAllowed(this@MainActivity),t)
-                val trusted=checkRow("允許信任對象的一般對話脈絡",GuardEngine.trustedContextAllowed(this@MainActivity),t)
+                val outgoing=checkRow(L("允許已送出的傳出訊息（不含草稿）", "Allow sent outgoing messages (not drafts)"),GuardEngine.outgoingCaptureAllowed(this@MainActivity),t)
+                val trusted=checkRow(L("允許信任對象的一般對話脈絡", "Allow general conversation context from trusted contacts"),GuardEngine.trustedContextAllowed(this@MainActivity),t)
                 addView(outgoing);addView(trusted)
-                addView(label("選項只在已確認的擴展模式生效。儲存會捨棄舊範圍的未傳送記錄；擴大範圍須重新閱讀及確認。",13f,t.textSecondary,bottomPad=12))
-                addView(actionButton("儲存範圍選擇",t.btnPrimaryBg,t.btnPrimaryText){
+                addView(label(L("選項只在已確認的擴展模式生效。儲存會捨棄舊範圍的未傳送記錄；擴大範圍須重新閱讀及確認。", "These options only apply in the confirmed extended mode. Saving discards unsent records from the old scope, and widening the scope needs you to read and confirm again."),13f,t.textSecondary,bottomPad=12))
+                addView(actionButton(L("儲存範圍選擇", "Save scope choices"),t.btnPrimaryBg,t.btnPrimaryText){
                     GuardEngine.setCaptureOptions(this@MainActivity,outgoing.isChecked,trusted.isChecked);dialog.dismiss();renderUi()
                 })
-                addView(actionButton("停止擷取及傳送，並捨棄待傳內容",t.warningButtonBg,t.warningButtonText){
+                addView(actionButton(L("停止擷取及傳送，並捨棄待傳內容", "Stop capture and sending, and discard queued content"),t.warningButtonBg,t.warningButtonText){
                     withdrawWithNotice(true,dialog)
                 })
-                addView(actionButton("停止擷取及傳送，暫存待傳內容",t.btnSecondaryBg,t.btnSecondaryText){
+                addView(actionButton(L("停止擷取及傳送，暫存待傳內容", "Stop capture and sending, and keep queued content for now"),t.btnSecondaryBg,t.btnSecondaryText){
                     withdrawWithNotice(false,dialog)
                 })
             }
@@ -4912,7 +4912,7 @@ class MainActivity : Activity() {
 
     private fun renderChildOverview(t: ThemeColors) {
         rootContainer.addView(icon("plant", t.accentSeafoam, 42))
-        heading("安心上網，\n自在成長。", "給你探索的空間，也給家人一份安心。", t)
+        heading(L("安心上網，\n自在成長。", "Be online with peace of mind,\ngrow at your own pace."), L("給你探索的空間，也給家人一份安心。", "Space for you to explore, and peace of mind for your family."), t)
         renderScoresDecisionCards(t)
         if (TeenNotice.cardPending(this)) rootContainer.addView(noticeCard(t, true, TeenNotice.CARD_TAG).apply {
             val n = onNotice(t)
@@ -4925,65 +4925,65 @@ class MainActivity : Activity() {
         val screen = GuardEngine.isAccessibilityEnabledStatic(this) && GuardEngine.cpAccConnected
         val card = makeCard(t)
         val noRead = RiskLocal.uploadOnly(this) || !GuardEngine.captureServicesAvailable
-        card.addView(label(if (noRead) (if (RiskLocal.captureHeld(this)) "擷取已停止，等你決定" else "手動上載 · 不讀取 Instagram") else if (notification && screen) "你的保護已準備好" else "完成設定，讓保護正常運作。", 16f, t.textPrimary, true, bottomPad = 8))
-        card.addView(label(if (noRead) "本 App 不讀取 Instagram 的通知或畫面，所以不需要通知或畫面權限。" else if (notification && screen) "通知及畫面保護已連接。" else "通知讀取保護背景訊息；畫面保護處理對話、留言回覆及防靜音。", 14f, t.textSecondary))
+        card.addView(label(if (noRead) (if (RiskLocal.captureHeld(this)) L("擷取已停止，等你決定", "Capture stopped, waiting for your choice") else L("手動上載 · 不讀取 Instagram", "Manual upload · Instagram is not read")) else if (notification && screen) L("你的保護已準備好", "Your protection is ready") else L("完成設定，讓保護正常運作。", "Finish setup so protection works properly."), 16f, t.textPrimary, true, bottomPad = 8))
+        card.addView(label(if (noRead) L("本 App 不讀取 Instagram 的通知或畫面，所以不需要通知或畫面權限。", "This app does not read Instagram notifications or screens, so it does not need notification or screen permissions.") else if (notification && screen) L("通知及畫面保護已連接。", "Notification and screen protection are connected.") else L("通知讀取保護背景訊息；畫面保護處理對話、留言回覆及防靜音。", "Notification access covers background messages; screen protection handles conversations, comment replies and mute checks."), 14f, t.textSecondary))
         rootContainer.addView(card)
         if (!GuardEngine.captureServicesAvailable && !RiskLocal.policyEnabled(this)) rootContainer.addView(noticeCard(t, cardTag = "play_edition_card").apply {
             addView(label(ScoresChildCopy.PLAY_EDITION, 14f, t.textPrimary))
         })
         renderScoresChildBlocks(t)
         if (GuardEngine.cpChildKeyRefused) {
-            rootContainer.addView(stateNote(Note.ERROR, "需要重新配對：中繼站未接受此手機的配對金鑰。請在家長手機選擇「加入子女」，再掃描 QR 碼。\nPair again: the relay did not accept this phone's pairing key.", t, cardTag = "child_key_refused"))
-            rootContainer.addView(actionButton("掃描 QR 碼 · Scan QR code", t.btnPrimaryBg, t.btnPrimaryText) { showChildPairingSheet() })
+            rootContainer.addView(stateNote(Note.ERROR, L("需要重新配對：中繼站未接受此手機的配對金鑰。請在家長手機選擇「加入子女」，再掃描 QR 碼。\nPair again: the relay did not accept this phone's pairing key.", "Pair again: the relay did not accept this phone's pairing key."), t, cardTag = "child_key_refused"))
+            rootContainer.addView(actionButton(L("掃描 QR 碼 · Scan QR code", "Scan QR code"), t.btnPrimaryBg, t.btnPrimaryText) { showChildPairingSheet() })
         } else if (GuardEngine.childKeyAlias(this) == null) rootContainer.addView(noticeCard(t, cardTag = "child_verify").apply {
-            addView(label("請與家長核實此手機 · Verify this phone with your parent", 15f, t.textPrimary, true, bottomPad = 6))
-            addView(label("此手機在舊版本配對，家長手機會顯示為「未核實」。請在家長手機選擇「加入子女」，再用此手機掃描 QR 碼（需要家長主密碼）。\nPaired with an older version: the parent phone shows it as not verified. Choose “Add a child” on the parent phone, then scan its QR code here (parent password needed).", 13f, t.textSecondary))
-            addView(textAction("掃描 QR 碼 · Scan QR code") { showChildPairingSheet() })
+            addView(label(L("請與家長核實此手機 · Verify this phone with your parent", "Verify this phone with your parent"), 15f, t.textPrimary, true, bottomPad = 6))
+            addView(label(L("此手機在舊版本配對，家長手機會顯示為「未核實」。請在家長手機選擇「加入子女」，再用此手機掃描 QR 碼（需要家長主密碼）。\nPaired with an older version: the parent phone shows it as not verified. Choose “Add a child” on the parent phone, then scan its QR code here (parent password needed).", "Paired with an older version: the parent phone shows it as not verified. Choose “Add a child” on the parent phone, then scan its QR code here (parent password needed)."), 13f, t.textSecondary))
+            addView(textAction(L("掃描 QR 碼 · Scan QR code", "Scan QR code")) { showChildPairingSheet() })
         })
         rootContainer.addView(label(childDisclaimerText(),13f,t.textSecondary,bottomPad=14))
-        if(GuardEngine.captureServicesAvailable)rootContainer.addView(row("chat-circle","雙向對話記錄",childCaptureStatus(),t){showFullCaptureNotice(t)})
-        rootContainer.addView(row("shield-check","擷取範圍與停止",if(GuardEngine.collectionAllowed(this))"選擇範圍、停止新擷取與待傳送。" else "擷取及待傳送已停止。",t){showCapturePrivacy(t)})
-        rootContainer.addView(actionButton("查看保護狀態", t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("permissions") })
+        if(GuardEngine.captureServicesAvailable)rootContainer.addView(row("chat-circle",L("雙向對話記錄", "Two-way conversation records"),childCaptureStatus(),t){showFullCaptureNotice(t)})
+        rootContainer.addView(row("shield-check",L("擷取範圍與停止", "Capture scope and stop"),if(GuardEngine.collectionAllowed(this))L("選擇範圍、停止新擷取與待傳送。", "Choose the scope, and stop new capture and queued sending.") else L("擷取及待傳送已停止。", "Capture and queued sending are stopped."),t){showCapturePrivacy(t)})
+        rootContainer.addView(actionButton(L("查看保護狀態", "See protection status"), t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("permissions") })
         rootContainer.addView(row("info", TeenHelp.TITLE, TeenHelp.ROW, t) { navigateTo("help") }.apply { getChildAt(0).tag = "help_overview_row" })
-        rootContainer.addView(row("key", "需要暫時解鎖？", "輸入家長提供的解鎖碼", t) { navigateTo("unlock") })
-        rootContainer.addView(textAction("裝置及家庭詳情") {
-            showSheet("裝置及家庭詳情") { dialog ->
+        rootContainer.addView(row("key", L("需要暫時解鎖？", "Need a temporary unlock?"), L("輸入家長提供的解鎖碼", "Enter the unlock code your parent gave you"), t) { navigateTo("unlock") })
+        rootContainer.addView(textAction(L("裝置及家庭詳情", "Device and family details")) {
+            showSheet(L("裝置及家庭詳情", "Device and family details")) { dialog ->
                 val handle = GuardEngine.getChildSelfHandle(this@MainActivity)
                 val offenders = GuardEngine.getFlaggedOffenders(this@MainActivity)
-                val pairing = if (GuardEngine.childKeyAlias(this@MainActivity) != null) "配對方式：QR 碼（已核實）" else "家庭核對圖案：${GuardEngine.getSafetyEmojis(this@MainActivity)}\n安全代碼：${GuardEngine.getSafetyCode(this@MainActivity).ifEmpty { "需要更新家庭配對" }}"
-                addView(label("$pairing\n\nInstagram 帳號：${if (handle.isEmpty()) "等待自動識別" else "@$handle"}\n\n已標記聯絡人：${if (offenders.isEmpty()) "暫無記錄" else offenders.joinToString(", ") { "@$it" }}", 14f, t.textPrimary, bottomPad = 20))
-                addView(actionButton("關閉", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
+                val pairing = if (GuardEngine.childKeyAlias(this@MainActivity) != null) L("配對方式：QR 碼（已核實）", "Pairing method: QR code (verified)") else L("家庭核對圖案：${GuardEngine.getSafetyEmojis(this@MainActivity)}\n安全代碼：${GuardEngine.getSafetyCode(this@MainActivity).ifEmpty { "需要更新家庭配對" }}", "Family check pictures: ${GuardEngine.getSafetyEmojis(this@MainActivity)}\nSecurity code: ${GuardEngine.getSafetyCode(this@MainActivity).ifEmpty { "Family pairing needs updating" }}")
+                addView(label(L("$pairing\n\nInstagram 帳號：${if (handle.isEmpty()) "等待自動識別" else "@$handle"}\n\n已標記聯絡人：${if (offenders.isEmpty()) "暫無記錄" else offenders.joinToString(", ") { "@$it" }}", "$pairing\n\nInstagram account: ${if (handle.isEmpty()) "Waiting to be found automatically" else "@$handle"}\n\nFlagged contacts: ${if (offenders.isEmpty()) "None recorded" else offenders.joinToString(", ") { "@$it" }}"), 14f, t.textPrimary, bottomPad = 20))
+                addView(actionButton(L("關閉", "Close"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
             }
         })
     }
     private fun showFullCaptureSetup(t:ThemeColors) {
         if(!GuardEngine.isParentMode(this))return
         val scope=GuardEngine.getChannelTopic(this)
-        showSheet("設定雙向對話擷取") { dialog ->
-            addView(label("兩部手機均需更新。家長在此傳送設定，再在子女手機的「權限 → 雙向對話記錄」閱讀並確認範圍。請只為你有權監護的子女設定，並與孩子說明範圍。",15f,t.textPrimary,bottomPad=16))
-            addView(label("擴展模式會保留實際擷取的傳入訊息；傳出訊息及信任對象的一般脈絡須符合子女手機的選項及確認。一般內容不會逐則發出警報，家長可按對話對象及時間查看。",14f,t.textSecondary,bottomPad=14))
-            addView(label("家長送出設定後，子女手機需閱讀並確認範圍。未確認前只維持原有保護。Instagram 未向通知或畫面提供的內容無法擷取；這不是完整對話備份。",14f,t.textSecondary,bottomPad=18))
-            addView(actionButton("傳送雙向擷取設定",t.btnPrimaryBg,t.btnPrimaryText,critical=true) {
+        showSheet(L("設定雙向對話擷取", "Set up two-way conversation capture")) { dialog ->
+            addView(label(L("兩部手機均需更新。家長在此傳送設定，再在子女手機的「權限 → 雙向對話記錄」閱讀並確認範圍。請只為你有權監護的子女設定，並與孩子說明範圍。", "Both phones need the update. The parent sends the settings here, then reads and confirms the scope on the child phone under “Permissions → Two-way conversation records”. Set this up only for a child you have the right to look after, and explain the scope to your child."),15f,t.textPrimary,bottomPad=16))
+            addView(label(L("擴展模式會保留實際擷取的傳入訊息；傳出訊息及信任對象的一般脈絡須符合子女手機的選項及確認。一般內容不會逐則發出警報，家長可按對話對象及時間查看。", "Extended mode keeps the incoming messages that were actually captured. Outgoing messages and general context from trusted contacts follow the options and confirmation on the child phone. Ordinary content does not raise an alert for each message; parents can look at it by conversation and time."),14f,t.textSecondary,bottomPad=14))
+            addView(label(L("家長送出設定後，子女手機需閱讀並確認範圍。未確認前只維持原有保護。Instagram 未向通知或畫面提供的內容無法擷取；這不是完整對話備份。", "After the parent sends the settings, the child phone must read and confirm the scope. Until then only the existing protection stays on. Content that Instagram does not show in notifications or on screen cannot be captured, and this is not a full backup of the conversation."),14f,t.textSecondary,bottomPad=18))
+            addView(actionButton(L("傳送雙向擷取設定", "Send two-way capture settings"),t.btnPrimaryBg,t.btnPrimaryText,critical=true) {
                 GuardEngine.requestFullCapture(this@MainActivity){success,_->runOnUiThread {
                     if(!isDestroyed && GuardEngine.isParentMode(this@MainActivity) && GuardEngine.getChannelTopic(this@MainActivity)==scope) {
-                        Toast.makeText(this@MainActivity,if(success)"已傳送；請在子女手機確認範圍。" else "設定未送達，請保持連線後重試。",Toast.LENGTH_LONG).show();renderUi()
+                        Toast.makeText(this@MainActivity,if(success)L("已傳送；請在子女手機確認範圍。", "Sent. Confirm the scope on the child phone.") else L("設定未送達，請保持連線後重試。", "The settings did not arrive. Stay connected and try again."),Toast.LENGTH_LONG).show();renderUi()
                     }
                 }}
                 dialog.dismiss();renderUi()
             })
-            addView(actionButton("稍後設定",t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
+            addView(actionButton(L("稍後設定", "Set up later"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
         }
     }
     /** One dismissible notice when the bundled Terms differ from the revision this phone accepted; no re-consent, no lock-out. */
     private fun maybeShowTermsUpdatedNotice() {
         if (!activityVisible || !parentUnlocked() || !AppConsent.termsUpdateNoticePending(this)) return
         AppConsent.markTermsUpdateNoticeSeen(this)
-        alert().setTitle("條款已更新")
-            .setMessage("Convoy 的使用條款已更新（修訂 ${AppConsent.VERSION}）。你原來的同意記錄保持不變，不需要重新同意；請在方便時查看新條款。")
-            .setNegativeButton("知道了", null)
-            .setPositiveButton("查看條款") { _, _ ->
+        alert().setTitle(L("條款已更新", "Terms updated"))
+            .setMessage(L("Convoy 的使用條款已更新（修訂 ${AppConsent.VERSION}）。你原來的同意記錄保持不變，不需要重新同意；請在方便時查看新條款。", "Convoy's terms of use were updated (revision ${AppConsent.VERSION}). Your earlier consent record stays as it is and you do not need to agree again. Please read the new terms when it suits you."))
+            .setNegativeButton(L("知道了", "Got it"), null)
+            .setPositiveButton(L("查看條款", "View terms")) { _, _ ->
                 val t = currentTheme()
-                showSheet("使用條款與同意記錄") { _ -> addView(label(AppConsent.reviewText(this@MainActivity), 14f, t.textPrimary).apply { setTextIsSelectable(true) }) }
+                showSheet(L("使用條款與同意記錄", "Terms of use and consent record")) { _ -> addView(label(AppConsent.reviewText(this@MainActivity), 14f, t.textPrimary).apply { setTextIsSelectable(true) }) }
             }.show()
     }
     private fun maybeShowCaptureNotice() {
@@ -4995,55 +4995,55 @@ class MainActivity : Activity() {
     private fun showFullCaptureNotice(t:ThemeColors) {
         if(!GuardEngine.isChildMode(this) || !GuardEngine.captureServicesAvailable)return
         val policy=GuardEngine.pendingCapturePolicy(this)
-        showSheet("了解新的對話擷取範圍") { dialog ->
-            if(policy.isEmpty())addView(label("目前只擷取傳入警報，不會記錄子女傳出的 DM。\n\n1. 家長手機：提醒 → 對話記錄 → 雙向擷取尚未確認 → 傳送雙向擷取設定。\n2. 保持兩部手機連線，在此重新接收設定。\n3. 子女手機閱讀後，點按「我已了解，啟用雙向擷取」。\n\n未收到時，請家長再次傳送，並在連接與診斷檢查加密通道。",13f,t.textSecondary,bottomPad=12))
-            if(policy.isEmpty())addView(actionButton("重新接收家長設定",t.btnPrimaryBg,t.btnPrimaryText) {
+        showSheet(L("了解新的對話擷取範圍", "Understand the new conversation capture scope")) { dialog ->
+            if(policy.isEmpty())addView(label(L("目前只擷取傳入警報，不會記錄子女傳出的 DM。\n\n1. 家長手機：提醒 → 對話記錄 → 雙向擷取尚未確認 → 傳送雙向擷取設定。\n2. 保持兩部手機連線，在此重新接收設定。\n3. 子女手機閱讀後，點按「我已了解，啟用雙向擷取」。\n\n未收到時，請家長再次傳送，並在連接與診斷檢查加密通道。", "Right now only incoming alerts are captured, and DMs you send are not recorded.\n\n1. Parent phone: Alerts → Conversation records → Two-way capture not confirmed yet → Send two-way capture settings.\n2. Keep both phones connected and receive the settings again here.\n3. After you read it on the child phone, tap “I understand, turn on two-way capture”.\n\nIf nothing arrives, ask your parent to send it again and check the encrypted channel under Connection and diagnostics."),13f,t.textSecondary,bottomPad=12))
+            if(policy.isEmpty())addView(actionButton(L("重新接收家長設定", "Receive the parent's settings again"),t.btnPrimaryBg,t.btnPrimaryText) {
                     dialog.dismiss()
                     thread { GuardEngine.pollChannelOnce(applicationContext,since="all");runOnUiThread{if(!isDestroyed)renderUi()} }
                 })
-            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_NOTICE_MAIN else "家長可收到 Instagram 實際擷取的傳入訊息；按「你的擷取範圍」選項，亦可包含已送出的傳出訊息及信任對象的一般脈絡。這比只轉傳部分傳入警報的範圍更廣。",15f,t.textPrimary,bottomPad=16))
-            addView(label("此版本不再讀取 DM、留言及限時動態輸入框的未送出文字；只使用輸入框位置及提示辨識畫面。舊版已保留的草稿仍可查看及刪除；已排隊的舊記錄仍可能送達。",14f,t.textSecondary,bottomPad=14))
-            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_NOTICE_TRANSPORT else "內容會先在此手機加密，經本 App 的 Cloudflare 中繼傳送至配對家長手機。手機上新待傳記錄最多保留 72 小時；中繼站上未被取走的密文最多保留 7 天；家長新封存預設 30 天，可縮短為 7 天，個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。開發者及 Cloudflare 可處理密文及連線資料，中繼不會取得家庭解密金鑰。",14f,t.textSecondary,bottomPad=14))
-            addView(label("只能保留通知及畫面實際提供的內容；未顯示、未擷取或已過期的內容無法復原。確認範圍不代表 App 已獲法律認證或 Meta 授權。可在「你的擷取範圍」停止擷取及待傳送，並選擇捨棄佇列；也可在 Android 撤銷權限。已送達家長的副本需另行刪除。",13f,t.textMuted,bottomPad=18))
+            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_NOTICE_MAIN else L("家長可收到 Instagram 實際擷取的傳入訊息；按「你的擷取範圍」選項，亦可包含已送出的傳出訊息及信任對象的一般脈絡。這比只轉傳部分傳入警報的範圍更廣。", "Your parent can receive the incoming Instagram messages that were actually captured. Depending on the options under “Your capture scope”, this can also include sent outgoing messages and general context from trusted contacts. This is wider than only forwarding some incoming alerts."),15f,t.textPrimary,bottomPad=16))
+            addView(label(L("此版本不再讀取 DM、留言及限時動態輸入框的未送出文字；只使用輸入框位置及提示辨識畫面。舊版已保留的草稿仍可查看及刪除；已排隊的舊記錄仍可能送達。", "This version no longer reads unsent text in DM, comment and story boxes. It only uses the box position and its hint to recognise the screen. Drafts kept by an older version can still be viewed and deleted, and old records already in the queue may still be delivered."),14f,t.textSecondary,bottomPad=14))
+            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_NOTICE_TRANSPORT else L("內容會先在此手機加密，經本 App 的 Cloudflare 中繼傳送至配對家長手機。手機上新待傳記錄最多保留 72 小時；中繼站上未被取走的密文最多保留 7 天；家長新封存預設 30 天，可縮短為 7 天，個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。開發者及 Cloudflare 可處理密文及連線資料，中繼不會取得家庭解密金鑰。", "Content is encrypted on this phone first, then sent through this app's Cloudflare relay to the paired parent phone. New queued records stay on the phone for up to 72 hours. Ciphertext on the relay that is not collected stays for up to 7 days. New parent archives are kept for 30 days by default, which can be shortened to 7 days, and a single record can be kept on purpose once for 90 days. Old archives must be previewed and the time limit confirmed before it applies. The developer and Cloudflare can handle ciphertext and connection data, and the relay never gets the family decryption key."),14f,t.textSecondary,bottomPad=14))
+            addView(label(L("只能保留通知及畫面實際提供的內容；未顯示、未擷取或已過期的內容無法復原。確認範圍不代表 App 已獲法律認證或 Meta 授權。可在「你的擷取範圍」停止擷取及待傳送，並選擇捨棄佇列；也可在 Android 撤銷權限。已送達家長的副本需另行刪除。", "Only what notifications and the screen actually provide can be kept. Content that was not shown, not captured or has expired cannot be recovered. Confirming the scope does not mean the app has legal certification or Meta's authorization. You can stop capture and queued sending under “Your capture scope” and choose to discard the queue, or withdraw the permissions in Android. Copies that already reached your parent must be deleted separately."),13f,t.textMuted,bottomPad=18))
             if(policy.isNotEmpty() && !GuardEngine.fullCaptureEnabled(this@MainActivity)) {
-                addView(actionButton("我已了解，啟用雙向擷取",t.btnPrimaryBg,t.btnPrimaryText,critical=true) {
+                addView(actionButton(L("我已了解，啟用雙向擷取", "I understand, turn on two-way capture"),t.btnPrimaryBg,t.btnPrimaryText,critical=true) {
                     if(GuardEngine.pendingCapturePolicy(this@MainActivity)==policy && GuardEngine.confirmFullCapture(this@MainActivity)) {
                         dialog.dismiss();renderUi()
-                    } else Toast.makeText(this@MainActivity,"設定已變更，請重新確認家庭及擷取範圍。",Toast.LENGTH_LONG).show()
+                    } else Toast.makeText(this@MainActivity,L("設定已變更，請重新確認家庭及擷取範圍。", "The settings changed. Please confirm the family and capture scope again."),Toast.LENGTH_LONG).show()
                 })
-                addView(actionButton("暫不啟用",t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
+                addView(actionButton(L("暫不啟用", "Not now"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
             } else {
-                if(policy.isNotEmpty())addView(label("此手機已確認上述範圍。",13f,t.textSecondary,bottomPad=12))
-                addView(actionButton("關閉",t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
+                if(policy.isNotEmpty())addView(label(L("此手機已確認上述範圍。", "This phone has confirmed the scope above."),13f,t.textSecondary,bottomPad=12))
+                addView(actionButton(L("關閉", "Close"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
             }
         }
     }
     private fun renderChildPermissions(t: ThemeColors) {
         backLink()
-        heading("每個設定，都說清楚。", "了解每項權限的用途，再前往 Android 設定確認。", t)
+        heading(L("每個設定，都說清楚。", "Every setting, explained clearly."), L("了解每項權限的用途，再前往 Android 設定確認。", "Learn what each permission is for, then confirm it in Android settings."), t)
         rootContainer.addView(label(childDisclaimerText(),13f,t.textSecondary,bottomPad=14))
-        if(GuardEngine.captureServicesAvailable)rootContainer.addView(row("chat-circle","雙向對話記錄",childCaptureStatus(),t){showFullCaptureNotice(t)}.apply{getChildAt(0).tag="full_capture_setup"})
+        if(GuardEngine.captureServicesAvailable)rootContainer.addView(row("chat-circle",L("雙向對話記錄", "Two-way conversation records"),childCaptureStatus(),t){showFullCaptureNotice(t)}.apply{getChildAt(0).tag="full_capture_setup"})
         renderModelImport(t)
-        if (!GuardEngine.hasSecureParentCommands(this)) rootContainer.addView(stateNote(Note.WARNING, "需要更新家庭配對：現有監察仍會運作。新版家長指令與臨時碼需要家長傳送新邀請；請先更新兩部手機，並以新主密碼重新建立家庭。", t))
+        if (!GuardEngine.hasSecureParentCommands(this)) rootContainer.addView(stateNote(Note.WARNING, L("需要更新家庭配對：現有監察仍會運作。新版家長指令與臨時碼需要家長傳送新邀請；請先更新兩部手機，並以新主密碼重新建立家庭。", "Family pairing needs updating: the current monitoring keeps working. New parent commands and temporary codes need the parent to send a new invitation. Update both phones first, then create the family again with a new master password."), t))
         val notification = GuardEngine.isNotificationListenerEnabledStatic(this)
         val screen = GuardEngine.isAccessibilityEnabledStatic(this)
-        if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("bell-simple", "Instagram 通知", if (notification) { if (GuardEngine.cpNotifConnected) "已授權 · 已連接" else "已授權 · 等待連接" } else "未開啟。讀取 IG 通知並加密傳送警報。", t) { openDirectNotificationToggle() })
-        if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("shield-check", "進階畫面保護", if (screen) { if (GuardEngine.cpAccConnected) "已授權 · 已連接" else "已授權 · 等待連接" } else "未開啟。讀取已顯示的 DM，辨識高危對話。", t) { openAccessibilityToggle() })
-        rootContainer.addView(row("info", "監察狀態通知", if (GuardEngine.capturePausedByNotice(this)) GuardEngine.NOTICE_OFF_STATUS else "持續顯示子女保護模式，與通知讀取是不同權限。", t) { requestAppNotifications() })
+        if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("bell-simple", L("Instagram 通知", "Instagram notifications"), if (notification) { if (GuardEngine.cpNotifConnected) L("已授權 · 已連接", "Allowed · connected") else L("已授權 · 等待連接", "Allowed · waiting to connect") } else L("未開啟。讀取 IG 通知並加密傳送警報。", "Not on. Reads Instagram notifications and sends alerts encrypted."), t) { openDirectNotificationToggle() })
+        if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("shield-check", L("進階畫面保護", "Advanced screen protection"), if (screen) { if (GuardEngine.cpAccConnected) L("已授權 · 已連接", "Allowed · connected") else L("已授權 · 等待連接", "Allowed · waiting to connect") } else L("未開啟。讀取已顯示的 DM，辨識高危對話。", "Not on. Reads DMs shown on the screen to spot high-risk conversations."), t) { openAccessibilityToggle() })
+        rootContainer.addView(row("info", L("監察狀態通知", "Monitoring status notice"), if (GuardEngine.capturePausedByNotice(this)) GuardEngine.NOTICE_OFF_STATUS else L("持續顯示子女保護模式，與通知讀取是不同權限。", "Always shows child protection mode. This is a different permission from notification access."), t) { requestAppNotifications() })
         if (GuardEngine.captureServicesAvailable && (!notification || !screen) && Build.VERSION.SDK_INT >= 33) {
             val card = makeCard(t, true)
-            card.addView(label("設定開關變灰了？", 16f, t.textPrimary, true, bottomPad = 8))
-            card.addView(label("部分裝置需要先嘗試開啟權限，才會顯示受限設定選項。", 14f, t.textSecondary))
-            card.addView(textAction("受限設定協助") { openAppDetailsSettings() }); rootContainer.addView(card)
+            card.addView(label(L("設定開關變灰了？", "Is the setting switch greyed out?"), 16f, t.textPrimary, true, bottomPad = 8))
+            card.addView(label(L("部分裝置需要先嘗試開啟權限，才會顯示受限設定選項。", "On some phones you must first try to turn the permission on before the restricted settings option appears."), 14f, t.textSecondary))
+            card.addView(textAction(L("受限設定協助", "Restricted settings help")) { openAppDetailsSettings() }); rootContainer.addView(card)
         }
-        rootContainer.addView(textAction("立即發送測試及心跳回報") {
+        rootContainer.addView(textAction(L("立即發送測試及心跳回報", "Send a test and check-in report now")) {
             GuardEngine.retryPendingAlerts(this, force = true)
             GuardEngine.checkAndSendChildHeartbeatIfDue(this, force = true)
             GuardEngine.sendAlertFromChild(this,"test_alert",Build.MODEL,"子女手機主動發送加密連線測試。",bypassDedupe=true,
                 onComplete={_,message->runOnUiThread { if(!isDestroyed)Toast.makeText(this,message,Toast.LENGTH_LONG).show() }})
-            Toast.makeText(this, "測試已加入傳送佇列，等候中繼站及家長手機確認。", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, L("測試已加入傳送佇列，等候中繼站及家長手機確認。", "The test was queued. Waiting for the relay and the parent phone to confirm."), Toast.LENGTH_LONG).show()
         })
-        rootContainer.addView(label("通知已連接代表 Instagram 讀取服務已就緒，並非家長已收妥。\n最新傳送：${GuardEngine.cpLastHttpStatus}",13f,t.textSecondary,topPad=10))
+        rootContainer.addView(label(L("通知已連接代表 Instagram 讀取服務已就緒，並非家長已收妥。\n最新傳送：${GuardEngine.cpLastHttpStatus}", "Notifications connected means the Instagram reading service is ready, not that the parent has received anything.\nLatest sending: ${GuardEngine.cpLastHttpStatus}"),13f,t.textSecondary,topPad=10))
     }
     // ================= Scores-only family mode: shared helpers =================
     private fun bandColor(token: String, t: ThemeColors): String = when (token) {
@@ -5188,7 +5188,7 @@ class MainActivity : Activity() {
                 alert().setTitle(ScoresChildCopy.CLOUD_CONFIRM_TITLE).setMessage(ScoresChildCopy.CLOUD_NOTICE)
                     .setNegativeButton(ScoresChildCopy.CANCEL, null).setPositiveButton(ScoresChildCopy.CLOUD_CONFIRM) { _, _ -> openExportLink(url) }.show()
             }.apply { this.tag = tag })
-        addView(actionButton("關閉", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
+        addView(actionButton(L("關閉", "Close"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
     }
     private fun pickExportFile() {
         try { startActivityForResult(ScoresChildCopy.exportPicker(), exportPickRequest) }
@@ -5204,7 +5204,7 @@ class MainActivity : Activity() {
     }
     private fun renderScoresConsent(t: ThemeColors) {
         val decide = !scoresReadOnly && RiskLocal.pendingPolicy(this)
-        backLink("返回 / Back")
+        backLink(L("返回 / Back", "Back"))
         heading(ScoresChildCopy.CONSENT_TITLE, "", t)
         // To decide: the method the parent asks for. To read again: the one the child agreed to.
         val method = if (decide) RiskLocal.policyMethod(this) else RiskLocal.agreedMethod(this) ?: RiskLocal.policyMethod(this)
@@ -5221,16 +5221,16 @@ class MainActivity : Activity() {
                 else { Toast.makeText(this, ScoresChildCopy.ACCEPT_FAILED, Toast.LENGTH_LONG).show(); renderUi() }   // the page may be stale: draw what is asked now
             }.apply { tag = "scores_agree" })
             rootContainer.addView(actionButton(ScoresChildCopy.NOT_NOW, t.btnSecondaryBg, t.btnSecondaryText) { navigateTo("overview") }.apply { tag = "scores_not_now" })
-        } else rootContainer.addView(actionButton("返回 / Back", t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("overview") }.apply { tag = "scores_back" })
+        } else rootContainer.addView(actionButton(L("返回 / Back", "Back"), t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("overview") }.apply { tag = "scores_back" })
     }
     private fun renderHelp(t: ThemeColors) {
-        backLink("返回 / Back")
+        backLink(L("返回 / Back", "Back"))
         heading(TeenHelp.TITLE, "", t)
         for (line in TeenHelp.LINES) rootContainer.addView(label(line, 15f, t.textPrimary, bottomPad = 14).apply { tag = "help_line" })
         rootContainer.addView(label(TeenHelp.FLAG_CAN_BE_WRONG, 14f, t.textSecondary).apply { tag = "help_line" })
     }
     private fun renderParentView(t: ThemeColors) {
-        backLink("返回 / Back")
+        backLink(L("返回 / Back", "Back"))
         heading(ScoresChildCopy.PARENT_VIEW_OPEN, "", t)
         rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_NOTE, 15f, t.textSecondary, bottomPad = 18).apply { tag = "parent_view_note" })
         val rows = ScoresUi.sort(RiskReporter.reported(this))
@@ -5242,9 +5242,9 @@ class MainActivity : Activity() {
     }
     private fun renderScoresChange(t: ThemeColors) {
         val kind = ScoresEngineBridge.pendingNotice(this)
-        backLink("返回 / Back")   // like system Back: leaves without acknowledging, so the notice stays on the overview
+        backLink(L("返回 / Back", "Back"))   // like system Back: leaves without acknowledging, so the notice stays on the overview
         heading(if (kind == "off") ScoresChildCopy.CHANGE_OFF_TITLE else ScoresChildCopy.CHANGE_ON_TITLE, "", t)
-        rootContainer.addView(label(if (kind == "off") (if (RiskLocal.captureHeld(this)) ScoresChildCopy.CHANGE_OFF_HELD_BODY else ScoresChildCopy.CHANGE_OFF_BODY) else if (kind == "on") ScoresChildCopy.CHANGE_ON_BODY else "目前沒有新的改變。\nNothing has changed.", 15f, t.textSecondary, bottomPad = 18))
+        rootContainer.addView(label(if (kind == "off") (if (RiskLocal.captureHeld(this)) ScoresChildCopy.CHANGE_OFF_HELD_BODY else ScoresChildCopy.CHANGE_OFF_BODY) else if (kind == "on") ScoresChildCopy.CHANGE_ON_BODY else L("目前沒有新的改變。\nNothing has changed.", "Nothing has changed."), 15f, t.textSecondary, bottomPad = 18))
         // Only this button acknowledges the notice; leaving with Back keeps it on the overview.
         rootContainer.addView(actionButton(ScoresChildCopy.CHANGE_DONE, t.btnPrimaryBg, t.btnPrimaryText) {
             if (kind != null) ScoresEngineBridge.acknowledgeNotice(this, kind)
@@ -5279,14 +5279,14 @@ class MainActivity : Activity() {
         }
         if (job.running) {
             val card = noticeCard(t, false, "scores_import_progress")
-            card.addView(label(if (job.bundled) ScoresChildCopy.BUNDLED_PROGRESS else "正在匯入模型檔…\nImporting the model file…", 15f, t.textPrimary, true, bottomPad = 8))
+            card.addView(label(if (job.bundled) ScoresChildCopy.BUNDLED_PROGRESS else L("正在匯入模型檔…\nImporting the model file…", "Importing the model file…"), 15f, t.textPrimary, true, bottomPad = 8))
             val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 max = 1000; progress = (job.copied * 1000L / RiskModelSpec.FILE_BYTES).toInt().coerceIn(0, 1000)
-                contentDescription = (if (job.bundled) "安裝進度 " else "匯入進度 ") + "${progress / 10}%"; tag = "scores_import_bar"
+                contentDescription = (if (job.bundled) L("安裝進度 ", "Install progress ") else L("匯入進度 ", "Import progress ")) + "${progress / 10}%"; tag = "scores_import_bar"
             }
             card.addView(bar, LinearLayout.LayoutParams(-1, dp(12)))
             card.addView(label(ScoresChildCopy.progress(job.copied), 13f, t.textSecondary, topPad = 8, bottomPad = 6).apply { tag = "scores_import_text" })
-            card.addView(actionButton(if (job.bundled) ScoresChildCopy.BUNDLED_CANCEL else ScoresChildCopy.IMPORT_CANCEL, t.btnSecondaryBg, t.btnSecondaryText) { ModelImportJob.requestCancel(); Toast.makeText(this, "正在取消…\nCancelling…", Toast.LENGTH_SHORT).show() }.apply { tag = "scores_import_cancel" })
+            card.addView(actionButton(if (job.bundled) ScoresChildCopy.BUNDLED_CANCEL else ScoresChildCopy.IMPORT_CANCEL, t.btnSecondaryBg, t.btnSecondaryText) { ModelImportJob.requestCancel(); Toast.makeText(this, L("正在取消…\nCancelling…", "Cancelling…"), Toast.LENGTH_SHORT).show() }.apply { tag = "scores_import_cancel" })
             rootContainer.addView(card); return
         }
         when (RiskModelStore.state(this)) {
@@ -5313,7 +5313,7 @@ class MainActivity : Activity() {
         try {
             modelPickAuthorized = true   // only reached after the parent's password was accepted
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), modelPickRequest)
-        } catch (_: Exception) { modelPickAuthorized = false; Toast.makeText(this, "找不到檔案選擇器。\nNo file picker is available.", Toast.LENGTH_LONG).show() }
+        } catch (_: Exception) { modelPickAuthorized = false; Toast.makeText(this, L("找不到檔案選擇器。\nNo file picker is available.", "No file picker is available."), Toast.LENGTH_LONG).show() }
     }
     /** The one entry for installing the included copy (row and Retry): after a parent removed the model it always asks for the password first. */
     private fun startBundledInstall(authorized: Boolean = false) {
@@ -5336,8 +5336,8 @@ class MainActivity : Activity() {
         ScoresUi.classify(GuardEngine.scoresModePolicy(applicationContext), state, db.riskScores(scope), active = state?.let(ScoresEngineBridge.activeOf))
     }
     private fun scoresOverviewRow(t: ThemeColors): View {
-        val description = try { ScoresUi.overviewSummary(readScoresModel()) } catch (_: Exception) { "未能讀取分數" }
-        return row("shield-check", "對話風險分數", description, t) { navigateTo("scores") }.apply { getChildAt(0).tag = "scores_overview_row" }
+        val description = try { ScoresUi.overviewSummary(readScoresModel()) } catch (_: Exception) { L("未能讀取分數", "Could not read the scores") }
+        return row("shield-check", L("對話風險分數", "Conversation risk scores"), description, t) { navigateTo("scores") }.apply { getChildAt(0).tag = "scores_overview_row" }
     }
     private fun handleScoresNotification(incoming: Intent) {
         if (!GuardEngine.isParentMode(this)) return
@@ -5353,11 +5353,11 @@ class MainActivity : Activity() {
         ScoresPage.MODEL_MISSING, ScoresPage.MODEL_WRONG, ScoresPage.ENGINE_UNAVAILABLE, ScoresPage.ERROR -> "shield-warning"; ScoresPage.LIST -> "check-circle"
     }
     private fun renderParentScores(t: ThemeColors) {
-        heading("對話風險分數", "分數只是一個參考訊號，不是結論。", t)
+        heading(L("對話風險分數", "Conversation risk scores"), L("分數只是一個參考訊號，不是結論。", "A score is only a rough signal, not a conclusion."), t)
         backLink()
         val session = GuardEngine.captureRelaySession(this); val container = rootContainer
         val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; container.addView(results)
-        results.addView(stateNote(Note.LOADING, "正在讀取分數…", t, "scores_loading"))
+        results.addView(stateNote(Note.LOADING, L("正在讀取分數…", "Reading the scores…"), t, "scores_loading"))
         thread {
             val model = try { readScoresModel() } catch (_: Exception) { null }
             uiHandler.post {
@@ -5380,7 +5380,7 @@ class MainActivity : Activity() {
         // The banner sits above everything else whenever a child state exists and is out of date.
         if (m.stale) {
             val banner = noticeCard(t, false, "scores_stale_banner")
-            banner.addView(iconLine("clock", t.warmHoney, "分數可能已過時", t, 15f, "scores_stale_title"))
+            banner.addView(iconLine("clock", t.warmHoney, L("分數可能已過時", "The scores may be out of date"), t, 15f, "scores_stale_title"))
             banner.addView(label(ScoresUi.staleBody(m.state?.receivedAt ?: 0L), 14f, t.textSecondary))
             out.addView(banner)
         }
@@ -5390,15 +5390,15 @@ class MainActivity : Activity() {
             card.addView(label(c.body, 15f, n.textSecondary, bottomPad = 10))
             card.addView(label(c.next, 15f, n.textPrimary, true).apply { tag = "scores_next_step" })
             when (m.page) {
-                ScoresPage.OFF, ScoresPage.WITHDRAWN -> card.addView(actionButton("前往「家庭」", n.btnPrimaryBg, n.btnPrimaryText, t = n) { navigateTo("family") }.apply { tag = "scores_go_family" })
-                ScoresPage.ERROR -> card.addView(actionButton("重試", n.btnPrimaryBg, n.btnPrimaryText, t = n) { renderUi() }.apply { tag = "scores_retry" })
+                ScoresPage.OFF, ScoresPage.WITHDRAWN -> card.addView(actionButton(L("前往「家庭」", "Go to “Family”"), n.btnPrimaryBg, n.btnPrimaryText, t = n) { navigateTo("family") }.apply { tag = "scores_go_family" })
+                ScoresPage.ERROR -> card.addView(actionButton(L("重試", "Try again"), n.btnPrimaryBg, n.btnPrimaryText, t = n) { renderUi() }.apply { tag = "scores_retry" })
                 else -> {}
             }
             if (m.offerResend) {
                 card.addView(label(ScoresUi.RESEND_HINT, 13f, n.textSecondary, topPad = 8, bottomPad = 4))
                 card.addView(actionButton(ScoresUi.RESEND, n.btnSecondaryBg, n.btnSecondaryText, t = n) {
                     val ok = ScoresEngineBridge.resendPolicy(this)
-                    Toast.makeText(this, if (ok) "已再次送出。" else ScoresUi.RESEND_FAILED, Toast.LENGTH_LONG).show(); renderUi()
+                    Toast.makeText(this, if (ok) L("已再次送出。", "Sent again.") else ScoresUi.RESEND_FAILED, Toast.LENGTH_LONG).show(); renderUi()
                 }.apply { tag = "scores_resend" })
             }
             out.addView(card)
@@ -5409,7 +5409,7 @@ class MainActivity : Activity() {
         notice.addView(label(ScoresUi.NEXT_STEPS, 14f, t.textSecondary, bottomPad = 8))
         m.state?.let { notice.addView(label(ScoresUi.unknownText(it.unknownThreads), 14f, t.textSecondary, bottomPad = 8).apply { tag = "scores_unknown" }) }
         notice.addView(label(ScoresUi.NO_MESSAGES, 14f, t.textSecondary, bottomPad = 4))
-        notice.addView(textAction("查看協助建議") { showSafetyAdvice(null, t) }.apply { tag = "scores_safety_advice" })
+        notice.addView(textAction(L("查看協助建議", "See help advice")) { showSafetyAdvice(null, t) }.apply { tag = "scores_safety_advice" })
         out.addView(notice)
         ScoresUi.listHeading(m)?.let { heading ->
             out.addView(label(heading, 16f, t.textPrimary, true, topPad = 16, bottomPad = 10).apply { tag = "scores_list_title" })
@@ -5456,12 +5456,12 @@ class MainActivity : Activity() {
         val on = policy?.enabled == true
         val can = ScoresUi.canEnable(state)
         val usable = on || can
-        val status = if (on) ScoresUi.switchStatus(policy, state, rows) else if (can) "未開啟 · 子女手機的模型檔已核對，可以開啟" else "未開啟 · 暫時不能開啟"
+        val status = if (on) ScoresUi.switchStatus(policy, state, rows) else if (can) L("未開啟 · 子女手機的模型檔已核對，可以開啟", "Off · the child phone's model file has been checked and can be turned on") else L("未開啟 · 暫時不能開啟", "Off · cannot be turned on for now")
         val why = if (!on && !can) ScoresUi.enableBlockedWhy(state) else ""
         val line = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(74); setPadding(dp(14), dp(14), dp(14), dp(14)); tag = "scores_mode_switch"
             background = ripple(t.bgCard, 14, t.borderSubtle); isEnabled = usable; isFocusable = true
-            contentDescription = "僅分數模式。${if (on) "已開啟" else "未開啟"}。$status。$why"
+            contentDescription = L("僅分數模式。${if (on) "已開啟" else "未開啟"}。$status。$why", "Scores-only mode. ${if (on) "On" else "Off"}. $status. $why")
             accessibilityDelegate = object : View.AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
@@ -5474,7 +5474,7 @@ class MainActivity : Activity() {
             }
         }
         val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, dp(10), 0) }
-        words.addView(label("僅分數模式 / Scores-only mode", 15f, t.textPrimary, true, bottomPad = 4).apply { if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true })
+        words.addView(label(L("僅分數模式 / Scores-only mode", "Scores-only mode"), 15f, t.textPrimary, true, bottomPad = 4).apply { if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true })
         words.addView(label(status, 13f, t.textSecondary, bottomPad = if (why.isEmpty()) 0 else 5).apply { tag = "scores_mode_status" })
         if (why.isNotEmpty()) words.addView(label(why, 13f, t.textPrimary).apply { tag = "scores_mode_why" })
         line.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
@@ -5489,13 +5489,13 @@ class MainActivity : Activity() {
             if (method == ScoresMethod.UPLOAD) rootContainer.addView(label(ScoresUi.METHOD_UPLOAD_BODY, 13f, t.textSecondary, bottomPad = 4).apply { tag = "scores_method_note" })
             if (GuardEngine.captureServicesAvailable) rootContainer.addView(textAction(ScoresUi.METHOD_CHANGE) { showScoresMethodChange(t, method) }.apply { tag = "scores_method_change" })
         }
-        rootContainer.addView(textAction("查看對話風險分數") { navigateTo("scores") })
+        rootContainer.addView(textAction(L("查看對話風險分數", "See conversation risk scores")) { navigateTo("scores") })
     }
     private fun showScoresOnPage(t: ThemeColors) {
         showSheet(ScoresUi.PARENT_ON_TITLE) { dialog ->
             for (point in ScoresUi.PARENT_ON_POINTS) addView(label(point, 14f, t.textSecondary, bottomPad = 12))
-            addMethodChooser(this, dialog, t, ScoresMethod.UPLOAD, "確認並開啟 / Confirm and turn on", null)
-            addView(actionButton("取消 / Cancel", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "scores_on_cancel" })
+            addMethodChooser(this, dialog, t, ScoresMethod.UPLOAD, L("確認並開啟 / Confirm and turn on", "Confirm and turn on"), null)
+            addView(actionButton(L("取消 / Cancel", "Cancel"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "scores_on_cancel" })
         }
     }
     /** The parent already has the mode on and asks for the other method: the child must agree again. */
@@ -5503,7 +5503,7 @@ class MainActivity : Activity() {
         showSheet(ScoresUi.METHOD_CHANGE_TITLE) { dialog ->
             addView(label(ScoresUi.METHOD_CHANGE_POINTS, 14f, t.textSecondary, bottomPad = 12))
             addMethodChooser(this, dialog, t, if (current == ScoresMethod.UPLOAD) ScoresMethod.CAPTURE else ScoresMethod.UPLOAD, ScoresUi.METHOD_SEND, current)
-            addView(actionButton("取消 / Cancel", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "scores_method_cancel" })
+            addView(actionButton(L("取消 / Cancel", "Cancel"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "scores_method_cancel" })
         }
     }
     /**
@@ -5544,7 +5544,7 @@ class MainActivity : Activity() {
             val chosen = method
             val send = {
                 dialog.dismiss()
-                if (ScoresEngineBridge.sendPolicy(this, true, chosen)) Toast.makeText(this, "已送出。子女同意後才會開始。", Toast.LENGTH_LONG).show()
+                if (ScoresEngineBridge.sendPolicy(this, true, chosen)) Toast.makeText(this, L("已送出。子女同意後才會開始。", "Sent. It starts only after your child agrees."), Toast.LENGTH_LONG).show()
                 else Toast.makeText(this, if (current != null) ScoresUi.METHOD_FAILED else ScoresUi.SEND_FAILED, Toast.LENGTH_LONG).show()
                 renderUi()
             }
@@ -5555,8 +5555,8 @@ class MainActivity : Activity() {
         draw()
     }
     private fun confirmScoresOff() {
-        alert().setTitle(ScoresUi.PARENT_OFF_TITLE).setMessage(ScoresUi.parentOffBody(GuardEngine.scoresModePolicy(this)?.method ?: ScoresMethod.CAPTURE)).setNegativeButton("取消 / Cancel", null)
-            .setPositiveButton("確認關閉 / Turn off") { _, _ ->
+        alert().setTitle(ScoresUi.PARENT_OFF_TITLE).setMessage(ScoresUi.parentOffBody(GuardEngine.scoresModePolicy(this)?.method ?: ScoresMethod.CAPTURE)).setNegativeButton(L("取消 / Cancel", "Cancel"), null)
+            .setPositiveButton(L("確認關閉 / Turn off", "Turn off")) { _, _ ->
                 requireFreshParentAuth {
                     if (!ScoresEngineBridge.sendPolicy(this, false, GuardEngine.scoresModePolicy(this)?.method ?: ScoresMethod.CAPTURE)) Toast.makeText(this, ScoresUi.OFF_FAILED, Toast.LENGTH_LONG).show()
                     renderUi()
@@ -5566,15 +5566,15 @@ class MainActivity : Activity() {
 
     private fun renderChildUnlock(t: ThemeColors) {
         backLink()
-        heading("需要一點，自己的時間。", "輸入家長提供的 6 位臨時碼，可解鎖 15 分鐘。家長主密碼可解鎖 3 分鐘。", t)
-        val input = inputBox(t, "臨時解鎖碼 或 家長主密碼", "", true); rootContainer.addView(input)
+        heading(L("需要一點，自己的時間。", "Take a little time for yourself."), L("輸入家長提供的 6 位臨時碼，可解鎖 15 分鐘。家長主密碼可解鎖 3 分鐘。", "Enter the 6-digit temporary code your parent gave you to unlock for 15 minutes. The parent master password unlocks for 3 minutes."), t)
+        val input = inputBox(t, L("臨時解鎖碼 或 家長主密碼", "Temporary unlock code or parent master password"), "", true); rootContainer.addView(input)
         val error = label("", 13f, t.warmCoral); rootContainer.addView(error)
         val lockout = GuardEngine.checkPasswordLockoutRemainingSec(this)
-        if (lockout > 0) error.text = "輸入已鎖定，剩餘 $lockout 秒。"
+        if (lockout > 0) error.text = L("輸入已鎖定，剩餘 $lockout 秒。", "Input is locked. $lockout seconds left.")
         lateinit var verify: Button
-        verify = actionButton("驗證並暫時解鎖", t.btnPrimaryBg, t.btnPrimaryText) {
+        verify = actionButton(L("驗證並暫時解鎖", "Verify and unlock for now"), t.btnPrimaryBg, t.btnPrimaryText) {
             val remaining = GuardEngine.checkPasswordLockoutRemainingSec(this)
-            if (remaining > 0) { error.text = "請等 $remaining 秒後再試。"; return@actionButton }
+            if (remaining > 0) { error.text = L("請等 $remaining 秒後再試。", "Wait $remaining seconds, then try again."); return@actionButton }
             if (GuardEngine.passwordCheckRunning.get()) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
             val entered = input.text.toString().trim()
             if (GuardEngine.redeem15MinUnlockCode(this, entered)) {
@@ -5585,7 +5585,7 @@ class MainActivity : Activity() {
                 return@actionButton
             }
             if (!GuardEngine.passwordCheckRunning.compareAndSet(false, true)) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
-            fun checking(on: Boolean) { verify.isEnabled = !on; input.isEnabled = !on; verify.text = if (on) "核對中… · Checking…" else "驗證並暫時解鎖" }
+            fun checking(on: Boolean) { verify.isEnabled = !on; input.isEnabled = !on; verify.text = if (on) L("核對中… · Checking…", "Checking…") else L("驗證並暫時解鎖", "Verify and unlock for now") }
             checking(true)
             // PBKDF2 takes seconds on older phones: off the main thread, as for the QR join (Join this family).
             thread {
@@ -5595,7 +5595,7 @@ class MainActivity : Activity() {
                     GuardEngine.recordPasswordAttempt(this, ok) // every attempt counts, even if the activity is gone
                     // A refresh may rebuild this page meanwhile: the unlock is still granted, as before (a stale view's text is harmless).
                     if (isDestroyed) return@runOnUiThread
-                    if (!ok) { checking(false); error.text = "解鎖碼或家長主密碼不正確。"; input.error = "請重新輸入"; return@runOnUiThread }
+                    if (!ok) { checking(false); error.text = L("解鎖碼或家長主密碼不正確。", "The unlock code or parent master password is not correct."); input.error = L("請重新輸入", "Please enter it again"); return@runOnUiThread }
                     GuardEngine.grantTemporaryUnlock(this, 3 * 60_000L)
                     input.setText(""); renderUi()
                 }
@@ -5603,12 +5603,12 @@ class MainActivity : Activity() {
         }
         rootContainer.addView(verify)
         unlockTimerText = label("", 16f, t.accentSeafoam, true, topPad = 24); rootContainer.addView(unlockTimerText)
-        if (GuardEngine.isTemporarilyUnlocked(this)) rootContainer.addView(textAction("立即重新上鎖") { GuardEngine.grantTemporaryUnlock(this, 0); renderUi() })
+        if (GuardEngine.isTemporarilyUnlocked(this)) rootContainer.addView(textAction(L("立即重新上鎖", "Lock again now")) { GuardEngine.grantTemporaryUnlock(this, 0); renderUi() })
     }
     private fun renderSettings(t: ThemeColors) {
         if (GuardEngine.isParentMode(this) || GuardEngine.isChildMode(this)) backLink()   // no overview to go back to before a role is set
-        heading("保護，照你的步調。", "把常用設定留在容易找到的地方。", t)
-        sectionTitle("顯示方式", t)
+        heading(L("保護，照你的步調。", "Protection at your own pace."), L("把常用設定留在容易找到的地方。", "Keep the settings you use most where they are easy to find."), t)
+        sectionTitle(L("顯示方式", "Display"), t)
         val modes = LinearLayout(this)
         for ((bright, text) in listOf(true to L("淺色模式", "Light mode"), false to L("深色模式", "Dark mode"))) {
             lateinit var mode: Button
@@ -5616,28 +5616,28 @@ class MainActivity : Activity() {
             modes.addView(mode, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
         }
         rootContainer.addView(modes)
-        sectionTitle("語言 · Language", t)
+        sectionTitle(L("語言 · Language", "Language"), t)
         val languages = LinearLayout(this)
         for ((choice, text) in listOf("zh" to "中文", "en" to "English")) {
             languages.addView(choiceButton(text, Lang.english == (choice == "en"), t) { Lang.choose(this, choice); renderUi() }.apply { tag = "language_$choice" },
                 LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
         }
         rootContainer.addView(languages)
-        sectionTitle("保護與通知", t)
-        rootContainer.addView(row("info", "使用條款與同意記錄", "查看此版本的完整條款及最初同意記錄", t) {
-            showSheet("使用條款與同意記錄") { _ ->
+        sectionTitle(L("保護與通知", "Protection and notifications"), t)
+        rootContainer.addView(row("info", L("使用條款與同意記錄", "Terms of use and consent record"), L("查看此版本的完整條款及最初同意記錄", "See the full terms of this version and the first consent record"), t) {
+            showSheet(L("使用條款與同意記錄", "Terms of use and consent record")) { _ ->
                 addView(label(AppConsent.reviewText(this@MainActivity), 14f, t.textPrimary).apply { setTextIsSelectable(true) })
             }
         }.apply { tag = "terms_review" })
-        rootContainer.addView(row("bell-simple", if (GuardEngine.isParentMode(this)) "家長警報通知" else "監察狀態通知", if (!GuardEngine.isParentMode(this) && GuardEngine.capturePausedByNotice(this)) GuardEngine.NOTICE_OFF_STATUS else "管理系統通知的顯示方式", t) { requestAppNotifications() })
-        rootContainer.addView(row("shield", "權限與相容性", "了解 Android 授權及銀行 App 提醒", t) {
-            showSheet("清楚了解，每一份授權。") { dialog ->
-                addView(label("通知存取、無障礙服務及系統通知是不同權限，正式授權由 Android 處理。\n\n子女模式會讀取 Instagram 通知及已顯示的 DM；未送出草稿不會讀取。已確認的擴展模式按子女的選項包含已送出的傳出訊息及信任對象的一般脈絡。" + (if (scoresContentFree()) ScoresChildCopy.MODE_PERMISSIONS_CLAUSE else "記錄會加密傳至配對家長；新封存預設 30 天，待傳記錄最多 72 小時。") + "可在「你的擷取範圍」停止新擷取與待傳送及捨棄佇列；已送達副本須另行刪除。本 App 未獲 Meta 授權，也未整合官方資料轉移機制。銀行 App 或 Play Protect 仍可能提示風險，允許受限設定不代表這些服務已認可本 App。家長模式不啟用子女監察服務。\n\n若遇到封鎖，請保留完整警告及版本資料，交由開發者向 Google 提交審查。", 14f, t.textSecondary, bottomPad = 18))
-                addView(actionButton("受限設定協助", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss(); openAppDetailsSettings() })
+        rootContainer.addView(row("bell-simple", if (GuardEngine.isParentMode(this)) L("家長警報通知", "Parent alert notifications") else L("監察狀態通知", "Monitoring status notice"), if (!GuardEngine.isParentMode(this) && GuardEngine.capturePausedByNotice(this)) GuardEngine.NOTICE_OFF_STATUS else L("管理系統通知的顯示方式", "Manage how system notifications appear"), t) { requestAppNotifications() })
+        rootContainer.addView(row("shield", L("權限與相容性", "Permissions and compatibility"), L("了解 Android 授權及銀行 App 提醒", "Learn about Android permissions and banking app warnings"), t) {
+            showSheet(L("清楚了解，每一份授權。", "Understand every permission clearly.")) { dialog ->
+                addView(label(L("通知存取、無障礙服務及系統通知是不同權限，正式授權由 Android 處理。\n\n子女模式會讀取 Instagram 通知及已顯示的 DM；未送出草稿不會讀取。已確認的擴展模式按子女的選項包含已送出的傳出訊息及信任對象的一般脈絡。", "Notification access, the accessibility service and system notifications are different permissions, and Android handles the actual permission.\n\nChild mode reads Instagram notifications and DMs shown on the screen; unsent drafts are not read. In the confirmed extended mode, sent outgoing messages and general context from trusted contacts are included, depending on the child's options. ") + (if (scoresContentFree()) ScoresChildCopy.MODE_PERMISSIONS_CLAUSE else L("記錄會加密傳至配對家長；新封存預設 30 天，待傳記錄最多 72 小時。", "Records are sent encrypted to the paired parent; new archives are kept for 30 days by default, and queued records for up to 72 hours.")) + L("可在「你的擷取範圍」停止新擷取與待傳送及捨棄佇列；已送達副本須另行刪除。本 App 未獲 Meta 授權，也未整合官方資料轉移機制。銀行 App 或 Play Protect 仍可能提示風險，允許受限設定不代表這些服務已認可本 App。家長模式不啟用子女監察服務。\n\n若遇到封鎖，請保留完整警告及版本資料，交由開發者向 Google 提交審查。", " You can stop new capture and queued sending, and discard the queue, under “Your capture scope”. Copies that already arrived must be deleted separately. This app is not authorized by Meta and does not use any official data-transfer mechanism. Banking apps or Play Protect may still show a warning, and allowing restricted settings does not mean those services have accepted this app. Parent mode does not turn on the child monitoring service.\n\nIf it gets blocked, keep the full warning and the version details and give them to the developer to send to Google for review."), 14f, t.textSecondary, bottomPad = 18))
+                addView(actionButton(L("受限設定協助", "Restricted settings help"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss(); openAppDetailsSettings() })
             }
         })
-        rootContainer.addView(row("info", "開放原始碼及模型授權", "圖示、分析引擎及模型的來源及授權", t) {
-            showSheet("開放原始碼及模型授權") { _ ->
+        rootContainer.addView(row("info", L("開放原始碼及模型授權", "Open-source and model licences"), L("圖示、分析引擎及模型的來源及授權", "Where the icons, analysis engine and models come from, and their licences"), t) {
+            showSheet(L("開放原始碼及模型授權", "Open-source and model licences")) { _ ->
                 val id = resources.getIdentifier("ui_asset_licenses", "raw", packageName)
                 if (id != 0) addView(label(resources.openRawResource(id).bufferedReader().use { it.readText() }, 12f, t.textSecondary))
             }
@@ -5645,65 +5645,65 @@ class MainActivity : Activity() {
         if(GuardEngine.isParentMode(this)) {
             val scope=GuardEngine.getChannelTopic(this)
             val other=FamilyEvidence(this).use{it.otherArchiveCount(scope)}
-            if(other>0)rootContainer.addView(row("shield-check","其他家庭的本機封存","$other 項記錄，與目前家庭分開保存",t) {
-                alert().setTitle("刪除其他家庭的封存？").setMessage("只刪除其他家庭在此手機上的封存文字和片段。目前家庭的證據不受影響；此操作無法復原。")
-                    .setNegativeButton("取消",null).setPositiveButton("永久刪除") { _,_ ->
+            if(other>0)rootContainer.addView(row("shield-check",L("其他家庭的本機封存", "Local archives of other families"),L("$other 項記錄，與目前家庭分開保存", "$other records, kept apart from the current family"),t) {
+                alert().setTitle(L("刪除其他家庭的封存？", "Delete the archives of other families?")).setMessage(L("只刪除其他家庭在此手機上的封存文字和片段。目前家庭的證據不受影響；此操作無法復原。", "This only deletes archived text and parts of other families on this phone. Evidence for the current family is not affected. This cannot be undone."))
+                    .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("永久刪除", "Delete for good")) { _,_ ->
                         requireFreshParentAuth{FamilyEvidence(this).use{it.deleteOtherArchives(scope)};renderUi()}
                     }.show()
             })
         }
-        if (GuardEngine.isChildMode(this)) rootContainer.addView(row("clock", "已傳送記錄 · Sent log", "傳給家長的記錄種類及時間，不含內容 · The kind and time of what was sent to your parent, without content", t) { showSentLog(t) }.apply { tag = "sent_log_row" })
+        if (GuardEngine.isChildMode(this)) rootContainer.addView(row("clock", L("已傳送記錄 · Sent log", "Sent log"), L("傳給家長的記錄種類及時間，不含內容 · The kind and time of what was sent to your parent, without content", "The kind and time of what was sent to your parent, without content"), t) { showSentLog(t) }.apply { tag = "sent_log_row" })
         renderCollapsibleDiagnostics(t)
         renderRoleSwitchFooter(t, GuardEngine.isChildMode(this))
     }
     private fun sentKindName(kind: String) = when (kind) {
-        "heartbeat" -> "定時狀態回報 · Status check-in"
-        "score_report" -> "分數報告 · Score report"
-        "alert" -> "不含文字的警示 · Alert without text"
-        "message" -> "訊息（含文字）· Message (with text)"
-        else -> "設定同步 · Settings sync"
+        "heartbeat" -> L("定時狀態回報 · Status check-in", "Status check-in")
+        "score_report" -> L("分數報告 · Score report", "Score report")
+        "alert" -> L("不含文字的警示 · Alert without text", "Alert without text")
+        "message" -> L("訊息（含文字）· Message (with text)", "Message (with text)")
+        else -> L("設定同步 · Settings sync", "Settings sync")
     }
-    private fun showSentLog(t: ThemeColors) = showSheet("已傳送記錄 · Sent log") { dialog ->
+    private fun showSentLog(t: ThemeColors) = showSheet(L("已傳送記錄 · Sent log", "Sent log")) { dialog ->
         tag = "sent_log"
-        addView(label("這裡不含訊息文字，除非該行寫明「訊息」。 · Nothing here contains message text unless the line says \"message\".", 13f, t.textSecondary, bottomPad = 12))
+        addView(label(L("這裡不含訊息文字，除非該行寫明「訊息」。 · Nothing here contains message text unless the line says \"message\".", "Nothing here contains message text unless the line says \"message\"."), 13f, t.textSecondary, bottomPad = 12))
         val entries = FamilyEvidence(this@MainActivity).use { it.sentLog(GuardEngine.getChannelTopic(this@MainActivity)) }
-        if (entries.isEmpty()) addView(label("尚未傳送任何記錄。 · Nothing has been sent yet.", 14f, t.textPrimary, bottomPad = 12))
+        if (entries.isEmpty()) addView(label(L("尚未傳送任何記錄。 · Nothing has been sent yet.", "Nothing has been sent yet."), 14f, t.textPrimary, bottomPad = 12))
         val time = SimpleDateFormat("MM-dd HH:mm", Locale.US)
         for (entry in entries) addView(label("${time.format(Date(entry.sentAt))}  ${sentKindName(entry.kind)}", 14f, t.textPrimary, bottomPad = 8))
-        addView(actionButton("關閉 · Close", t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
+        addView(actionButton(L("關閉 · Close", "Close"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
     }
     private fun renderCollapsibleDiagnostics(t: ThemeColors) {
-        rootContainer.addView(row("pulse", "連接與診斷", "查看最新裝置連接狀態", t) {
-            showSheet("連接與診斷") { dialog ->
-                addView(label("家長接收通道：${GuardEngine.cpParentStreamState}\n\n最新傳送：${GuardEngine.cpLastHttpStatus}\n\n最新同步：${GuardEngine.cpLastPollStatus}", 14f, t.textPrimary, bottomPad = 18))
+        rootContainer.addView(row("pulse", L("連接與診斷", "Connection and diagnostics"), L("查看最新裝置連接狀態", "See the latest device connection status"), t) {
+            showSheet(L("連接與診斷", "Connection and diagnostics")) { dialog ->
+                addView(label(L("家長接收通道：${GuardEngine.cpParentStreamState}\n\n最新傳送：${GuardEngine.cpLastHttpStatus}\n\n最新同步：${GuardEngine.cpLastPollStatus}", "Parent receiving channel: ${GuardEngine.cpParentStreamState}\n\nLatest sending: ${GuardEngine.cpLastHttpStatus}\n\nLatest sync: ${GuardEngine.cpLastPollStatus}"), 14f, t.textPrimary, bottomPad = 18))
                 if (GuardEngine.isChildMode(this@MainActivity)) {
-                    addView(label("畫面擷取：${GuardEngine.cpLastCaptureStatus}",13f,t.textSecondary,bottomPad=16))
-                    addView(label("待確認片段：${GuardEngine.pendingDeliveryCount(this@MainActivity)}\n啟用安全配對後，新待傳片段最多保留 72 小時，或提前於家長手機確認接收後移除；確認接收不代表已閱讀。到期內容不再重試。", 13f, t.textSecondary, bottomPad = 16))
-                    addView(actionButton("立即重試傳送", t.btnSecondaryBg, t.btnSecondaryText) { CloudRelay.retryNow(this@MainActivity); GuardEngine.retryPendingAlerts(this@MainActivity, force = true); dialog.dismiss() })
-                    addView(actionButton("檢查系統背景電池限制", t.btnSecondaryBg, t.btnSecondaryText) {
+                    addView(label(L("畫面擷取：${GuardEngine.cpLastCaptureStatus}", "Screen capture: ${GuardEngine.cpLastCaptureStatus}"),13f,t.textSecondary,bottomPad=16))
+                    addView(label(L("待確認片段：${GuardEngine.pendingDeliveryCount(this@MainActivity)}\n啟用安全配對後，新待傳片段最多保留 72 小時，或提前於家長手機確認接收後移除；確認接收不代表已閱讀。到期內容不再重試。", "Parts waiting for confirmation: ${GuardEngine.pendingDeliveryCount(this@MainActivity)}\nWith secure pairing on, new queued parts are kept for up to 72 hours, or removed earlier once the parent phone confirms receipt. Confirmed receipt does not mean it was read. Expired content is not retried."), 13f, t.textSecondary, bottomPad = 16))
+                    addView(actionButton(L("立即重試傳送", "Retry sending now"), t.btnSecondaryBg, t.btnSecondaryText) { CloudRelay.retryNow(this@MainActivity); GuardEngine.retryPendingAlerts(this@MainActivity, force = true); dialog.dismiss() })
+                    addView(actionButton(L("檢查系統背景電池限制", "Check the system background battery limits"), t.btnSecondaryBg, t.btnSecondaryText) {
                         launchSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     })
                 }
                 addView(label(GuardEngine.getCheckpointLogs(this@MainActivity), 12f, t.textSecondary, bottomPad = 18))
-                addView(actionButton("清除診斷記錄", t.btnSecondaryBg, t.btnSecondaryText) { GuardEngine.clearCheckpointLogs(this@MainActivity); dialog.dismiss() })
+                addView(actionButton(L("清除診斷記錄", "Clear diagnostic records"), t.btnSecondaryBg, t.btnSecondaryText) { GuardEngine.clearCheckpointLogs(this@MainActivity); dialog.dismiss() })
             }
         })
     }
     private fun showRetentionSettings(t: ThemeColors) {
         val scope=GuardEngine.getChannelTopic(this)
         val preview=FamilyEvidence(this).use{it.retentionPreview(scope)}
-        showSheet("記錄保留期限") { dialog ->
-            addView(label("新封存預設保留 ${preview.retentionDays} 天，待傳內容最多 72 小時。明確保留供檢視的個別記錄最多 90 天。舊版本記錄不會在升級時直接刪除。",14f,t.textSecondary,bottomPad=12))
-            for(days in listOf(7,30))addView(actionButton("新記錄保留 $days 天",t.btnSecondaryBg,t.btnSecondaryText){
-                alert().setTitle("變更為 $days 天？").setMessage("現有新格式記錄的期限可能縮短；已過期內容會刪除。舊格式記錄仍須另行確認套用，限期保留的記錄不受縮短影響。")
-                    .setNegativeButton("取消",null).setPositiveButton("確認變更"){_,_->requireFreshParentAuth{
+        showSheet(L("記錄保留期限", "Record retention period")) { dialog ->
+            addView(label(L("新封存預設保留 ${preview.retentionDays} 天，待傳內容最多 72 小時。明確保留供檢視的個別記錄最多 90 天。舊版本記錄不會在升級時直接刪除。", "New archives are kept for ${preview.retentionDays} days by default, and queued content for up to 72 hours. A single record kept on purpose for review is kept for up to 90 days. Records from older versions are not deleted outright when the app is upgraded."),14f,t.textSecondary,bottomPad=12))
+            for(days in listOf(7,30))addView(actionButton(L("新記錄保留 $days 天", "Keep new records for $days days"),t.btnSecondaryBg,t.btnSecondaryText){
+                alert().setTitle(L("變更為 $days 天？", "Change to $days days?")).setMessage(L("現有新格式記錄的期限可能縮短；已過期內容會刪除。舊格式記錄仍須另行確認套用，限期保留的記錄不受縮短影響。", "The time limit of existing new-format records may get shorter, and expired content is deleted. Old-format records still need a separate confirmation before the change applies, and records kept for a fixed period are not shortened."))
+                    .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("確認變更", "Confirm change")){_,_->requireFreshParentAuth{
                         FamilyEvidence(this@MainActivity).use{it.setRetentionDays(scope,days);it.pruneExpired(scope)};dialog.dismiss();renderUi()
                     }}.show()
             })
-            addView(label("舊記錄：${preview.legacyCount} 則；按目前期限已過期：${preview.legacyExpiredCount} 則。採用後，過期內容會刪除，防重播識別碼仍保留。",14f,t.textSecondary,bottomPad=12))
-            if(preview.legacyCount>0)addView(actionButton("預覽後，將期限套用至舊記錄",t.warningButtonBg,t.warningButtonText){
-                alert().setTitle("將期限套用至舊記錄？").setMessage("${preview.legacyExpiredCount} 則舊記錄可能立即到期。先在記錄詳情選擇限期保留；已複製的外部副本不受影響。")
-                    .setNegativeButton("取消",null).setPositiveButton("確認採用") {_,_->requireFreshParentAuth{
+            addView(label(L("舊記錄：${preview.legacyCount} 則；按目前期限已過期：${preview.legacyExpiredCount} 則。採用後，過期內容會刪除，防重播識別碼仍保留。", "Old records: ${preview.legacyCount}; already expired under the current limit: ${preview.legacyExpiredCount}. Once applied, expired content is deleted, and the anti-replay IDs are kept."),14f,t.textSecondary,bottomPad=12))
+            if(preview.legacyCount>0)addView(actionButton(L("預覽後，將期限套用至舊記錄", "Preview, then apply the time limit to old records"),t.warningButtonBg,t.warningButtonText){
+                alert().setTitle(L("將期限套用至舊記錄？", "Apply the time limit to old records?")).setMessage(L("${preview.legacyExpiredCount} 則舊記錄可能立即到期。先在記錄詳情選擇限期保留；已複製的外部副本不受影響。", "${preview.legacyExpiredCount} old records may expire right away. First choose to keep a record for a fixed period in its details. Copies already made elsewhere are not affected."))
+                    .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("確認採用", "Confirm and apply")) {_,_->requireFreshParentAuth{
                         FamilyEvidence(this@MainActivity).use{it.applyRetentionToLegacy(scope);it.pruneExpired(scope,System.currentTimeMillis())};dialog.dismiss();renderUi()
                     }}.show()
             })
@@ -5711,31 +5711,31 @@ class MainActivity : Activity() {
     }
 
     private fun renderRoleSwitchFooter(t: ThemeColors, requirePin: Boolean) {
-        sectionTitle("家庭管理", t)
-        if(GuardEngine.isParentMode(this))rootContainer.addView(row("clock","保留期限與舊記錄預覽","設定新記錄到期日；舊記錄須確認後採用。",t){showRetentionSettings(t)})
-        if (GuardEngine.isParentMode(this)) rootContainer.addView(row("key", "家長主密碼與金鑰", "密碼查看、金鑰更新及遠端救援", t) {
-            showSheet("家長主密碼與金鑰") { dialog ->
-                addView(actionButton("查看家長主密碼", t.btnSecondaryBg, t.btnSecondaryText) {
-                    requireFreshParentAuth { alert().setTitle("家長主密碼").setMessage(GuardEngine.getPin(this@MainActivity)).setPositiveButton("關閉", null).show() }
+        sectionTitle(L("家庭管理", "Family management"), t)
+        if(GuardEngine.isParentMode(this))rootContainer.addView(row("clock",L("保留期限與舊記錄預覽", "Retention period and old-record preview"),L("設定新記錄到期日；舊記錄須確認後採用。", "Set when new records expire. Old records apply only after you confirm."),t){showRetentionSettings(t)})
+        if (GuardEngine.isParentMode(this)) rootContainer.addView(row("key", L("家長主密碼與金鑰", "Parent master password and keys"), L("密碼查看、金鑰更新及遠端救援", "See the password, update keys and remote rescue"), t) {
+            showSheet(L("家長主密碼與金鑰", "Parent master password and keys")) { dialog ->
+                addView(actionButton(L("查看家長主密碼", "See the parent master password"), t.btnSecondaryBg, t.btnSecondaryText) {
+                    requireFreshParentAuth { alert().setTitle(L("家長主密碼", "Parent master password")).setMessage(GuardEngine.getPin(this@MainActivity)).setPositiveButton(L("關閉", "Close"), null).show() }
                 })
-                addView(actionButton("秘密可能外洩：重新安全配對",t.warningButtonBg,t.warningButtonText){dialog.dismiss();showCompromiseRecovery(t)})
-                addView(actionButton("例行更新金鑰（不能修復秘密外洩）", t.btnSecondaryBg, t.btnSecondaryText) {
+                addView(actionButton(L("秘密可能外洩：重新安全配對", "Secret may have leaked: pair again securely"),t.warningButtonBg,t.warningButtonText){dialog.dismiss();showCompromiseRecovery(t)})
+                addView(actionButton(L("例行更新金鑰（不能修復秘密外洩）", "Routine key update (does not fix a leaked secret)"), t.btnSecondaryBg, t.btnSecondaryText) {
                     sendParentCommand(resetChild = false); dialog.dismiss()
                 })
-                addView(actionButton("遠端解除子女保護並重設身份", t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
-                    alert(critical = true).setTitle("遠端重設子女手機？").setMessage("發送加密救援指令，暫時解除子女手機保護並返回身份設定。")
-                        .setNegativeButton("取消", null).setPositiveButton("發送救援") { _, _ ->
+                addView(actionButton(L("遠端解除子女保護並重設身份", "Remotely release the child's protection and reset the role"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
+                    alert(critical = true).setTitle(L("遠端重設子女手機？", "Reset the child phone remotely?")).setMessage(L("發送加密救援指令，暫時解除子女手機保護並返回身份設定。", "Sends an encrypted rescue command that lifts the child phone's protection for now and returns it to role setup."))
+                        .setNegativeButton(L("取消", "Cancel"), null).setPositiveButton(L("發送救援", "Send rescue")) { _, _ ->
                             sendParentCommand(resetChild = true); dialog.dismiss()
                         }.show()
                 })
             }
         })
-        rootContainer.addView(row("arrows-left-right", "切換手機身份", if (requirePin) "需要家長主密碼驗證" else "返回身份選擇畫面", t) {
+        rootContainer.addView(row("arrows-left-right", L("切換手機身份", "Switch phone role"), if (requirePin) L("需要家長主密碼驗證", "Needs parent master password check") else L("返回身份選擇畫面", "Back to the role choice screen"), t) {
             if (requirePin) verifyParentForRoleChange {
                 GuardEngine.setRole(this, "unconfigured"); syncRoleServices(); selectedEntryRole = ""; section = "role"; renderUi(animate = true)
             } else navigateTo("role")
         })
-        if (requirePin) rootContainer.addView(label("忘記家長主密碼時，可由家長手機使用遠端救援。", 13f, t.textSecondary, topPad = 16))
+        if (requirePin) rootContainer.addView(label(L("忘記家長主密碼時，可由家長手機使用遠端救援。", "If the parent master password is forgotten, use remote rescue from the parent phone."), 13f, t.textSecondary, topPad = 16))
     }
     /**
      * Before the parent password and signing key disappear: show the password, and by default send a signed reset so the paired
@@ -5745,46 +5745,46 @@ class MainActivity : Activity() {
         val t = currentTheme(); val password = GuardEngine.getPin(this)
         showSheet(title) { dialog ->
             addView(label(intro, 14f, t.textSecondary, bottomPad = 14))
-            addView(label("目前的家長主密碼（請先記下）：", 13f, t.textPrimary, true))
+            addView(label(L("目前的家長主密碼（請先記下）：", "Current parent master password (write it down first):"), 13f, t.textPrimary, true))
             addView(label(password, 18f, t.textPrimary, true, bottomPad = 10).apply { setTextIsSelectable(true) })
-            addView(label("子女手機在解除前仍受保護。若解除指令沒有送達，子女手機換家庭時，需要在子女手機輸入這個主密碼。", 13f, t.textSecondary, bottomPad = 14))
-            val send = checkRow("同時送出解除指令，讓子女手機回到未設定狀態（建議）", true, t).apply { tag = "release_child" }
+            addView(label(L("子女手機在解除前仍受保護。若解除指令沒有送達，子女手機換家庭時，需要在子女手機輸入這個主密碼。", "The child phone stays protected until it is released. If the release command does not arrive, this master password must be entered on the child phone when it joins another family."), 13f, t.textSecondary, bottomPad = 14))
+            val send = checkRow(L("同時送出解除指令，讓子女手機回到未設定狀態（建議）", "Also send the release command so the child phone goes back to unconfigured (recommended)"), true, t).apply { tag = "release_child" }
             addView(send)
             val status = label("", 13f, t.textSecondary, topPad = 8, bottomPad = 8); addView(status)
             lateinit var go: Button
             lateinit var cancel: Button
             fun finished(message: String, resetSent: Boolean, confirmed: Boolean = false) {
-                status.text = message; go.text = "我已記下，繼續"; go.isEnabled = true
+                status.text = message; go.text = L("我已記下，繼續", "I have written it down, continue"); go.isEnabled = true
                 go.setOnClickListener(sessionClick { dialog.dismiss(); proceed(resetSent, confirmed) })
                 // Once a reset has gone out the child may already be unconfigured: a plain Cancel would hide that.
-                if (resetSent) cancel.text = "留在家長身份，之後重新配對子女手機"
+                if (resetSent) cancel.text = L("留在家長身份，之後重新配對子女手機", "Stay a parent and pair the child phone again later")
             }
-            go = actionButton("繼續", t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
+            go = actionButton(L("繼續", "Continue"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
                 go.isEnabled = false
-                if (!send.isChecked) { finished("你選擇不送出解除指令。子女手機仍受保護，請記下上面的主密碼。", false); return@actionButton }
-                status.text = "正在送出解除指令…"
+                if (!send.isChecked) { finished(L("你選擇不送出解除指令。子女手機仍受保護，請記下上面的主密碼。", "You chose not to send the release command. The child phone stays protected, so write down the master password above."), false); return@actionButton }
+                status.text = L("正在送出解除指令…", "Sending the release command…")
                 thread {
                     val outcome = GuardEngine.releaseChildBeforeLeaving(this@MainActivity, 8_000L, purgeFamily)
                     runOnUiThread {
                         if (isDestroyed) return@runOnUiThread
                         val (late, lateEn) = GuardEngine.releaseDelayNotice()
                         when (outcome) {
-                            GuardEngine.ReleaseOutcome.SENT -> finished("解除指令已送到中繼站；子女手機開啟並連線後會變成未設定狀態。這不代表子女手機已確認；若它沒有解除，請在子女手機輸入上面的主密碼。若你留在家長身份，之後須用 QR 碼重新配對子女手機。$late / The release reached the relay; the child phone becomes unconfigured once it is on and connected. This does not mean the child phone confirmed it; if it is not released, enter the master password above on the child phone. If you stay a parent, you must pair the child phone again with the QR code later. $lateEn", true, confirmed = true)
-                            GuardEngine.ReleaseOutcome.SENT_UNSURE -> finished("解除指令已送出，但此手機正在更新金鑰，子女手機可能沒有收到。請記下上面的主密碼，之後在子女手機輸入才能配對新家庭。若子女手機收到了，它會變成未設定狀態，須用 QR 碼重新配對。 / The release was sent, but this phone is updating its key, so the child phone may not have received it. Note the master password above; it must be entered on the child phone to pair with a new family. If the child phone received it, it becomes unconfigured and must be paired again by QR code.", true)
-                            GuardEngine.ReleaseOutcome.SENT_UNCONFIRMED -> finished("解除指令可能已送出，但未獲中繼站確認：子女手機之後連線時可能會變成未設定狀態，也可能仍受保護。請記下上面的主密碼；若子女手機沒有解除，請在子女手機輸入它。$late / The release may have been sent, but the relay did not confirm it: the child phone may become unconfigured when it next connects, or may still be protected. Note the master password above; if the child phone is not released, enter it on the child phone. $lateEn", true)
-                            GuardEngine.ReleaseOutcome.NOT_SENT -> finished("解除指令未能送出，子女手機仍受保護。請記下上面的主密碼，之後在子女手機輸入才能配對新家庭。", false)
+                            GuardEngine.ReleaseOutcome.SENT -> finished(L("解除指令已送到中繼站；子女手機開啟並連線後會變成未設定狀態。這不代表子女手機已確認；若它沒有解除，請在子女手機輸入上面的主密碼。若你留在家長身份，之後須用 QR 碼重新配對子女手機。$late / The release reached the relay; the child phone becomes unconfigured once it is on and connected. This does not mean the child phone confirmed it; if it is not released, enter the master password above on the child phone. If you stay a parent, you must pair the child phone again with the QR code later. $lateEn", "The release reached the relay; the child phone becomes unconfigured once it is on and connected. This does not mean the child phone confirmed it; if it is not released, enter the master password above on the child phone. If you stay a parent, you must pair the child phone again with the QR code later. $lateEn"), true, confirmed = true)
+                            GuardEngine.ReleaseOutcome.SENT_UNSURE -> finished(L("解除指令已送出，但此手機正在更新金鑰，子女手機可能沒有收到。請記下上面的主密碼，之後在子女手機輸入才能配對新家庭。若子女手機收到了，它會變成未設定狀態，須用 QR 碼重新配對。 / The release was sent, but this phone is updating its key, so the child phone may not have received it. Note the master password above; it must be entered on the child phone to pair with a new family. If the child phone received it, it becomes unconfigured and must be paired again by QR code.", "The release was sent, but this phone is updating its key, so the child phone may not have received it. Note the master password above; it must be entered on the child phone to pair with a new family. If the child phone received it, it becomes unconfigured and must be paired again by QR code."), true)
+                            GuardEngine.ReleaseOutcome.SENT_UNCONFIRMED -> finished(L("解除指令可能已送出，但未獲中繼站確認：子女手機之後連線時可能會變成未設定狀態，也可能仍受保護。請記下上面的主密碼；若子女手機沒有解除，請在子女手機輸入它。$late / The release may have been sent, but the relay did not confirm it: the child phone may become unconfigured when it next connects, or may still be protected. Note the master password above; if the child phone is not released, enter it on the child phone. $lateEn", "The release may have been sent, but the relay did not confirm it: the child phone may become unconfigured when it next connects, or may still be protected. Note the master password above; if the child phone is not released, enter it on the child phone. $lateEn"), true)
+                            GuardEngine.ReleaseOutcome.NOT_SENT -> finished(L("解除指令未能送出，子女手機仍受保護。請記下上面的主密碼，之後在子女手機輸入才能配對新家庭。", "The release command could not be sent, and the child phone stays protected. Write down the master password above; it must be entered on the child phone before it can pair with a new family."), false)
                         }
                     }
                 }
             }
             addView(go)
-            cancel = textAction("取消") { dialog.dismiss() }
+            cancel = textAction(L("取消", "Cancel")) { dialog.dismiss() }
             addView(cancel)
         }
     }
     private fun showCompromiseRecovery(t: ThemeColors) {
-        showSheet("重新安全配對") { dialog ->
-            addView(label("請先確認兩部手機及解鎖憑證安全。此操作建立全新的家庭秘密與家長簽署身份，不經舊通道傳送。舊本機封存保留；未傳送內容及舊信任設定會捨棄，子女手機須當面重新配對（掃描 QR 碼並輸入 6 位數字）。已被複製的舊資料無法收回。 可先要求中繼刪除舊房間：App 會先向子女手機送出解除指令，中繼確認後舊房間即永久停用，金鑰不能再使用。若中繼未能確認，舊房間上未被取走的密文最多保留 7 天。",14f,t.textSecondary,bottomPad=18))
+        showSheet(L("重新安全配對", "Pair again securely")) { dialog ->
+            addView(label(L("請先確認兩部手機及解鎖憑證安全。此操作建立全新的家庭秘密與家長簽署身份，不經舊通道傳送。舊本機封存保留；未傳送內容及舊信任設定會捨棄，子女手機須當面重新配對（掃描 QR 碼並輸入 6 位數字）。已被複製的舊資料無法收回。 可先要求中繼刪除舊房間：App 會先向子女手機送出解除指令，中繼確認後舊房間即永久停用，金鑰不能再使用。若中繼未能確認，舊房間上未被取走的密文最多保留 7 天。", "First make sure both phones and your unlock credentials are safe. This creates a brand-new family secret and a new parent signing identity, and sends nothing over the old channel. Old local archives are kept; unsent content and old trust settings are discarded, and the child phone must be paired again in person (scan the QR code and type 6 digits). Old data that was already copied cannot be taken back. You can first ask the relay to delete the old room: the app first sends a release command to the child phone, and once the relay confirms, the old room is disabled for good and the key can no longer be used. If the relay cannot confirm, ciphertext on the old room that is not collected stays for up to 7 days."),14f,t.textSecondary,bottomPad=18))
             fun create(resetSent: Boolean, roomDeleted: Boolean = false) {
                     try {
                         GuardEngine.createFreshFamilyForRecovery(this@MainActivity)
@@ -5792,47 +5792,47 @@ class MainActivity : Activity() {
                         dialog.dismiss();syncRoleServices();renderUi();showParentPairingSheet()
                     } catch(_:Exception){
                         // After a deletion the current invite points at a room that no longer exists: only a fresh pairing helps.
-                        val message = if (roomDeleted) "舊中繼房間已刪除，但此手機沒有完成重新配對；原有本機資料已保留。舊邀請已不能使用，請重試「重新安全配對」以建立新配對。"
-                            else if (resetSent) "子女手機可能已收到解除指令並變成未設定狀態，但此手機沒有完成重新配對；原有家庭資料已保留。請重試「重新安全配對」，或在「加入子女」以 QR 碼重新配對子女手機。\nThe child phone may have received the release and become unconfigured, but this phone did not finish pairing again; the existing family data is kept. Retry “重新安全配對” (pair again securely), or pair the child phone again by QR code under “Add a child”."
-                            else "未能完成；原有資料已保留。請重試或聯絡支援。"
-                        alert().setTitle("未能完成重新配對").setMessage(message).setPositiveButton("知道了", null).show()
+                        val message = if (roomDeleted) L("舊中繼房間已刪除，但此手機沒有完成重新配對；原有本機資料已保留。舊邀請已不能使用，請重試「重新安全配對」以建立新配對。", "The old relay room was deleted, but this phone did not finish pairing again; the existing local data is kept. The old invitation can no longer be used, so retry “Pair again securely” to make a new pairing.")
+                            else if (resetSent) L("子女手機可能已收到解除指令並變成未設定狀態，但此手機沒有完成重新配對；原有家庭資料已保留。請重試「重新安全配對」，或在「加入子女」以 QR 碼重新配對子女手機。\nThe child phone may have received the release and become unconfigured, but this phone did not finish pairing again; the existing family data is kept. Retry “重新安全配對” (pair again securely), or pair the child phone again by QR code under “Add a child”.", "The child phone may have received the release and become unconfigured, but this phone did not finish pairing again; the existing family data is kept. Retry “Pair again securely”, or pair the child phone again by QR code under “Add a child”.")
+                            else L("未能完成；原有資料已保留。請重試或聯絡支援。", "Could not finish; the existing data is kept. Please try again or contact support.")
+                        alert().setTitle(L("未能完成重新配對", "Could not pair again")).setMessage(message).setPositiveButton(L("知道了", "Got it"), null).show()
                     }
             }
             fun fresh() {
                 if(!parentUnlocked())return
-                releaseChildSheet("重新安全配對","新的家庭秘密不經舊通道傳送；子女手機須解除舊配對後才能重新配對。") { resetSent, _ -> create(resetSent) }
+                releaseChildSheet(L("重新安全配對", "Pair again securely"),L("新的家庭秘密不經舊通道傳送；子女手機須解除舊配對後才能重新配對。", "The new family secret is not sent over the old channel. The child phone must be released from the old pairing before it can pair again.")) { resetSent, _ -> create(resetSent) }
             }
-            addView(actionButton("嘗試刪除舊中繼房間，再建立新配對",t.warningButtonBg,t.warningButtonText){requireFreshParentAuth {
+            addView(actionButton(L("嘗試刪除舊中繼房間，再建立新配對", "Try to delete the old relay room, then create a new pairing"),t.warningButtonBg,t.warningButtonText){requireFreshParentAuth {
                 if(!parentUnlocked())return@requireFreshParentAuth
                 // The signed release must leave before the room does: a deleted room delivers nothing.
-                releaseChildSheet("刪除舊中繼房間","先向子女手機送出已簽署的解除指令，然後刪除舊中繼房間。子女手機收到後會清除舊配對的金鑰及未傳送記錄；若它離線，需當面重新配對。",purgeFamily=true) { resetSent, confirmed ->
+                releaseChildSheet(L("刪除舊中繼房間", "Delete the old relay room"),L("先向子女手機送出已簽署的解除指令，然後刪除舊中繼房間。子女手機收到後會清除舊配對的金鑰及未傳送記錄；若它離線，需當面重新配對。", "First sends a signed release command to the child phone, then deletes the old relay room. Once the child phone receives it, it clears the old pairing's key and unsent records. If it is offline, pair it again in person."),purgeFamily=true) { resetSent, confirmed ->
                     if(resetSent && !confirmed){
-                        Toast.makeText(this@MainActivity,"解除指令未獲中繼站確認，舊中繼房間未刪除：現在刪除可能令子女手機收不到解除指令。請稍後再試，或改選「只建立新配對」。\nThe relay did not confirm the release, so the old relay room was not deleted: deleting it now could stop the release reaching the child phone. Try again later.",Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity,L("解除指令未獲中繼站確認，舊中繼房間未刪除：現在刪除可能令子女手機收不到解除指令。請稍後再試，或改選「只建立新配對」。\nThe relay did not confirm the release, so the old relay room was not deleted: deleting it now could stop the release reaching the child phone. Try again later.", "The relay did not confirm the release, so the old relay room was not deleted: deleting it now could stop the release reaching the child phone. Try again later."),Toast.LENGTH_LONG).show()
                         return@releaseChildSheet
                     }
                     val expected=GuardEngine.captureRelaySession(this@MainActivity)
                     CloudRelay.retireRoom(this@MainActivity){ok,message->runOnUiThread{
                         if(isDestroyed || !parentUnlocked() || GuardEngine.captureRelaySession(this@MainActivity)!=expected)return@runOnUiThread
                         if(ok)create(resetSent,roomDeleted=true)
-                        else Toast.makeText(this@MainActivity,if(resetSent)"$message 子女手機如已解除，請在「加入子女」以 QR 碼重新配對。\nIf the child phone was released, pair it again by QR code under “Add a child”." else message,Toast.LENGTH_LONG).show()
+                        else Toast.makeText(this@MainActivity,if(resetSent)L("$message 子女手機如已解除，請在「加入子女」以 QR 碼重新配對。\nIf the child phone was released, pair it again by QR code under “Add a child”.", "$message If the child phone was released, pair it again by QR code under “Add a child”.") else message,Toast.LENGTH_LONG).show()
                     }}
                 }
             }})
-            addView(actionButton("只建立新配對（不刪除中繼資料）",t.btnSecondaryBg,t.btnSecondaryText){
-                alert(critical = true).setTitle("未確認中繼刪除，仍要繼續？").setMessage("新秘密不會經舊通道傳送，但舊密文可能仍留在中繼直到到期。子女手機需離線停止舊擷取，然後在安全裝置重新配對；已送達或被複製資料不會刪除。")
-                    .setNegativeButton("取消",null).setPositiveButton("了解並建立新配對"){_,_->requireFreshParentAuth{fresh()}}.show()
+            addView(actionButton(L("只建立新配對（不刪除中繼資料）", "Only create a new pairing (do not delete relay data)"),t.btnSecondaryBg,t.btnSecondaryText){
+                alert(critical = true).setTitle(L("未確認中繼刪除，仍要繼續？", "The relay deletion is not confirmed. Continue anyway?")).setMessage(L("新秘密不會經舊通道傳送，但舊密文可能仍留在中繼直到到期。子女手機需離線停止舊擷取，然後在安全裝置重新配對；已送達或被複製資料不會刪除。", "The new secret is not sent over the old channel, but old ciphertext may stay on the relay until it expires. The child phone must go offline to stop the old capture, then pair again on a secure device. Data that was already delivered or copied is not deleted."))
+                    .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("了解並建立新配對", "I understand, create a new pairing")){_,_->requireFreshParentAuth{fresh()}}.show()
             })
         }
     }
 
     private fun sendParentCommand(resetChild: Boolean) = requireFreshParentAuth {
-        Toast.makeText(this, "正在傳送已簽署的家長指令。", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L("正在傳送已簽署的家長指令。", "Sending the signed parent command."), Toast.LENGTH_SHORT).show()
         GuardEngine.rotateKeyAndNotifyChild(this, resetChild) { success ->
             uiHandler.post {
                 if (!activityVisible || !GuardEngine.isParentMode(this)) return@post
-                val sent = if (!resetChild) "指令已發送，請等待子女手機確認。"
-                    else GuardEngine.releaseDelayNotice().let { (zh, en) -> "指令已發送，請等待子女手機確認。$zh / The command was sent; wait for the child phone to confirm. $en" }
-                Toast.makeText(this, if (success) sent else "未能發送，保留目前配對。請查看診斷後重試。", Toast.LENGTH_LONG).show()
+                val sent = if (!resetChild) L("指令已發送，請等待子女手機確認。", "The command was sent. Wait for the child phone to confirm.")
+                    else GuardEngine.releaseDelayNotice().let { (zh, en) -> L("指令已發送，請等待子女手機確認。$zh / The command was sent; wait for the child phone to confirm. $en", "The command was sent. Wait for the child phone to confirm. $en") }
+                Toast.makeText(this, if (success) sent else L("未能發送，保留目前配對。請查看診斷後重試。", "Could not send. The current pairing is kept. Check the diagnostics, then try again."), Toast.LENGTH_LONG).show()
                 renderUi()
             }
         }
@@ -5860,9 +5860,9 @@ class MainActivity : Activity() {
         // The encrypted preferences may be what failed: read the theme defensively and use no helper that reads it again.
         val bright = brightOrDefault(); applyTheme(bright); val t = themeColors(bright)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(48), dp(24), dp(24)); setBackgroundColor(color(t.bgCanvas)) }
-        content.addView(label("無法開啟加密儲存空間", 21f, t.textPrimary, true, bottomPad = 16))
-        content.addView(label("現有資料已保留。請先解鎖手機再重試。如持續失敗，請保留 App 資料並聯絡支援；請勿清除資料或重新配對。", 16f, t.textPrimary, bottomPad = 24))
-        content.addView(Button(this).apply { text = "重試"; actionLook(this, t.btnPrimaryBg, t.btnPrimaryText, t); setOnClickListener { recreate() } })
+        content.addView(label(L("無法開啟加密儲存空間", "Cannot open the encrypted storage"), 21f, t.textPrimary, true, bottomPad = 16))
+        content.addView(label(L("現有資料已保留。請先解鎖手機再重試。如持續失敗，請保留 App 資料並聯絡支援；請勿清除資料或重新配對。", "Your existing data is kept. Unlock the phone, then try again. If it keeps failing, keep the app data and contact support; do not clear the data or pair again."), 16f, t.textPrimary, bottomPad = 24))
+        content.addView(Button(this).apply { text = L("重試", "Try again"); actionLook(this, t.btnPrimaryBg, t.btnPrimaryText, t); setOnClickListener { recreate() } })
         setContentView(content)
     }
     private val uiDialogs = mutableSetOf<Dialog>()
@@ -5933,7 +5933,7 @@ class MainActivity : Activity() {
         wrap.addView(handle, LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, dp(14)) })
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(label(title, 21f, t.textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(iconButton("x", "關閉對話框") { dialog.dismiss() }); wrap.addView(header)
+        header.addView(iconButton("x", L("關閉對話框", "Close dialog")) { dialog.dismiss() }); wrap.addView(header)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, 0) }
         body.content(dialog); wrap.addView(body)
         val scroll = ScrollView(this).apply { addView(wrap); isFillViewport = false }
@@ -5960,7 +5960,7 @@ class MainActivity : Activity() {
     private fun copyText(title: String, value: String) {
         if(!parentUnlocked()){renderParentLock();return}
         SensitiveClipboard.copy(this,title,value)
-        Toast.makeText(this, "已複製；如仍是此項，60 秒後清除剪貼簿。", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L("已複製；如仍是此項，60 秒後清除剪貼簿。", "Copied. If it is still the same item, the clipboard is cleared after 60 seconds."), Toast.LENGTH_SHORT).show()
     }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun divider(parent: LinearLayout, t: ThemeColors) { parent.addView(View(this).apply { setBackgroundColor(color(t.borderSubtle)) }, LinearLayout.LayoutParams(-1, dp(1))) }
@@ -5977,7 +5977,7 @@ class MainActivity : Activity() {
         val line = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(74); setPadding(0, dp(14), 0, dp(14))
             isClickable = true; isFocusable = true; background = ripple(fill, 10)
-            contentDescription = "$title。$description"; setOnClickListener(sessionClick(onClick))
+            contentDescription = L("$title。$description", "$title. $description"); setOnClickListener(sessionClick(onClick))
             describeAsControl()
         }
         line.addView(icon(glyph, t.accentSeafoam, 24))
@@ -6024,7 +6024,7 @@ class MainActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(4), 0, dp(8)) }
     }
     /** The one back affordance at the top of a sub-page; it does exactly what system Back does there. */
-    private fun backLink(title: String = "返回總覽", onClick: () -> Unit = { navigateTo("overview") }) =
+    private fun backLink(title: String = L("返回總覽", "Back to Overview"), onClick: () -> Unit = { navigateTo("overview") }) =
         rootContainer.addView(textAction(title, onClick = onClick).apply { tag = "back_link" })
     /** The one checkbox look (no state read, so the consent page can use it): token text and box colours, app font, 48 dp row. */
     internal fun checkLook(box: CheckBox, t: ThemeColors, sizeSp: Float = 14f) = box.apply {
@@ -6040,8 +6040,8 @@ class MainActivity : Activity() {
     private fun choiceButton(title: String, selected: Boolean, t: ThemeColors = currentTheme(), onClick: () -> Unit): Button =
         actionButton(title, if (selected) t.btnPrimaryBg else t.btnSecondaryBg, if (selected) t.btnPrimaryText else t.btnSecondaryText, onClick = onClick).apply {
         isSelected = selected; describeAsControl(choice = true)
-        contentDescription = title + if (selected) "，已選" else ""
-        if (Build.VERSION.SDK_INT >= 30) stateDescription = if (selected) "已選" else "未選"
+        contentDescription = title + if (selected) L("，已選", ", selected") else ""
+        if (Build.VERSION.SDK_INT >= 30) stateDescription = if (selected) L("已選", "Selected") else L("未選", "Not selected")
         if (selected) {
             val id = drawableIds.getOrPut("check") { resources.getIdentifier("ic_guard_check", "drawable", packageName) }
             if (id != 0) { setCompoundDrawablesRelative(resources.getDrawable(id, theme).mutate().apply { setTint(color(t.btnPrimaryText)); setBounds(0, 0, dp(18), dp(18)) }, null, null, null); compoundDrawablePadding = dp(8) }
@@ -6068,7 +6068,7 @@ class MainActivity : Activity() {
                 "子女手機 (${Build.MODEL}) 已開啟 IG 私訊保護！系統將自動偵測並同步子女 IG 帳號。",
                 bypassDedupe = true
             )
-            Toast.makeText(this, "Convoy 保護已啟動並通知家長手機。", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, L("Convoy 保護已啟動並通知家長手機。", "Convoy protection is on and the parent phone was told."), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -6083,12 +6083,12 @@ class MainActivity : Activity() {
     private fun showAccessExplanation(accessibility: Boolean) {
         if (!GuardEngine.isChildMode(this) || !GuardEngine.captureServicesAvailable) return
         val purpose = if (accessibility)
-            "讀取 Instagram 畫面上顯示的對話文字，以偵測高危對話。此功能需要無障礙存取；銀行 App 可能因此提示風險。"
-        else "讀取 Instagram 通知，將警報加密傳送到家長手機。Android 授予的是通知存取權；本 App 只處理 Instagram。"
-        alert().setTitle(if (accessibility) "進階畫面保護" else "通知讀取保護")
-            .setMessage(purpose + "\n\n下一步由 Android 顯示授權頁。請自行閱讀及確認；App 不能代你授權。若開關被封鎖，返回此頁選擇「受限設定協助」。")
-            .setNegativeButton("稍後", null)
-            .setPositiveButton("前往系統設定") { _, _ -> launchAccessSettings(accessibility) }.show()
+            L("讀取 Instagram 畫面上顯示的對話文字，以偵測高危對話。此功能需要無障礙存取；銀行 App 可能因此提示風險。", "Reads the conversation text shown on the Instagram screen to spot high-risk conversations. This needs accessibility access, and banking apps may show a warning because of it.")
+        else L("讀取 Instagram 通知，將警報加密傳送到家長手機。Android 授予的是通知存取權；本 App 只處理 Instagram。", "Reads Instagram notifications and sends alerts encrypted to the parent phone. What Android grants is notification access; this app only handles Instagram.")
+        alert().setTitle(if (accessibility) L("進階畫面保護", "Advanced screen protection") else L("通知讀取保護", "Notification access protection"))
+            .setMessage(purpose + L("\n\n下一步由 Android 顯示授權頁。請自行閱讀及確認；App 不能代你授權。若開關被封鎖，返回此頁選擇「受限設定協助」。", "\n\nNext, Android shows its permission page. Read and confirm it yourself; the app cannot grant it for you. If the switch is blocked, come back to this page and choose “Restricted settings help”."))
+            .setNegativeButton(L("稍後", "Later"), null)
+            .setPositiveButton(L("前往系統設定", "Go to system settings")) { _, _ -> launchAccessSettings(accessibility) }.show()
     }
 
     private fun launchAccessSettings(accessibility: Boolean) {
@@ -6107,19 +6107,19 @@ class MainActivity : Activity() {
             startActivity(intent)
             true
         } catch (_: ActivityNotFoundException) {
-            if (!quiet) Toast.makeText(this, "此裝置未提供該設定捷徑，請從系統設定手動開啟。", Toast.LENGTH_LONG).show()
+            if (!quiet) Toast.makeText(this, L("此裝置未提供該設定捷徑，請從系統設定手動開啟。", "This device does not offer that settings shortcut. Open it by hand from system settings."), Toast.LENGTH_LONG).show()
             false
         } catch (_: SecurityException) {
-            if (!quiet) Toast.makeText(this, "系統不允許開啟此設定，請從系統設定手動查看。", Toast.LENGTH_LONG).show()
+            if (!quiet) Toast.makeText(this, L("系統不允許開啟此設定，請從系統設定手動查看。", "The system does not allow opening this setting. Look at it by hand in system settings."), Toast.LENGTH_LONG).show()
             false
         }
     }
 
     private fun openAppDetailsSettings() {
-        alert().setTitle("受限設定協助 · Samsung / Android")
-            .setMessage("1. 先在通知存取或無障礙頁嘗試開啟 Convoy，閱讀系統顯示的限制。\n\n2. 若系統要求允許受限設定，再開啟本 App 的資訊頁。在支援此流程的裝置，右上角 ⋮ 才可能出現「允許受限設定」。依系統提示確認身份。\n\n3. 返回本 App，再次開啟原來的權限。\n\n若沒有該選項，請遵從裝置顯示的說明；選項取決於系統版本及安裝來源。這項操作不代表 Play Protect 或銀行 App 已認可本 App。")
-            .setNegativeButton("返回", null)
-            .setPositiveButton("開啟 App 資訊") { _, _ ->
+        alert().setTitle(L("受限設定協助 · Samsung / Android", "Restricted settings help · Samsung / Android"))
+            .setMessage(L("1. 先在通知存取或無障礙頁嘗試開啟 Convoy，閱讀系統顯示的限制。\n\n2. 若系統要求允許受限設定，再開啟本 App 的資訊頁。在支援此流程的裝置，右上角 ⋮ 才可能出現「允許受限設定」。依系統提示確認身份。\n\n3. 返回本 App，再次開啟原來的權限。\n\n若沒有該選項，請遵從裝置顯示的說明；選項取決於系統版本及安裝來源。這項操作不代表 Play Protect 或銀行 App 已認可本 App。", "1. First try to turn on Convoy on the notification access or accessibility page, and read the limit the system shows.\n\n2. If the system asks you to allow restricted settings, open this app's info page. On phones that support this, “Allow restricted settings” may appear under ⋮ at the top right. Confirm who you are as the system asks.\n\n3. Come back to this app and turn on the original permission again.\n\nIf that option is missing, follow the instructions your phone shows; the option depends on the system version and where the app was installed from. This does not mean Play Protect or a banking app has accepted this app."))
+            .setNegativeButton(L("返回", "Back"), null)
+            .setPositiveButton(L("開啟 App 資訊", "Open app info")) { _, _ ->
                 launchSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
             }.show()
     }
