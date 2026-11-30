@@ -45,8 +45,8 @@ object SensitiveClipboard {
 }
 
 /** Shown where a password is asked while another password check (QR join, unlock page, role sheet) is still running (GuardEngine.passwordCheckRunning). */
-const val PASSWORD_CHECK_BUSY = "核對中… 請稍候再試 · Checking… please try again shortly"
-const val OBSCURED_TOUCH_MESSAGE = "另一個 App 正在這個畫面上方顯示內容，為安全起見已忽略此次點按。請先關閉濾藍光、懸浮視窗或螢幕調色 App，再試一次。"
+val PASSWORD_CHECK_BUSY get() = L("核對中… 請稍候再試 · Checking… please try again shortly", "Checking… please try again shortly")
+val OBSCURED_TOUCH_MESSAGE get() = L("另一個 App 正在這個畫面上方顯示內容，為安全起見已忽略此次點按。請先關閉濾藍光、懸浮視窗或螢幕調色 App，再試一次。", "Another app is showing content over this screen, so this tap was ignored for safety. Please close any blue-light filter, floating window or screen-tint app, then try again.")
 
 /**
  * A security-critical confirmation: ignores touches while another window covers it and says why.

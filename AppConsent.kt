@@ -20,7 +20,7 @@ import java.time.Instant
 object AppConsent {
     const val VERSION = "2026-11-26-v10"
     const val TERMS_ASSET = "ig-guard-terms-of-service.md"
-    const val CHILD_SUMMARY =
+    val CHILD_SUMMARY get() = L(
         "同意之前\n" +
         "• 這個 App 裝在你的手機，是因為家長想知道有沒有人在 Instagram 向你施壓。\n" +
         "• 它會讀取 Instagram 訊息通知；如你之後同意，亦會讀取畫面上的對話。\n" +
@@ -35,7 +35,14 @@ object AppConsent {
         "• What your parent gets depends on the mode: only a risk score, or the messages themselves. The app tells you which.\n" +
         "• You can stop it at any time under 「擷取範圍與停止」. Your parent is told that you stopped.\n" +
         "• It can be wrong. A flag does not mean you or your friend did anything wrong.\n" +
-        "• If something online scares you, tell an adult you trust. In an emergency call 999."
+        "• If something online scares you, tell an adult you trust. In an emergency call 999.",
+        "Before you agree\n" +
+        "• This app is on your phone because a parent wants to know if someone is pressuring you on Instagram.\n" +
+        "• It can read your Instagram message notifications and, if you agree later, the chats on your screen.\n" +
+        "• What your parent gets depends on the mode: only a risk score, or the messages themselves. The app tells you which.\n" +
+        "• You can stop it at any time under \"Capture scope and stop\". Your parent is told that you stopped.\n" +
+        "• It can be wrong. A flag does not mean you or your friend did anything wrong.\n" +
+        "• If something online scares you, tell an adult you trust. In an emergency call 999.")
     internal val acknowledgments = setOf("consent_terms", "consent_transfer", "consent_family")
     private const val PURPOSE = "consent_receipt"
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("ig_guard_consent", Context.MODE_PRIVATE)
@@ -87,9 +94,9 @@ object AppConsent {
 
     fun reviewText(ctx: Context): String {
         val saved = receipt(ctx)
-        val record = if (saved == null) "尚未同意 / Not accepted" else
-            "已同意版本 / Accepted revision: ${saved.version}\nApp: ${saved.appVersion}\nUTC: ${Instant.ofEpochMilli(saved.acceptedAt)}\nSHA-256: ${saved.sha256}"
-        return "$record\n\n以下為此安裝版本附帶的條款；上方記錄保留最初同意的版本。\nCurrent bundled Terms appear below; the receipt identifies the originally accepted revision.\n\n${terms(ctx)}"
+        val record = if (saved == null) L("尚未同意 / Not accepted", "Not accepted") else
+            L("已同意版本 / Accepted revision: ${saved.version}\nApp: ${saved.appVersion}\nUTC: ${Instant.ofEpochMilli(saved.acceptedAt)}\nSHA-256: ${saved.sha256}", "App: ${saved.appVersion}\nUTC: ${Instant.ofEpochMilli(saved.acceptedAt)}\nSHA-256: ${saved.sha256}")
+        return L("$record\n\n以下為此安裝版本附帶的條款；上方記錄保留最初同意的版本。\nCurrent bundled Terms appear below; the receipt identifies the originally accepted revision.\n\n${terms(ctx)}", "$record\n\nCurrent bundled Terms appear below; the receipt identifies the originally accepted revision.\n\n${terms(ctx)}")
     }
 
     /** Built from the app's theme tokens and helpers ([t] = Morning sky or Clear Sky); words, boxes and the guarded Accept are unchanged. */
@@ -103,27 +110,27 @@ object AppConsent {
         }
         fun text(value: String, size: Float = 16f, bold: Boolean = false) =
             activity.label(value, size, t.textPrimary, bold, bottomPad = 16).apply { setTextIsSelectable(true) }
-        content.addView(text("先了解，再決定\nYour messages, your decision", 27f, true))
-        content.addView(text("請與家長一起閱讀完整條款。你可以拒絕並返回主畫面。\nRead the full Terms with your parent. You may decline and return to Home."))
+        content.addView(text(L("先了解，再決定\nYour messages, your decision", "Your messages, your decision"), 27f, true))
+        content.addView(text(L("請與家長一起閱讀完整條款。你可以拒絕並返回主畫面。\nRead the full Terms with your parent. You may decline and return to Home.", "Read the full Terms with your parent. You may decline and return to Home.")))
         content.addView(text(CHILD_SUMMARY).apply { tag = "consent_child_summary" })
-        content.addView(text("子女模式會將實際擷取的 Instagram 訊息及相關資料傳至指定、已核對配對的家長／法定監護人。一般模式處理傳入警報；傳出及信任對象的一般對話仍須另行確認雙向擷取。未送出草稿不會讀取。", 16f, true))
-        content.addView(text("本機內容及偏好字串以 Android Keystore 金鑰及 AES-GCM 保護；家長控制簽署金鑰存入 Keystore 後不匯出；若移入失敗，會暫用原有加密保存的金鑰並於下次啟動重試。家長畫面須經手機鎖驗證，背景接收仍繼續；部分時間、分類及狀態資料仍可見。內容先以家庭金鑰加密，再經 TLS 及 Cloudflare 中繼傳送。開發者與 Cloudflare 可處理密文及連線中繼資料，中繼不持有家庭解密金鑰。加密不能保護已解鎖、遭入侵的手機或外部副本。"))
-        content.addView(text("手機上新待傳記錄最多保留 72 小時；中繼站上未被取走的密文最多保留 7 天；兩部手機連續 90 天沒有連線，中繼登記便會刪除，家長亦可在 App 內要求刪除房間。新封存預設 30 天，可選 7／30 天。個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。到期內容在下次存取或排程清理時移除；供應商日誌／備份另有保留規則。只供私人家庭保障用途，禁止監視陌生人、伴侶、員工或學生。第 486 章第 52 條不是本服務、開發者或 Cloudflare 的全面豁免。"))
-        content.addView(text("拒絕時不擷取或轉傳；既有佇列暫停，舊資料不會自動刪除。日後可在「擷取範圍與停止」同時停止新擷取與待傳送，選擇暫存或捨棄待傳內容；重新開始會捨棄舊待傳內容，雙向範圍須重新確認。已在傳送途中或送達的副本可能仍存在，需另行刪除。Android 兩項存取權限亦可另行關閉。下列條款說明刪除方法及使用限制。"))
-        content.addView(text("完整使用條款 / Full Terms of Service", 21f, true))
+        content.addView(text(L("子女模式會將實際擷取的 Instagram 訊息及相關資料傳至指定、已核對配對的家長／法定監護人。一般模式處理傳入警報；傳出及信任對象的一般對話仍須另行確認雙向擷取。未送出草稿不會讀取。", "In child mode, this phone sends the Instagram messages it actually captures, and related data, to the designated, verified paired parent/legal guardian. Normal mode handles incoming alerts; outgoing messages and ordinary chats with trusted contacts still need separate confirmation of two-way capture. Unsent drafts are not read."), 16f, true))
+        content.addView(text(L("本機內容及偏好字串以 Android Keystore 金鑰及 AES-GCM 保護；家長控制簽署金鑰存入 Keystore 後不匯出；若移入失敗，會暫用原有加密保存的金鑰並於下次啟動重試。家長畫面須經手機鎖驗證，背景接收仍繼續；部分時間、分類及狀態資料仍可見。內容先以家庭金鑰加密，再經 TLS 及 Cloudflare 中繼傳送。開發者與 Cloudflare 可處理密文及連線中繼資料，中繼不持有家庭解密金鑰。加密不能保護已解鎖、遭入侵的手機或外部副本。", "Content and preference strings on this phone are protected with an Android Keystore key and AES-GCM. The parent-control signing key is not exported once stored in the Keystore; if the move fails, the previously encrypted key is used for now and retried at the next start. The parent screens require phone-lock verification, and background receiving continues; some time, category and status data remains visible. Content is first encrypted with the family key, then sent through TLS and the Cloudflare relay. The developer and Cloudflare can process ciphertext and connection metadata; the relay does not hold the family decryption key. Encryption cannot protect an unlocked, compromised phone or external copies.")))
+        content.addView(text(L("手機上新待傳記錄最多保留 72 小時；中繼站上未被取走的密文最多保留 7 天；兩部手機連續 90 天沒有連線，中繼登記便會刪除，家長亦可在 App 內要求刪除房間。新封存預設 30 天，可選 7／30 天。個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。到期內容在下次存取或排程清理時移除；供應商日誌／備份另有保留規則。只供私人家庭保障用途，禁止監視陌生人、伴侶、員工或學生。第 486 章第 52 條不是本服務、開發者或 Cloudflare 的全面豁免。", "New records waiting to be sent are kept on the phone for at most 72 hours; ciphertext on the relay that has not been collected is kept for at most 7 days; if the two phones have no connection for 90 days in a row, the relay registration is deleted, and a parent can also ask in the app to delete the room. A new archive defaults to 30 days, with 7 or 30 days as options. An individual record can be explicitly kept once for 90 days. An old archive must be previewed and the retention period confirmed. Expired content is removed at the next access or scheduled clean-up; provider logs and backups follow their own retention rules. For private family safeguarding only; monitoring strangers, partners, employees or students is prohibited. Section 52 of Cap. 486 is not a blanket exemption for this service, the developer or Cloudflare.")))
+        content.addView(text(L("拒絕時不擷取或轉傳；既有佇列暫停，舊資料不會自動刪除。日後可在「擷取範圍與停止」同時停止新擷取與待傳送，選擇暫存或捨棄待傳內容；重新開始會捨棄舊待傳內容，雙向範圍須重新確認。已在傳送途中或送達的副本可能仍存在，需另行刪除。Android 兩項存取權限亦可另行關閉。下列條款說明刪除方法及使用限制。", "If you decline, nothing is captured or forwarded; the existing queue is paused, and old data is not deleted automatically. Later, under \"Capture scope and stop\" you can stop new capture and pending sends together and choose to keep or discard the pending content; starting again discards the old pending content, and the two-way scope must be confirmed again. Copies already on their way or delivered may still exist and must be deleted separately. The two Android access permissions can also be turned off separately. The Terms below explain how to delete and the limits on use.")))
+        content.addView(text(L("完整使用條款 / Full Terms of Service", "Full Terms of Service"), 21f, true))
         content.addView(text(terms(activity)).apply {
             tag = "consent_document"; Linkify.addLinks(this, Linkify.WEB_URLS)
             setLinkTextColor(Color.parseColor(t.accentSeafoam))
         })
         val accept = ObscuredAwareButton(activity) { Toast.makeText(activity, OBSCURED_TOUCH_MESSAGE, Toast.LENGTH_LONG).show() }.apply {
             activity.actionLook(this, t.btnPrimaryBg, t.btnPrimaryText, t) // disabled until all three boxes: the shared disabled look
-            text = "同意並繼續 / Agree and continue"; tag = "consent_accept"; isEnabled = false; isAllCaps = false
+            text = L("同意並繼續 / Agree and continue", "Agree and continue"); tag = "consent_accept"; isEnabled = false; isAllCaps = false
         }
         val boxes = linkedMapOf<String, CheckBox>()
         for ((tag, caption) in listOf(
-            "consent_terms" to "我已閱讀並同意上述完整條款。\nI have read and agree to the full Terms above.",
-            "consent_transfer" to "我了解並同意：在子女模式中，按已確認範圍擷取的訊息會加密轉傳至指定、已核對配對的家長／法定監護人；本機、中繼保護與保留期限如上。\nI understand and agree to the disclosed message transfer to my verified paired parent/legal guardian when this phone is in child mode, with the protections and retention described above.",
-            "consent_family" to "我只會在有合法權限的私人家庭保障情況下使用，並已與子女／家長了解用途；不作其他監視用途，也不把第 52 條當作自動合法授權。\nI will use this only for authorised private family safeguarding, with the child/parent informed, and will not treat section 52 as automatic legal permission."
+            "consent_terms" to L("我已閱讀並同意上述完整條款。\nI have read and agree to the full Terms above.", "I have read and agree to the full Terms above."),
+            "consent_transfer" to L("我了解並同意：在子女模式中，按已確認範圍擷取的訊息會加密轉傳至指定、已核對配對的家長／法定監護人；本機、中繼保護與保留期限如上。\nI understand and agree to the disclosed message transfer to my verified paired parent/legal guardian when this phone is in child mode, with the protections and retention described above.", "I understand and agree to the disclosed message transfer to my verified paired parent/legal guardian when this phone is in child mode, with the protections and retention described above."),
+            "consent_family" to L("我只會在有合法權限的私人家庭保障情況下使用，並已與子女／家長了解用途；不作其他監視用途，也不把第 52 條當作自動合法授權。\nI will use this only for authorised private family safeguarding, with the child/parent informed, and will not treat section 52 as automatic legal permission.", "I will use this only for authorised private family safeguarding, with the child/parent informed, and will not treat section 52 as automatic legal permission.")
         )) {
             boxes[tag] = activity.checkLook(CheckBox(activity), t, 16f).apply {   // the app's one checkbox look; still a real, unticked CheckBox
                 this.tag = tag; text = caption
@@ -137,11 +144,11 @@ object AppConsent {
         accept.setOnClickListener {
             if (boxes.values.any { !it.isChecked }) return@setOnClickListener
             try { AppConsent.accept(activity, boxes.filterValues { it.isChecked }.keys); onAccepted() }
-            catch (_: Exception) { error.text = "無法儲存同意記錄；尚未啟用。請解鎖手機並重試。\nCould not save consent. Collection remains off; unlock the phone and retry."; error.visibility = View.VISIBLE }
+            catch (_: Exception) { error.text = L("無法儲存同意記錄；尚未啟用。請解鎖手機並重試。\nCould not save consent. Collection remains off; unlock the phone and retry.", "Could not save consent. Collection remains off; unlock the phone and retry."); error.visibility = View.VISIBLE }
         }
         content.addView(accept)
         content.addView(Button(activity).apply {
-            text = "不同意，返回主畫面 / Decline and return Home"; tag = "consent_decline"
+            text = L("不同意，返回主畫面 / Decline and return Home", "Decline and return Home"); tag = "consent_decline"
             activity.actionLook(this, t.btnSecondaryBg, t.btnSecondaryText, t)
             setOnClickListener { leaveToHome(activity) }
         })
