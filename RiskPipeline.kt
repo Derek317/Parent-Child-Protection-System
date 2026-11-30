@@ -557,13 +557,13 @@ internal object RiskLocal {
     private fun postSwitchOffNotice(ctx: Context, held: Boolean) {
         try {
             val manager = ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
-            manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", "子女模式監察提示", android.app.NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), android.app.NotificationManager.IMPORTANCE_LOW))
             if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return
             val open = android.app.PendingIntent.getActivity(ctx, 7002, Intent(ctx, MainActivity::class.java), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-            val text = if (held) "你之前選擇手動上載，Convoy 不會讀取 Instagram 的通知或對話畫面，除非你在 App 內同意。\nYou chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app."
-                else "先前的模式再次適用：如已啟用完整擷取，訊息會再傳送給家長。\nThe earlier mode applies again: if full capture is on, messages are sent to your parent again."
+            val text = if (held) L("你之前選擇手動上載，Convoy 不會讀取 Instagram 的通知或對話畫面，除非你在 App 內同意。\nYou chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.", "You chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.")
+                else L("先前的模式再次適用：如已啟用完整擷取，訊息會再傳送給家長。\nThe earlier mode applies again: if full capture is on, messages are sent to your parent again.", "The earlier mode applies again: if full capture is on, messages are sent to your parent again.")
             val notice = android.app.Notification.Builder(ctx, "child_disclosure").setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
-                .setContentTitle("Convoy · 家長已關閉「只傳分數」模式 (scores-only mode turned off)")
+                .setContentTitle(L("Convoy · 家長已關閉「只傳分數」模式 (scores-only mode turned off)", "Convoy · Your parent turned off scores-only mode"))
                 .setContentText(text.replace("\n", " "))
                 .setStyle(android.app.Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open).setAutoCancel(true).build()
@@ -590,7 +590,7 @@ internal object RiskLocal {
     /** One content-free notice that opens the upload card. The weekly reminder and the parent's request share id 7003, so a newer one replaces the older. */
     private fun notifyUpload(ctx: Context, title: String, text: String) {
         val manager = ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", "子女模式監察提示", android.app.NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), android.app.NotificationManager.IMPORTANCE_LOW))
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return
         val open = android.app.PendingIntent.getActivity(ctx, 7003, Intent(ctx, MainActivity::class.java).setAction(OPEN_UPLOAD_ACTION), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
         val notice = android.app.Notification.Builder(ctx, "child_disclosure").setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
@@ -743,14 +743,14 @@ internal object RiskLocal {
         if (!GuardEngine.isChildMode(ctx) || !policyEnabled(ctx)) return base
         val consent = consentState(ctx)
         return when {
-            pendingPolicy(ctx) && !contentFree(ctx) -> "AI 風險分析 (AI risk analysis)：等待你同意，尚未開始。$base"
-            uploadOnly(ctx) && consent == "accepted" && !paused(ctx) -> "AI 風險分析（手動上載）：本 App 不讀取 Instagram 的通知或畫面，只分析你匯入的檔案；家長只收到風險分數。 (Manual upload: this app reads nothing from Instagram; your parent receives risk scores only.)"
-            pendingPolicy(ctx) -> "AI 風險分析 (AI risk analysis)：等待你再次同意 · 警報不含訊息內容。"
-            consent == "withdrawn" -> "你已撤回 AI 風險分析 (withdrawn) · 警報不含訊息內容。"
+            pendingPolicy(ctx) && !contentFree(ctx) -> L("AI 風險分析 (AI risk analysis)：等待你同意，尚未開始。$base", "AI risk analysis: waiting for your agreement, not started yet. $base")
+            uploadOnly(ctx) && consent == "accepted" && !paused(ctx) -> L("AI 風險分析（手動上載）：本 App 不讀取 Instagram 的通知或畫面，只分析你匯入的檔案；家長只收到風險分數。 (Manual upload: this app reads nothing from Instagram; your parent receives risk scores only.)", "AI risk analysis (manual upload): this app reads nothing from Instagram notifications or screens; it only analyses the file you import. Your parent receives risk scores only.")
+            pendingPolicy(ctx) -> L("AI 風險分析 (AI risk analysis)：等待你再次同意 · 警報不含訊息內容。", "AI risk analysis: waiting for you to agree again · Alerts contain no message content.")
+            consent == "withdrawn" -> L("你已撤回 AI 風險分析 (withdrawn) · 警報不含訊息內容。", "You withdrew from AI risk analysis · Alerts contain no message content.")
             consent == "none" -> base
-            paused(ctx) -> "AI 風險分析已暫停 (paused) · 不儲存也不分析訊息；警報不含訊息內容。"
-            active(ctx) -> "AI 風險分析已開啟 (AI risk analysis ON) · 訊息只在此手機分析，家長只收到風險分數，看不到訊息內容。"
-            else -> "AI 風險分析已開啟 (ON)，但此手機暫時未能執行 · 警報不含訊息內容。"
+            paused(ctx) -> L("AI 風險分析已暫停 (paused) · 不儲存也不分析訊息；警報不含訊息內容。", "AI risk analysis is paused · Messages are not stored or analysed; alerts contain no message content.")
+            active(ctx) -> L("AI 風險分析已開啟 (AI risk analysis ON) · 訊息只在此手機分析，家長只收到風險分數，看不到訊息內容。", "AI risk analysis is on · Messages are analysed only on this phone; your parent receives only risk scores and cannot see message content.")
+            else -> L("AI 風險分析已開啟 (ON)，但此手機暫時未能執行 · 警報不含訊息內容。", "AI risk analysis is on, but this phone cannot run it for now · Alerts contain no message content.")
         }
     }
 

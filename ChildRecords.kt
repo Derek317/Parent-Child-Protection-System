@@ -10,7 +10,7 @@ import java.util.Base64
 object ChildRecords {
     /** Content-free local evidence row raised for [GateResult.Tamper], reason `tamper_attempt` (design 3.5). */
     const val TAMPER_SENDER = "訊息核對"
-    const val TAMPER_TEXT = "收到一則未能核實來自此子女手機的訊息，已拒絕。內容未被保存。"
+    val TAMPER_TEXT get() = L("收到一則未能核實來自此子女手機的訊息，已拒絕。內容未被保存。", "A message that could not be verified as coming from this child's phone was received and rejected. Its content was not saved.")
     const val TAMPER_INTERVAL_MS = 60 * 60_000L
     /** Control record ids are remembered this long past their record time, as parent commands are (MainActivity control_state_json). */
     const val CONTROL_KEEP_MS = 24 * 60 * 60_000L

@@ -118,7 +118,7 @@ object ConversationCapture {
     fun navigationLabel(text:String)=text.trim().lowercase(Locale.ROOT) in navigationLabels
     fun unidentifiedLegacyLabel(record:JSONObject):Boolean=record.optString("source_context")!="notification" && record.optString("capture_source")!="notification" && !record.optBoolean("label_from_toolbar") &&
         navigationLabel(record.optString("conversation_label",record.optString("sender")))
-    fun displayLabel(label:String,unidentified:Boolean)=if(unidentified)"未識別對話（舊擷取：$label）" else label
+    fun displayLabel(label:String,unidentified:Boolean)=if(unidentified)L("未識別對話（舊擷取：$label）", "Unidentified chat (old capture: $label)") else label
     fun messageRole(id:String):Boolean = id.lowercase(Locale.ROOT).let {
         (it.contains("message") || it.contains("row_thread_text") || it.contains("bubble")) &&
             listOf("composer","input","send_button","reaction","timestamp","status","seen","avatar","reply_button").none(it::contains)

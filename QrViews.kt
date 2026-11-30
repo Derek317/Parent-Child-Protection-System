@@ -67,7 +67,7 @@ class QrImageView(context: Context) : ImageView(context) {
     private var bitmap: Bitmap? = null
 
     init {
-        contentDescription = "配對 QR 碼 / Pairing QR code"
+        contentDescription = L("配對 QR 碼 / Pairing QR code", "Pairing QR code")
         scaleType = ScaleType.FIT_CENTER
     }
 
@@ -137,7 +137,7 @@ class QrScannerView(context: Context) : FrameLayout(context) {
     private var delivered = false
 
     init {
-        contentDescription = "掃描 QR 碼的相機畫面 / Camera view for scanning a QR code"
+        contentDescription = L("掃描 QR 碼的相機畫面 / Camera view for scanning a QR code", "Camera view for scanning a QR code")
         addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { run?.let { open(it) } }

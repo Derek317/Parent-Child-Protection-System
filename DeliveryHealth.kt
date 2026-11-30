@@ -23,7 +23,7 @@ object DeliveryHealth {
     val PARENT_KEYS = listOf(NOTICE_MS, FIRST_BAD_MS, LAST_SENT_MS)
 
     const val NOTICE_SENDER = "送達檢查"
-    const val NOTICE_TEXT = "有子女手機的回報超過 1 小時仍未送達此手機。請檢查兩部手機的網絡；如持續出現，請當面查看子女手機。 / Reports from the child phone have not reached this phone for over an hour. Check both phones' network; if it continues, check the child phone in person."
+    val NOTICE_TEXT get() = L("有子女手機的回報超過 1 小時仍未送達此手機。請檢查兩部手機的網絡；如持續出現，請當面查看子女手機。 / Reports from the child phone have not reached this phone for over an hour. Check both phones' network; if it continues, check the child phone in person.", "Reports from the child phone have not reached this phone for over an hour. Check both phones' network; if it continues, check the child phone in person.")
     const val NOTICE_INTERVAL_MS = 60 * 60_000L
     /** Receipts must have had a chance to flow: the parent has been continuously relay-connected at least this long. */
     const val READY_FOR_MS = 15 * 60_000L

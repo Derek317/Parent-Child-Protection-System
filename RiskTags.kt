@@ -3,13 +3,13 @@ package app.family.igguard
 internal object RiskTags {
     val IDS = listOf("secrecy", "image_request", "platform_move", "meet_up", "money_or_gifts", "threat_to_share")
 
-    private val labels = mapOf(
-        "secrecy" to "要求保密 · asks for secrecy",
-        "image_request" to "索取相片 · asks for photos",
-        "platform_move" to "要求轉用其他應用程式 · asks to move to another app",
-        "meet_up" to "約單獨見面 · asks to meet in person",
-        "money_or_gifts" to "提及金錢或禮物 · mentions money or gifts",
-        "threat_to_share" to "威脅公開內容 · threatens to share",
+    private val labels get() = mapOf(
+        "secrecy" to L("要求保密 · asks for secrecy", "asks for secrecy"),
+        "image_request" to L("索取相片 · asks for photos", "asks for photos"),
+        "platform_move" to L("要求轉用其他應用程式 · asks to move to another app", "asks to move to another app"),
+        "meet_up" to L("約單獨見面 · asks to meet in person", "asks to meet in person"),
+        "money_or_gifts" to L("提及金錢或禮物 · mentions money or gifts", "mentions money or gifts"),
+        "threat_to_share" to L("威脅公開內容 · threatens to share", "threatens to share"),
     )
 
     private const val APPS = "snap|snapchat|telegram|tg|whatsapp|wechat|discord|signal|kik|line|微信"

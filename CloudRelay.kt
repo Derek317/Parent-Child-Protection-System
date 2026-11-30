@@ -21,7 +21,7 @@ enum class RelayConsumption { CONSUMED, REJECTED, RETRY, CLOCK_BEHIND }
 object CloudRelay {
     /** [written]: the publish frame was handed to the WebSocket (send returned true) before this failure, so the relay may hold it. */
     data class PublishResult(val accepted:Boolean,val message:String,val contextFull:Boolean=false,val expired:Boolean=false,val written:Boolean=false)
-    private const val ROOM_RETIRED="中繼房間已刪除或已停用 · 請兩部手機重新配對"
+    private val ROOM_RETIRED get() = L("中繼房間已刪除或已停用 · 請兩部手機重新配對", "Relay room was deleted or disabled · Pair the two phones again")
     private const val DAY_MS=24*60*60_000L
     /** The relay asks a child that proves its key to come back in 15 s while its parent has not registered that key (409). */
     @Volatile internal var PAIRING_RETRY_MS=15_000L
@@ -56,20 +56,20 @@ object CloudRelay {
             val socket=FamilyRelay.socketUrl(endpoint,room,BuildConfig.DEBUG)
             val url=socket.replaceFirst("wss://","https://").replaceFirst("ws://","http://")
             request=Request.Builder().url(url).delete().header("Authorization",GuardEngine.relayAuthorization(ctx,token ?: origin.second)).build()
-        } catch(_:Exception){onResult(null,"未能準備中繼刪除請求；目前配對保留。");return}
+        } catch(_:Exception){onResult(null,L("未能準備中繼刪除請求；目前配對保留。", "Could not prepare the relay delete request; the current pairing is kept."));return}
         retirer.execute {
-            if(GuardEngine.captureRelaySession(ctx)!=origin){onResult(null,"配對已變更，刪除請求已停止。");return@execute}
+            if(GuardEngine.captureRelaySession(ctx)!=origin){onResult(null,L("配對已變更，刪除請求已停止。", "The pairing changed, so the delete request was stopped."));return@execute}
             try {
                 client.newBuilder().readTimeout(12,TimeUnit.SECONDS).callTimeout(15,TimeUnit.SECONDS).build().newCall(request).execute().use { response ->
                     val success=response.code in 200..299
                     onResult(response.code,when {
-                        success -> "中繼已確認刪除及退役舊房間。"
+                        success -> L("中繼已確認刪除及退役舊房間。", "The relay confirmed the deletion and retired the old room.")
                         // The current relay answers 426 before any state change: it simply cannot delete a room.
-                        response.code in setOf(426,404,405,501) -> "目前的中繼不能刪除房間，原有配對已保留。可改選「只建立新配對」。"
-                        else -> "中繼未確認刪除；目前配對保留。"
+                        response.code in setOf(426,404,405,501) -> L("目前的中繼不能刪除房間，原有配對已保留。可改選「只建立新配對」。", "The current relay cannot delete rooms, and the existing pairing was kept. You can choose \"Create a new pairing only\" instead.")
+                        else -> L("中繼未確認刪除；目前配對保留。", "The relay did not confirm the deletion; the current pairing is kept.")
                     })
                 }
-            } catch(_:Exception){onResult(null,"中繼未確認刪除；請檢查連線後重試。")}
+            } catch(_:Exception){onResult(null,L("中繼未確認刪除；請檢查連線後重試。", "The relay did not confirm the deletion; check the connection and try again."))}
         }
     }
 
@@ -92,7 +92,7 @@ object CloudRelay {
             if(!GuardEngine.transferAllowed(ctx) || GuardEngine.getRole(ctx)=="unconfigured")return@execute
             try{connection(ctx,GuardEngine.getOrCreateFamilyToken(ctx)).start()}
             catch(_:Exception){
-                val status="中繼設定或家長驗證金鑰未完成 · 請更新兩部手機及配對資料"
+                val status=L("中繼設定或家長驗證金鑰未完成 · 請更新兩部手機及配對資料", "Relay settings or the parent verification key are incomplete · Update both phones and the pairing data")
                 GuardEngine.cpLastPollStatus=status
                 if(GuardEngine.isParentMode(ctx))GuardEngine.cpParentStreamState=status
             }
@@ -121,17 +121,17 @@ object CloudRelay {
         Connection(ctx.applicationContext,Triple(GuardEngine.getRole(ctx),"",0),route.token,endpoint,route=route).also{it.start()}
 
     fun publishBlocking(ctx:Context,token:String,id:String,wire:String,kind:String):PublishResult {
-        if(!AppConsent.hasAccepted(ctx))return PublishResult(false,"尚未同意使用條款，轉傳未啟用")
+        if(!AppConsent.hasAccepted(ctx))return PublishResult(false,L("尚未同意使用條款，轉傳未啟用", "Terms of use not accepted yet, so forwarding is not turned on"))
         val completed=CountDownLatch(1)
-        var result=PublishResult(false,"尚未連線 · 加密記錄保留在手機")
+        var result=PublishResult(false,L("尚未連線 · 加密記錄保留在手機", "Not connected yet · Encrypted records are kept on the phone"))
         try {
             executor.execute {
                 try{connection(ctx,token).publish(id,wire,kind){result=it;completed.countDown()}}
-                catch(_:Exception){result=PublishResult(false,"中繼設定未完成或配對缺少家長驗證金鑰 · 請更新兩部手機及設定版本");completed.countDown()}
+                catch(_:Exception){result=PublishResult(false,L("中繼設定未完成或配對缺少家長驗證金鑰 · 請更新兩部手機及設定版本", "Relay settings are incomplete or the pairing has no parent verification key · Update both phones and the settings version"));completed.countDown()}
             }
             // The connection never answered: whether the frame was written is unknown, so it counts as written.
-            if(!completed.await(16,TimeUnit.SECONDS))return PublishResult(false,"等待中繼確認逾時 · 已保留，稍後重試",written=true)
-        } catch(_:Exception){return PublishResult(false,"中繼設定未完成或配對缺少家長驗證金鑰 · 請更新兩部手機及設定版本")}
+            if(!completed.await(16,TimeUnit.SECONDS))return PublishResult(false,L("等待中繼確認逾時 · 已保留，稍後重試", "Timed out waiting for the relay to confirm · Kept, will retry later"),written=true)
+        } catch(_:Exception){return PublishResult(false,L("中繼設定未完成或配對缺少家長驗證金鑰 · 請更新兩部手機及設定版本", "Relay settings are incomplete or the pairing has no parent verification key · Update both phones and the settings version"))}
         return result
     }
 
@@ -190,16 +190,16 @@ object CloudRelay {
             if(parentFamily)GuardEngine.parentRelayReady(false)
             closed=true;ready=false;reconnect?.cancel(false);flush?.cancel(false)
             socket?.close(1000,"Session ended");socket=null
-            finishAll("原連線已停止；加密記錄仍由本機佇列保管")
+            finishAll(L("原連線已停止；加密記錄仍由本機佇列保管", "The previous connection stopped; encrypted records are still held in this phone's queue"))
         }
         fun publish(id:String,wire:String,kind:String,onComplete:(PublishResult)->Unit) {
             executor.execute {
-                if(!current()){onComplete(PublishResult(false,"家庭或角色已變更，原傳送已停止"));return@execute}
-                if(pending.size>=32 || pending.containsKey(id)){onComplete(PublishResult(false,"等待中的傳送較多 · 已保留，稍後重試"));return@execute}
+                if(!current()){onComplete(PublishResult(false,L("家庭或角色已變更，原傳送已停止", "The family or role changed, so the send was stopped")));return@execute}
+                if(pending.size>=32 || pending.containsKey(id)){onComplete(PublishResult(false,L("等待中的傳送較多 · 已保留，稍後重試", "Many sends are waiting · Kept, will retry later")));return@execute}
                 val item=Pending(JSONObject().put("type","publish").put("id",id).put("wire",wire).put("kind",kind),onComplete)
                 pending[id]=item
                 item.timeout=executor.schedule({
-                    if(pending.remove(id)===item)item.callback(PublishResult(false,"中繼尚未確認 · 已保留，稍後重試",written=item.written))
+                    if(pending.remove(id)===item)item.callback(PublishResult(false,L("中繼尚未確認 · 已保留，稍後重試", "The relay has not confirmed yet · Kept, will retry later"),written=item.written))
                     if(temporary && pending.isEmpty())stop()
                 },15,TimeUnit.SECONDS)
                 open();sendNext()
@@ -209,10 +209,10 @@ object CloudRelay {
             if(!current()){stop();return}
             if(socket!=null || reconnect?.isDone==false)return
             val wait=cooldownUntil()-System.currentTimeMillis()
-            if(wait>0){schedule(wait);state("中繼暫緩 · 加密記錄保留，約 ${maxOf(1,wait/1000)} 秒後重試");return}
+            if(wait>0){schedule(wait);state(L("中繼暫緩 · 加密記錄保留，約 ${maxOf(1,wait/1000)} 秒後重試", "Relay is holding off · Encrypted records are kept; retrying in about ${maxOf(1,wait/1000)} seconds"));return}
             try {
                 val request=Request.Builder().url(url).header("Authorization",route?.authorization?.invoke() ?: GuardEngine.relayAuthorization(ctx,token)).build()
-                state("正在連接加密中繼 · 尚未代表家長收妥")
+                state(L("正在連接加密中繼 · 尚未代表家長收妥", "Connecting to the encrypted relay · Not yet received for the parent"))
                 // Only a child that proves its own key (v2) can be told apart: 409 = its parent has not registered the key yet.
                 val keyedChild=route==null && origin.first=="child" && GuardEngine.childKeyAlias(ctx)!=null
                 socket=client.newWebSocket(request,object:WebSocketListener(){
@@ -225,22 +225,22 @@ object CloudRelay {
                         val delay=if(code in listOf(401,403))300_000L else response?.header("Retry-After")?.toLongOrNull()?.times(1000)
                         val clockOff=code==401 && response?.headers?.getDate("Date")?.let{GuardEngine.noteRelayClock(ctx,it.time)}==true
                         when {
-                            clockOff -> fail("手機時間與中繼相差超過 2 分鐘 · 請檢查手機的日期和時間 · 已按中繼時間重試",5_000L,exact=true)
-                            staleTime && route==null -> fail("中繼表示手機時間不正確 · 請檢查手機的日期和時間",delay)
+                            clockOff -> fail(L("手機時間與中繼相差超過 2 分鐘 · 請檢查手機的日期和時間 · 已按中繼時間重試", "Phone time differs from the relay by more than 2 minutes · Check the phone's date and time · Retried using the relay's time"),5_000L,exact=true)
+                            staleTime && route==null -> fail(L("中繼表示手機時間不正確 · 請檢查手機的日期和時間", "The relay says the phone's time is wrong · Check the phone's date and time"),delay)
                             route!=null && code in listOf(401,403,410) -> {stop();route.onRefused(code!!)}
-                            (route!=null || keyedChild) && code==409 -> fail("正在等待家長手機完成配對 · 15 秒後重試",PAIRING_RETRY_MS,exact=true)
+                            (route!=null || keyedChild) && code==409 -> fail(L("正在等待家長手機完成配對 · 15 秒後重試", "Waiting for the parent's phone to finish pairing · Retrying in 15 seconds"),PAIRING_RETRY_MS,exact=true)
                             // Its key is not the one registered for this locked room: nothing is wiped, the person is told.
-                            keyedChild && code==401 -> {GuardEngine.cpChildKeyRefused=true;fail("中繼未接受此手機的配對金鑰 · 需要重新配對",delay)}
+                            keyedChild && code==401 -> {GuardEngine.cpChildKeyRefused=true;fail(L("中繼未接受此手機的配對金鑰 · 需要重新配對", "The relay did not accept this phone's pairing key · Pair again"),delay)}
                             // A retired room stays retired for months: say so, and ask at most daily in case it was re-registered.
                             code==410 -> fail(ROOM_RETIRED,DAY_MS)
-                            else -> fail("連線未完成 · ${when(code){null->"網絡未能連線";401,403->"中繼未接受此配對的驗證";else->"中繼暫時未能回應"}} · 記錄保留",delay)
+                            else -> fail(L("連線未完成 · ${when(code){null->"網絡未能連線";401,403->"中繼未接受此配對的驗證";else->"中繼暫時未能回應"}} · 記錄保留", "Connection not completed · ${when(code){null->"No network connection";401,403->"The relay did not accept this pairing's verification";else->"The relay cannot respond for now"}} · Records kept"),delay)
                         }
                         response?.close()
                     }}
                     override fun onClosing(ws:WebSocket,code:Int,reason:String){ws.close(code,"")}
-                    override fun onClosed(ws:WebSocket,code:Int,reason:String){executor.execute{if(socket===ws)fail("中繼已斷線 · 將重新連接")}}
+                    override fun onClosed(ws:WebSocket,code:Int,reason:String){executor.execute{if(socket===ws)fail(L("中繼已斷線 · 將重新連接", "Relay disconnected · Will reconnect"))}}
                 })
-            } catch(_:Exception){fail("中繼授權或設定未完成",300_000L)}
+            } catch(_:Exception){fail(L("中繼授權或設定未完成", "Relay authorisation or settings are incomplete"),300_000L)}
         }
         private fun schedule(delay:Long) {
             reconnect?.cancel(false)
@@ -272,15 +272,15 @@ object CloudRelay {
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
                 val eligible=route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
-                    catch(_:Exception){fail("未能核對本機待傳期限；傳送已停止。");return}
+                    catch(_:Exception){fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)
-                    item.callback(PublishResult(false,"記錄已到期或已移除，不再傳送。"))
+                    item.callback(PublishResult(false,L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent.")))
                     if(temporary && pending.isEmpty()){stop();return}
                     continue
                 }
                 item.sent=true;lastPublish=System.currentTimeMillis()
-                if(socket?.send(item.json.toString())!=true){fail("中繼未能接收 · 已保留，稍後重試");return}
+                if(socket?.send(item.json.toString())!=true){fail(L("中繼未能接收 · 已保留，稍後重試", "The relay could not accept it · Kept, will retry later"));return}
                 item.written=true
                 if(pending.values.any{!it.sent})flush=executor.schedule({sendNext()},100,TimeUnit.MILLISECONDS)
                 return
@@ -297,7 +297,7 @@ object CloudRelay {
                         ready=true;readyAt=System.currentTimeMillis();clearCooldown()
                         if(route==null)GuardEngine.cpChildKeyRefused=false
                         if(parentFamily)GuardEngine.parentRelayReady(true)
-                        state("加密中繼已連線 · 家長收妥需另行確認")
+                        state(L("加密中繼已連線 · 家長收妥需另行確認", "Encrypted relay connected · The parent's receipt is confirmed separately"))
                         if(route!=null){route.onReady(message);sendNext();return}
                         sendNext();if(!temporary)GuardEngine.retryPendingAlerts(ctx)
                     }
@@ -306,7 +306,7 @@ object CloudRelay {
                         val item=pending.remove(message.optString("id")) ?: return
                         failures=0
                         item.timeout?.cancel(false)
-                        val status=if(message.optString("mode")=="buffered")"中繼已加密暫存 · 等待接收手機確認" else "中繼已轉送 · 等待接收手機確認"
+                        val status=if(message.optString("mode")=="buffered")L("中繼已加密暫存 · 等待接收手機確認", "Relay stored it encrypted · Waiting for the receiving phone to confirm") else L("中繼已轉送 · 等待接收手機確認", "Relay forwarded it · Waiting for the receiving phone to confirm")
                         if(temporary && pending.isEmpty())stop()
                         item.callback(PublishResult(true,status));sendNext()
                     }
@@ -328,8 +328,8 @@ object CloudRelay {
                         }
                         val outer=JSONObject().put("event","message").put("id",message.getString("delivery_id")).put("message",message.getString("wire"))
                         val result=GuardEngine.processIncomingRelayLine(ctx,outer.toString(),origin.first,parentAlert,token,origin.third)
-                        if(result==RelayConsumption.RETRY){fail("本機尚未完成儲存 · 中繼記錄保留並重試");return}
-                        if(result==RelayConsumption.CLOCK_BEHIND){fail("家長指令的時間比此手機快超過 2 分鐘 · 請檢查手機的日期和時間 · 指令保留在中繼，稍後重試");return}
+                        if(result==RelayConsumption.RETRY){fail(L("本機尚未完成儲存 · 中繼記錄保留並重試", "This phone has not finished saving · The relay record is kept and will be retried"));return}
+                        if(result==RelayConsumption.CLOCK_BEHIND){fail(L("家長指令的時間比此手機快超過 2 分鐘 · 請檢查手機的日期和時間 · 指令保留在中繼，稍後重試", "The parent's command time is more than 2 minutes ahead of this phone · Check the phone's date and time · The command stays on the relay and will be retried later"));return}
                         // A committed rotation/reset may change the current session; consume on THIS old socket first.
                         if(message.getBoolean("buffered"))ws.send(JSONObject().put("type","consume").put("id",message.getString("id")).put("digest",message.getString("digest")).toString())
                         if(!current())stop()
@@ -345,21 +345,21 @@ object CloudRelay {
                         if(code=="expired") {
                             if(item!=null) {
                                 pending.remove(id);item.timeout?.cancel(false)
-                                item.callback(PublishResult(false,"中繼已不再接受這項逾期記錄 · 其他提醒仍可傳送",expired=true))
+                                item.callback(PublishResult(false,L("中繼已不再接受這項逾期記錄 · 其他提醒仍可傳送", "The relay no longer accepts this expired record · Other alerts can still be sent"),expired=true))
                             }
                             if(temporary && pending.isEmpty())stop() else sendNext()
                             return
                         }
                         if(code=="queue_full" && item?.json?.optString("kind")=="data") {
                             pending.remove(id);item.timeout?.cancel(false)
-                            item.callback(PublishResult(false,"一般對話暫存已滿 · 已留在手機，緊急提醒仍可傳送",contextFull=true))
+                            item.callback(PublishResult(false,L("一般對話暫存已滿 · 已留在手機，緊急提醒仍可傳送", "Ordinary chat storage is full · Kept on the phone; urgent alerts can still be sent"),contextFull=true))
                             sendNext();return
                         }
                         val delay=message.optLong("retry_after_ms",60_000L).coerceIn(1000,24*60*60_000L)
-                        fail("中繼暫緩：$code · 記錄保留，稍後重試",delay)
+                        fail(L("中繼暫緩：$code · 記錄保留，稍後重試", "Relay holding off: $code · Records kept, will retry later"),delay)
                     }
                 }
-            } catch(_:Exception){fail("中繼資料未能驗證 · 加密記錄保留")}
+            } catch(_:Exception){fail(L("中繼資料未能驗證 · 加密記錄保留", "Relay data could not be verified · Encrypted records are kept"))}
         }
     }
 }
