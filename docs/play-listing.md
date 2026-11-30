@@ -19,7 +19,7 @@ Convoy is a family safety app for a parent and a teen who both agree to use it. 
 How it works
 - The teen downloads their own Instagram data with Instagram's "Export your information" tool and imports the file into Convoy on their own phone.
 - The teen's phone analyses one-to-one chats with a model that runs on the phone. Chat text stays on the teen's phone.
-- The parent's phone receives, for each chat: the other account's name, a risk score from 0 to 100 (or "needs review"), the time, and, when present, labels such as "asks for secrecy". The parent never receives message text.
+- The parent's phone receives, for each chat: the other account's name, a risk score from 0 to 100 (or "needs review"), the time, and, when the teen agreed to them, labels such as "asks for secrecy". The parent never receives message text.
 - Results travel encrypted between the two phones through a relay that cannot read them.
 
 What the teen controls
@@ -27,6 +27,9 @@ What the teen controls
 - "What my parent sees" shows the teen exactly what the parent receives.
 - "Sent log" lists everything the phone has sent, by type and time.
 - The teen can pause or withdraw at any time. The parent is told.
+- When the parent is told about a risky chat, the teen is told too, with a help page.
+
+Languages: English and Traditional Chinese.
 
 Limits you should know
 - The scores can be wrong in both directions. A low score does not mean a chat is safe, and a high score does not mean someone did something wrong.
@@ -81,5 +84,5 @@ Limits you should know
 
 1. Twelve testers opted in for 14 days in a row (closed test).
 2. Play App Signing: decide whether to upload the existing signing key, so the Play build and the GitHub build can update each other. This is the developer's decision and action.
-3. A paid relay plan and a rate limit, before the listing is public.
+3. The relay runs on Cloudflare's free plan (100,000 requests a day for all families together). Move to the paid plan and add a rate limit when funding allows, and before usage nears that limit.
 4. Each version-tag build attaches an unsigned Play-edition bundle to its run as the artifact `convoy-play-bundle-unsigned`, kept for 7 days. The build server holds no Play key: download the bundle, sign it with the upload key on the developer's own machine (`jarsigner -keystore <upload keystore> app-release.aab <alias>`), then upload it in the Play Console.

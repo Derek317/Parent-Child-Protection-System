@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.1 — documented 30 November 2026 (Hong Kong)
+
+Teen transparency, risk labels, an English interface and a Google Play edition. Full notes: [6.1 release notes](docs/releases/6.1.md).
+
+- Teen: "What my parent sees", a sent log, a notice when the parent is told, a help page, and sharing an export file into the app.
+- Risk labels without message text, sent only after the child agrees to them.
+- English interface that follows the phone language, with a switch in Settings.
+- Google Play edition with manual upload only; both editions target Android 16.
+- Relay: a pairing record is delivered ahead of queued parent commands.
+- Terms revision 2026-11-30-v11.
+
 ## 6.0.5 — documented 29 November 2026 (Hong Kong)
 
 Fixes from an audit of 6.0.4. Full notes: [6.0.5 release notes](docs/releases/6.0.5.md).

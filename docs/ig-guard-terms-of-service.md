@@ -1,7 +1,7 @@
 # Convoy 使用條款 / Terms of Service
 
-更新 / Updated: 26 November 2026（香港 / Hong Kong）
-條款修訂 / Terms revision: 2026-11-26-v10
+更新 / Updated: 30 November 2026（香港 / Hong Kong）
+條款修訂 / Terms revision: 2026-11-30-v11
 營運 / Operator: Safe Guard — ppefyp2026@gmail.com
 
 ## 繁體中文
@@ -23,6 +23,10 @@
 **做什麼。** 一對一對話由子女手機上的本機模型分析，只在手機充電時進行。從畫面讀取的對話未必能與群組聊天區分，所以在手機上打開的群組聊天也可能被分析；已知是群組的對話不會被分析，只計算數目。子女手機的加密儲存每個對話只保留最新60則訊息，不保留超過14天的訊息；每個對話以最新30則評分。
 
 **父母會收到。** 每個對話對象的帳戶標籤、0至100的分數或「需要檢視」及時間；不含訊息文字的提醒；以及分析是否開啟、暫停或撤回和模型狀態。此模式下，父母不會收到訊息文字，即使在緊急情況亦然。分數報告與其他記錄一樣加密經中繼傳送。
+
+**風險標籤。** 子女手機會以固定的字詞規則，檢查對話中對方傳來的訊息，並可在分數旁附上最多六個標籤：「要求保密」、「索取相片」、「要求轉用其他應用程式」、「約單獨見面」、「提及金錢或禮物」、「威脅公開內容」。標籤只說明出現了哪一類字句，不含任何訊息文字；它由字詞規則產生，不是由模型產生，可能出錯，沒有標籤亦不代表沒有這類內容。只有在子女於列明這些標籤的同意頁上同意後，標籤才會傳給父母；在此版本之前已同意的子女，須重新同意後才會傳送。
+
+**子女可以查看甚麼。** 子女手機的「家長看到甚麼」頁面顯示最近傳給父母的分數、帳戶標籤及風險標籤。「傳送記錄」列出這部手機傳給父母的每一項記錄的類別及時間，不含內容；最多保留200項，不超過30天，並在更換家庭或清除資料時刪除。當一項提醒或達到「值得留意」的分數傳給父母時，子女手機會顯示一則通知（如未允許通知，則在 App 內顯示提示卡），說明已通知父母、判斷可能出錯，並連到求助頁；求助頁列出999及反詐騙協調中心熱線18222。
 
 **雙向擷取選項。** 此模式下，雙向擷取的選項只決定子女手機自己為分析儲存甚麼，不會令文字傳給父母。使用自動擷取時，須子女已確認雙向擷取範圍，分析才會運行。
 
@@ -49,7 +53,7 @@
 
 **擷取暫停。** 如子女曾同意手動上載，其後父母關閉僅分數模式，App 不會自動恢復讀取 Instagram。擷取保持關閉，直至子女在自己的手機上的提示卡允許；父母會看到擷取已暫停。
 
-**匯出指引及連結（手動上載）。** 子女手機的上載卡有一個連結，開啟如何使用 Instagram 自己的「匯出你的資訊」工具的步驟，並有一個按鈕以瀏覽器或 Instagram App 開啟該工具的固定網址（https://accountscenter.instagram.com/info_and_permissions/dyi）。網址不含子女或家庭的任何資料。匯出由子女在 Instagram 自己的畫面內完成；App 不會代子女操作 Instagram，亦不會讀取 Instagram 的畫面。檔案選擇器預設開啟「下載」資料夾並列出 zip、JSON 及 HTML 檔案；這只是方便，App 仍會檢查檔案內容。
+**匯出指引及連結（手動上載）。** 子女手機的上載卡有一個連結，開啟如何使用 Instagram 自己的「匯出你的資訊」工具的步驟，並有一個按鈕以瀏覽器或 Instagram App 開啟該工具的固定網址（https://accountscenter.instagram.com/info_and_permissions/dyi）。網址不含子女或家庭的任何資料。匯出由子女在 Instagram 自己的畫面內完成；App 不會代子女操作 Instagram，亦不會讀取 Instagram 的畫面。檔案選擇器預設開啟「下載」資料夾並列出 zip、JSON 及 HTML 檔案；這只是方便，App 仍會檢查檔案內容。子女亦可從其他 App（例如檔案管理程式）把檔案「分享」到 Convoy；App 會先顯示檔案名稱並要求子女確認才匯入，而且只在可以匯入時（已同意手動上載、分析開啟、未暫停）接受。
 
 **每週提醒。** 手動上載已同意、分析開啟（未暫停、未撤回）時，如上次成功匯入（或未曾匯入則由同意時起計）已超過7天，子女手機每日最多顯示一次提醒，請子女更新 Instagram 資料。提醒只在子女手機出現，不含任何訊息內容，亦不會傳給父母。為此，子女手機的加密儲存只保留上次成功匯入的時間，並與儲存的聊天文字一同刪除。在 Android 13 或以上，只有在已允許本 App 顯示通知時才會出現。
 
@@ -61,7 +65,7 @@
 
 ### 2C. 模型
 
-模型名為「Beacon」（Qwen3 1.7B 加上經訓練的附加部分，約1.1 GB），由 llama.cpp 在子女手機的處理器上運行。原始碼儲存庫不含模型檔。在儲存庫 GitHub Releases 頁面發佈的 App 已內附模型，模型檔亦作為發佈附件公開，任何人都可以下載。其他版本的 App 沒有模型，未有模型前不能使用 AI 風險分析。子女手機首次啟動時，App 會把模型複製到其私人儲存空間（除已安裝的 App 外，另需約1.1 GB 可用空間）。手動匯入只作補救用途。檔案大小及 SHA-256 不符即被拒絕。記憶體少於約5 GB 或處理器不支援的手機，會顯示此模式不適用；實際上，售賣時標示6 GB 或以上記憶體的手機一般符合。
+模型名為「Beacon」（Qwen3 1.7B 加上經訓練的附加部分，約1.1 GB），由 llama.cpp 在子女手機的處理器上運行。原始碼儲存庫不含模型檔。在儲存庫 GitHub Releases 頁面發佈的 App 已內附模型，模型檔亦作為發佈附件公開，任何人都可以下載。經 Google Play 安裝的版本亦隨安裝提供同一個模型檔。其他版本的 App 沒有模型，未有模型前不能使用 AI 風險分析。子女手機首次啟動時，App 會把模型複製到其私人儲存空間（除已安裝的 App 外，另需約1.1 GB 可用空間）。手動匯入只作補救用途。檔案大小及 SHA-256 不符即被拒絕。記憶體少於約5 GB 或處理器不支援的手機，會顯示此模式不適用；實際上，售賣時標示6 GB 或以上記憶體的手機一般符合。
 
 模型以虛構對話、開發者提供並經同意收集的少量真實誘騙對話（10 段用於訓練；另 10 段用於驗證、10 段用於測試，均未用於訓練）、PAN-12 研究語料庫（為研究而收集、經 Zenodo 按申請提供予研究人員的聊天）的對話，以及開發者自己的普通聊天訓練及測試。開發者自己的聊天是普通對話，並非誘騙對話。這些真實資料不以檔案形式存於 App 或儲存庫內，對話亦不是以檔案形式存於模型中；但訓練後的模型有時可能重現訓練文字的片段（包括對話中其他人所寫的文字）。開發者做過一次有限度的測試，沒有發現模型重現所檢查的訓練對話；測試只用一種設定和一種提示長度，沒有包括 PAN-12 對話，也無法檢驗他人能否推斷某段對話曾用於訓練，故不能證明模型絕不會重現訓練文字。由於模型公開讓任何人下載，這個風險更大：取得檔案的人可以嘗試引出這些片段，而已下載的副本無法收回。使用開發者自己的聊天（當中包括其他人所寫的訊息）及 PAN-12 訓練的合法依據及所需同意，仍是有待香港私隱律師確定的問題。
 
@@ -80,6 +84,10 @@
 **相機。** 子女手機只在掃描畫面為讀取 QR 碼才請求相機權限。影像只在記憶體中處理，不儲存，不傳送。父母手機不請求相機權限。
 
 **仍然沒有保護的情況。** 已 root 或已被入侵的子女手機仍可使用其金鑰。父母若配對了並非子女本人使用的裝置，或子女掃描了陌生人的 QR 碼，此機制不能防止。子女解除安裝 App 時，父母只會看到心跳缺失。中繼資料仍然可見。如子女手機時鐘調快，而惡意中繼站扣起一則已簽署的心跳，該心跳其後最多可延遲24小時仍被視為最新。App 不能證明金鑰存放於防篡改硬件。此機制不保證沒有漏洞，亦不保證偵測到所有偽造；詳見儲存庫的 docs/security-review.md。心跳亦註明子女手機最新一份分數報告的發送時間；如該報告比心跳早超過 60 分鐘仍未送達父母手機，亦會顯示同一提醒。其他控制記錄（例如擷取確認）不等待父母手機確認收妥，未送達提醒不涵蓋它們。分成多個部分傳送的分數報告，各部分的發送時間相同；如較早的部分已送達，之後遺失的部分不會引起提醒。如子女手機的時鐘曾調快後再調回，時鐘調回後此提醒會繼續運作，因為父母手機記錄的心跳時間不會晚於其本身的現在時間；心跳缺失的提醒不受影響。
+
+### 2E. Google Play 版本
+
+經 Google Play 發佈的版本只有手動上載。它不含通知存取及無障礙服務，不會讀取 Instagram 的通知或畫面，亦無法開啟自動擷取或雙向擷取。因此在該版本：第2節所述的訊息文字轉傳、第2B節的「自動擷取」及「擷取暫停」、以及第4節中關於停止擷取及撤銷擷取權限的部分均不適用；父母任何時候都不會收到訊息文字，只會收到第2A節所列的分數、帳戶標籤、風險標籤、時間、不含文字的狀態通知及心跳。即時的關鍵字提醒及非核准聯絡人提醒在該版本不存在。模型隨安裝一併提供（見2C）。子女手機配對後會一直顯示監察通知。其餘各節同樣適用。在 GitHub Releases 發佈的版本則包含本條款所述的全部功能。
 
 ### 3. 加密及保留
 
@@ -133,6 +141,10 @@ This mode is optional and off by default. The parent can switch it on only after
 
 **What the parent receives.** For each conversation: the other person's account label, a score from 0 to 100 or "needs review", and the time. Also alerts without message text, whether analysis is on, paused or withdrawn, and the model's state. In this mode the parent does not receive message text, even in an emergency. Score reports travel encrypted through the relay like other records.
 
+**Risk labels.** The child's phone checks the messages the other person sent against fixed word patterns and can attach up to six labels to a score: "asks for secrecy", "asks for photos", "asks to move to another app", "asks to meet in person", "mentions money or gifts", "threatens to share". A label says only which kind of wording appeared; it carries no message text. Labels come from word patterns, not from the model. They can be wrong, and no label does not mean no such content. Labels are sent to the parent only after the child has agreed on a consent page that lists them; a child who agreed before this version sends none until they agree again.
+
+**What the child can see.** On the child's phone, "What my parent sees" shows the scores, account labels and risk labels last sent to the parent. The "Sent log" lists the type and time of every record this phone sent to the parent, with no content; it keeps at most 200 entries and nothing older than 30 days, and is deleted when the family changes or the data is cleared. When an alert, or a score in the "worth a look" range or above, goes to the parent, the child's phone shows a notification (or a card inside the app if notifications are not allowed) saying that the parent was told, that this can be wrong, and linking to a help page. The help page lists 999 and the Anti-Scam Helpline 18222.
+
 **Two-way capture options.** In this mode the two-way capture options only decide what the child phone itself stores for analysis. They never send text to the parent. With automatic capture, analysis runs only after the child has confirmed the two-way capture scope.
 
 **The child's controls.** The child can pause at any time. Storing and analysis stop at once and the parent is told; stored messages are kept, and resuming needs no new agreement. The child can also withdraw. This deletes the stored chat text on the child's phone and the parent is told. Alerts then stay without text until the parent switches the mode off.
@@ -158,7 +170,7 @@ This warning tells you about a risk. It does not by itself remove anyone else's 
 
 **Capture hold.** If the child agreed to manual upload and the parent later switches the scores-only mode off, the app does not go back to reading Instagram. Capture stays off until the child allows it on a card on their own phone, and the parent is told that capture is held.
 
-**Export guide and link (manual upload).** The child phone's upload card links to the steps for Instagram's own "Export your information" tool and has a button that opens the tool's fixed address (https://accountscenter.instagram.com/info_and_permissions/dyi) in the browser or the Instagram app. The address carries no data about the child or the family. The child does the export inside Instagram's own screens; the app does not operate Instagram for the child and does not read Instagram's screens. The file picker opens at the Downloads folder and lists zip, JSON and HTML files; this is a convenience only, and the app still checks the file's content.
+**Export guide and link (manual upload).** The child phone's upload card links to the steps for Instagram's own "Export your information" tool and has a button that opens the tool's fixed address (https://accountscenter.instagram.com/info_and_permissions/dyi) in the browser or the Instagram app. The address carries no data about the child or the family. The child does the export inside Instagram's own screens; the app does not operate Instagram for the child and does not read Instagram's screens. The file picker opens at the Downloads folder and lists zip, JSON and HTML files; this is a convenience only, and the app still checks the file's content. The child can also share a file into Convoy from another app, such as a file manager; the app first shows the file name and asks the child to confirm, and accepts a shared file only while an import is possible (manual upload agreed, analysis on, not paused).
 
 **Weekly reminder.** While manual upload is agreed and analysis is on (not paused, not withdrawn), if the last successful import (or, with none yet, the agreement) is more than 7 days old, the child phone shows at most one reminder a day asking the child to refresh the Instagram export. The reminder appears on the child phone only, contains no message content and is not sent to the parent. For this, the child phone's encrypted store keeps only the time of the last successful import, which is deleted together with the stored chat text. On Android 13 or later it appears only if the app is already allowed to show notifications.
 
@@ -170,7 +182,7 @@ This warning tells you about a risk. It does not by itself remove anyone else's 
 
 ### 2C. The model
 
-The model is "Beacon" (Qwen3 1.7B with a trained add-on, about 1.1 GB), run by llama.cpp on the child phone's processor. The source repository does not contain the model file. The app released on the repository's GitHub Releases page includes the model, and the model file is also published there as a release asset, so anyone can download it. Other builds of the app have no model; on them AI risk analysis cannot be used until a model is present. On first start on the child's phone the app copies the model into its private storage, which needs about 1.1 GB of free space on top of the installed app. Manual import is a recovery path only. The app refuses any file whose size and SHA-256 do not match. Phones reporting less than about 5 GB of memory, or with an unsupported processor, show the mode as unavailable; in practice phones sold with 6 GB or more qualify.
+The model is "Beacon" (Qwen3 1.7B with a trained add-on, about 1.1 GB), run by llama.cpp on the child phone's processor. The source repository does not contain the model file. The app released on the repository's GitHub Releases page includes the model, and the model file is also published there as a release asset, so anyone can download it. The edition installed from Google Play also receives the same model file with the install. Other builds of the app have no model; on them AI risk analysis cannot be used until a model is present. On first start on the child's phone the app copies the model into its private storage, which needs about 1.1 GB of free space on top of the installed app. Manual import is a recovery path only. The app refuses any file whose size and SHA-256 do not match. Phones reporting less than about 5 GB of memory, or with an unsupported processor, show the mode as unavailable; in practice phones sold with 6 GB or more qualify.
 
 The model was trained and tested on invented conversations, a small number of real grooming conversations supplied by the developer and collected with consent (10 used in training; another 10 used for validation and 10 for testing were kept out of training), conversations from the PAN-12 research corpus (chats collected for research and released to researchers on request through Zenodo), and the developer's own ordinary chats. The developer's own chats are ordinary conversations, not grooming. None of that real material is stored as files in the app or the repository, and the conversations are not stored as files inside the model. A trained model can sometimes reproduce fragments of its training text, including text written by other people in those conversations. A limited test by the developer found no reproduction of the training conversations it checked; it used one setting and one prompt length, did not include the PAN-12 conversations, cannot show whether someone could tell that a particular conversation was used in training, and cannot prove that the model never reproduces training text. Because the model is published for anyone to download, this risk is greater: anyone with the file can try to draw such fragments out, and a downloaded copy cannot be recalled. The lawful basis and consent for using the developer's own chats (which include messages written by other people) and PAN-12 in training is an open question for a Hong Kong privacy lawyer.
 
@@ -189,6 +201,10 @@ The model can be wrong in both directions. It cannot reliably tell sexual conver
 **Camera.** The child phone asks for camera permission only on the scan screen, only to read the QR code. Frames are processed in memory; no image is stored or sent. The parent phone does not ask for camera permission.
 
 **What is still not protected.** A rooted or compromised child phone can still use its key. This does not prevent a parent pairing a device that is not really the child's phone, or a child scanning a stranger's QR code. If the child uninstalls the app, the parent only sees missing heartbeats. Relay metadata remains visible. If a child phone's clock is set ahead and a hostile relay holds a signed heartbeat back, that heartbeat can count as fresh later by at most 24 hours. The app cannot prove that the key sits in tamper-resistant hardware. This mechanism does not promise that the app is free of vulnerabilities or that every forgery is detected; see docs/security-review.md in the repository. Scores reports also wait for the parent phone's receipt and are counted the same way. Other control records (such as capture acknowledgements) do not wait for the parent phone's receipt, so the notice does not cover them. If the child phone's clock was set ahead and then set back, this notice goes on working once the clock is back, because the parent phone never records a heartbeat's time as later than its own present time; the missing-heartbeat alert is not affected.
+
+### 2E. The Google Play edition
+
+The edition distributed on Google Play has manual upload only. It contains no Notification access and no Accessibility service, does not read Instagram notifications or screens, and cannot switch on automatic capture or two-way capture. In that edition the forwarding of message text in section 2, "Automatic capture" and "Capture hold" in section 2B, and the parts of section 4 about stopping capture and revoking capture permissions do not apply. The parent never receives message text, only what section 2A lists: scores, account labels, risk labels, times, status notices without text, and heartbeats. Real-time keyword and unapproved-contact alerts do not exist in that edition. The model arrives with the install (see 2C). A paired child phone always shows the monitoring notification. All other sections apply in the same way. The edition released on GitHub Releases has every function these Terms describe.
 
 ### 3. Encryption and retention
 
