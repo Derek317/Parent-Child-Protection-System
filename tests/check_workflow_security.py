@@ -254,6 +254,15 @@ class PlayBundle(unittest.TestCase):
         self.assertNotIn('play-bundle', JOBS['release']['needs'])
         self.assertEqual(7, next(st for st in job['steps'] if 'upload-artifact' in st.get('uses', ''))['with']['retention-days'])
 
+    def test_the_play_edition_has_its_own_package_name_and_the_full_edition_keeps_its_own(self):
+        self.assertIn('full) CAPTURE_SERVICES=true; APP_ID=app.family.igguard ;;', TEXT)
+        self.assertIn('play) CAPTURE_SERVICES=false; APP_ID=app.family.convoy ;;', TEXT)
+        self.assertIn('applicationId "$APP_ID"', TEXT)
+        self.assertNotIn('app.family.igguard.INTERNAL', TEXT)
+        self.assertEqual(2, TEXT.count('android:name="${applicationId}.INTERNAL"'))
+        build = next(st for st in JOBS['play-bundle']['steps'] if st.get('name') == 'Build the unsigned Play bundle')['run']
+        self.assertIn('app.family.convoy', build)
+
 
 class ManifestSurface(unittest.TestCase):
     def test_no_browsable_link_reaches_the_app(self):

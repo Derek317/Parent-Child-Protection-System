@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.1-hotfix.2 — documented 30 November 2026 (Hong Kong)
+
+- The Google Play edition has its own package name, `app.family.convoy`. The edition on GitHub keeps `app.family.igguard`, so the two are separate apps: one cannot update the other, and both can be installed on one phone. The GitHub app is unchanged.
+
 ## 6.1-hotfix.1 — documented 30 November 2026 (Hong Kong)
 
 - Build: the unsigned Google Play bundle is now built on version tags; in 6.1 that job was skipped. The app itself is unchanged.

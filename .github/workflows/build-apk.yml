@@ -86,8 +86,8 @@ jobs:
           set -euo pipefail
 
           case "${IG_GUARD_EDITION:-full}" in
-            full) CAPTURE_SERVICES=true ;;
-            play) CAPTURE_SERVICES=false ;;
+            full) CAPTURE_SERVICES=true; APP_ID=app.family.igguard ;;
+            play) CAPTURE_SERVICES=false; APP_ID=app.family.convoy ;;
             *) echo "ERROR: IG_GUARD_EDITION must be full or play, not '$IG_GUARD_EDITION'." >&2; exit 1 ;;
           esac
 
@@ -197,7 +197,7 @@ jobs:
               buildFeatures { buildConfig true }
 
               defaultConfig {
-                  applicationId "app.family.igguard"
+                  applicationId "$APP_ID"
                   minSdk 26
                   targetSdk 36
                   versionCode $VER_CODE
@@ -283,8 +283,8 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <permission android:name="app.family.igguard.INTERNAL" android:protectionLevel="signature" />
-              <uses-permission android:name="app.family.igguard.INTERNAL" />
+              <permission android:name="${applicationId}.INTERNAL" android:protectionLevel="signature" />
+              <uses-permission android:name="${applicationId}.INTERNAL" />
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.USE_BIOMETRIC" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -792,6 +792,10 @@ jobs:
           gradle bundleRelease --no-daemon
           bundle=app/build/outputs/bundle/release/app-release.aab
           unzip -l "$bundle" | grep -q "model_pack/assets/risk/${IG_GUARD_MODEL_PACK##*/}"
+          if ! unzip -p "$bundle" base/manifest/AndroidManifest.xml | grep -a -q app.family.convoy.INTERNAL; then
+            echo "::error::The Play bundle must use the package name app.family.convoy."
+            exit 1
+          fi
           if unzip -p "$bundle" base/manifest/AndroidManifest.xml | grep -a -q -e IgAccessibilityService -e IgNotificationListener; then
             echo "::error::The Play bundle must not declare the capture services."
             exit 1

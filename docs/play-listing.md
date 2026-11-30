@@ -2,6 +2,10 @@
 
 Draft for the Play Console. It describes the **Play edition** only: manual upload, no notification or screen reading. Check every line against the build before submitting. Never add "detects grooming", "approved by Meta" or any accuracy promise.
 
+## Package name
+
+`app.family.convoy`. It is fixed for good at the first upload. The edition on GitHub keeps `app.family.igguard`, so the two are separate apps: one cannot update the other, and both can be installed on one phone.
+
 ## Store listing
 
 **App name:** Convoy: family chat safety
