@@ -249,7 +249,7 @@ internal enum class RiskCapture { NORMAL, CONTENT_FREE, ACTIVE, UPLOAD }
  */
 internal object RiskLocal {
     /** Bump when the consent wording changes: a child who agreed to older wording is asked again. */
-    private const val WORDING_VERSION = "2026-11-20-scores-v3"
+    private const val WORDING_VERSION = "2026-11-30-scores-v4"
     private const val RECEIPT_PURPOSE = "scores_consent_receipt"
     private const val POLICY_ID = "scores_policy_id"
     private const val POLICY_ENABLED = "scores_policy_enabled"
