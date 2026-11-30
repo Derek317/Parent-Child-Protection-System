@@ -20,7 +20,21 @@ import java.time.Instant
 object AppConsent {
     const val VERSION = "2026-11-26-v10"
     const val TERMS_ASSET = "ig-guard-terms-of-service.md"
-    val CHILD_SUMMARY get() = L(
+    private val PLAY_SUMMARY_EN = "Before you agree\n" +
+        "• This app is on your phone because a parent wants to know if someone is pressuring you on Instagram.\n" +
+        "• It does not read Instagram notifications or screens. Only the Instagram export that you download and import yourself is analysed, and only after you agree.\n" +
+        "• Your parent gets only a risk score, the other account's name and risk labels. They do not see your messages.\n" +
+        "• You can pause or withdraw at any time. Your parent is told.\n" +
+        "• It can be wrong. A flag does not mean you or your friend did anything wrong.\n" +
+        "• If something online scares you, tell an adult you trust. In an emergency call 999."
+    private val PLAY_SUMMARY_ZH = "同意之前\n" +
+        "• 這個 App 裝在你的手機，是因為家長想知道有沒有人在 Instagram 向你施壓。\n" +
+        "• 它不會讀取 Instagram 的通知或畫面。只有你自己從 Instagram 匯出、再匯入的資料才會被分析，而且要你先同意。\n" +
+        "• 家長只會收到風險分數、對方的帳戶名稱和風險標籤，看不到你的訊息。\n" +
+        "• 你可以隨時暫停或撤回，家長會收到通知。\n" +
+        "• 它可能出錯。被標記不代表你或朋友做錯事。\n" +
+        "• 如果網上有事令你害怕，請告訴你信任的大人。緊急情況請致電 999。"
+    val CHILD_SUMMARY get() = if (!GuardEngine.captureServicesAvailable) L("$PLAY_SUMMARY_ZH\n\n$PLAY_SUMMARY_EN", PLAY_SUMMARY_EN) else L(
         "同意之前\n" +
         "• 這個 App 裝在你的手機，是因為家長想知道有沒有人在 Instagram 向你施壓。\n" +
         "• 它會讀取 Instagram 訊息通知；如你之後同意，亦會讀取畫面上的對話。\n" +
@@ -129,7 +143,7 @@ object AppConsent {
         val boxes = linkedMapOf<String, CheckBox>()
         for ((tag, caption) in listOf(
             "consent_terms" to L("我已閱讀並同意上述完整條款。\nI have read and agree to the full Terms above.", "I have read and agree to the full Terms above."),
-            "consent_transfer" to L("我了解並同意：在子女模式中，按已確認範圍擷取的訊息會加密轉傳至指定、已核對配對的家長／法定監護人；本機、中繼保護與保留期限如上。\nI understand and agree to the disclosed message transfer to my verified paired parent/legal guardian when this phone is in child mode, with the protections and retention described above.", "I understand and agree to the disclosed message transfer to my verified paired parent/legal guardian when this phone is in child mode, with the protections and retention described above."),
+            "consent_transfer" to if (!GuardEngine.captureServicesAvailable) L("我了解並同意：在子女模式中，風險分數、對方帳戶名稱、風險標籤及不含訊息文字的通知會加密傳送至指定、已核對配對的家長／法定監護人；本機、中繼保護與保留期限如上。\nI understand and agree that risk scores, the other account's name, risk labels and notices without message text are sent encrypted to my verified paired parent or legal guardian, with the protection and retention described above.", "I understand and agree that risk scores, the other account's name, risk labels and notices without message text are sent encrypted to my verified paired parent or legal guardian, with the protection and retention described above.") else L("我了解並同意：在子女模式中，按已確認範圍擷取的訊息會加密轉傳至指定、已核對配對的家長／法定監護人；本機、中繼保護與保留期限如上。\nI understand and agree to the disclosed message transfer to my verified paired parent/legal guardian when this phone is in child mode, with the protections and retention described above.", "I understand and agree to the disclosed message transfer to my verified paired parent/legal guardian when this phone is in child mode, with the protections and retention described above."),
             "consent_family" to L("我只會在有合法權限的私人家庭保障情況下使用，並已與子女／家長了解用途；不作其他監視用途，也不把第 52 條當作自動合法授權。\nI will use this only for authorised private family safeguarding, with the child/parent informed, and will not treat section 52 as automatic legal permission.", "I will use this only for authorised private family safeguarding, with the child/parent informed, and will not treat section 52 as automatic legal permission.")
         )) {
             boxes[tag] = activity.checkLook(CheckBox(activity), t, 16f).apply {   // the app's one checkbox look; still a real, unticked CheckBox

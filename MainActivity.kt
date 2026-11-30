@@ -529,7 +529,7 @@ object GuardEngine {
 
     /** Ends the child's heartbeat summary while its capture is held (content-free). An older parent just shows it as text. */
     const val NOTICE_OFF_MARK = " · 監察提示通知已關閉，擷取已暫停"
-    val NOTICE_OFF_STATUS get() = L("擷取已暫停：未允許通知 · Capture paused: notifications not allowed", "Capture paused: notifications are not allowed")
+    val NOTICE_OFF_STATUS get() = if (!captureServicesAvailable) L("未允許通知：監察通知無法顯示 · Notifications not allowed: the monitoring notice cannot show", "Notifications not allowed: the monitoring notice cannot show") else L("擷取已暫停：未允許通知 · Capture paused: notifications not allowed", "Capture paused: notifications are not allowed")
     const val CAPTURE_HELD_MARK = " | 擷取已暫停 (capture held)"
 
     fun getLastChildHeartbeatInfo(ctx: Context): String {
@@ -3962,7 +3962,7 @@ class MainActivity : Activity() {
                 else -> childReportWaiting()
             }
             "child" -> {
-                val line = if (RiskLocal.uploadOnly(this)) (if (RiskLocal.captureHeld(this)) L("擷取已停止，等你決定 · 不讀取 Instagram", "Capture stopped, waiting for your choice · Instagram is not read") else L("手動上載 · 不讀取 Instagram", "Manual upload · Instagram is not read")) else {
+                val line = if (!GuardEngine.captureServicesAvailable) L("手動上載 · 不讀取 Instagram", "Manual upload · reads nothing from Instagram") else if (RiskLocal.uploadOnly(this)) (if (RiskLocal.captureHeld(this)) L("擷取已停止，等你決定 · 不讀取 Instagram", "Capture stopped, waiting for your choice · Instagram is not read") else L("手動上載 · 不讀取 Instagram", "Manual upload · Instagram is not read")) else {
                     val notification = if (!GuardEngine.isNotificationListenerEnabledStatic(this)) L("通知未授權", "Notifications not allowed") else if (GuardEngine.cpNotifConnected) L("通知已連接", "Notifications connected") else L("通知等待連接", "Notifications waiting to connect")
                     val screen = if (!GuardEngine.isAccessibilityEnabledStatic(this)) L("畫面未授權", "Screen not allowed") else if (GuardEngine.cpAccConnected) L("畫面已連接", "Screen connected") else L("畫面等待連接", "Screen waiting to connect")
                     val capture=if(GuardEngine.fullCaptureEnabled(this))L("雙向擷取已啟用", "Two-way capture on") else L("只擷取傳入警報", "Incoming alerts only")
@@ -5527,9 +5527,11 @@ class MainActivity : Activity() {
             }
             choice.addView(label(if (method == ScoresMethod.UPLOAD) ScoresUi.METHOD_UPLOAD_BODY else ScoresUi.METHOD_CAPTURE_BODY, 14f, t.textSecondary, topPad = 4, bottomPad = 12).apply { tag = "scores_method_body" })
             if (method == ScoresMethod.CAPTURE) {
-                choice.addView(label(ScoresUi.WARNING_ZH_TITLE, 15f, t.warmCoral, true, bottomPad = 4).apply { tag = "scores_capture_warning" })
-                choice.addView(label(ScoresUi.WARNING_ZH_BODY, 14f, t.textPrimary, bottomPad = 10))
-                choice.addView(label(ScoresUi.WARNING_EN_TITLE, 15f, t.warmCoral, true, bottomPad = 4))
+                if (!Lang.english) {
+                    choice.addView(label(ScoresUi.WARNING_ZH_TITLE, 15f, t.warmCoral, true, bottomPad = 4).apply { tag = "scores_capture_warning" })
+                    choice.addView(label(ScoresUi.WARNING_ZH_BODY, 14f, t.textPrimary, bottomPad = 10))
+                }
+                choice.addView(label(ScoresUi.WARNING_EN_TITLE, 15f, t.warmCoral, true, bottomPad = 4).apply { if (Lang.english) tag = "scores_capture_warning" })
                 choice.addView(label(ScoresUi.WARNING_EN_BODY, 14f, t.textPrimary, bottomPad = 10))
                 choice.addView(checkRow(ScoresUi.WARNING_ACK, false, t).apply {
                     tag = "scores_capture_ack"
