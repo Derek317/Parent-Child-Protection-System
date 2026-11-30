@@ -311,6 +311,16 @@ class PlayEditionTextTest : UploadTestBase() {
         assertFalse(zh.contains("新訊息不再傳給家長"))
         full { assertTrue(ScoresChildCopy.CHANGE_ON_BODY.contains("新訊息不再傳給家長")) }
     }
+    @Test fun theScoresConsentPageNeverMentionsAccessOrForwardedMessagesInThePlayEdition() {
+        for (english in listOf(false, true)) {
+            Lang.choose(ctx, if (english) "en" else "zh")
+            for (again in listOf(true, false)) {
+                val page = ScoresChildCopy.consentPoints(again, ScoresMethod.UPLOAD).joinToString(" ") { it.first + it.second }
+                for (wrong in listOf("通知存取", "無障礙", "Notification access", "Accessibility", "不再傳給家長", "no longer sent", "關鍵字提醒", "keyword alerts")) assertFalse("$english $wrong", page.contains(wrong))
+                assertTrue(page.contains(if (english) "Message text stays on this phone" else "訊息文字留在這部手機"))
+            }
+        }
+    }
     @Test fun theUploadNoteIsOnlyTheFirstSentenceInThePlayEdition() {
         assertEquals("本 App 不讀取 Instagram 的通知或畫面。\nThis app reads nothing from Instagram notifications or screens.", ScoresChildCopy.UPLOAD_ON_NOTE)
         Lang.choose(ctx, "en")
