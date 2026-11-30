@@ -2511,6 +2511,7 @@ class IgNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        Lang.load(this)
         if (!GuardEngine.isChildMode(this)) {
             requestUnbind()
             return
@@ -2739,6 +2740,7 @@ class IgAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        Lang.load(this)
         if (GuardEngine.getRole(this) != "child") {
             disableSelf()
             return
@@ -3089,6 +3091,7 @@ class ParentAlertService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Lang.load(this)
         if (!GuardEngine.isParentMode(this)) {
             stopSelf()
             return START_NOT_STICKY
@@ -3496,6 +3499,7 @@ class MainActivity : Activity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Lang.load(this)
         modelPickAuthorized = savedInstanceState?.getBoolean("model_pick_authorized", false) == true
         // App start on a child phone: install the model included in the app, if there is one and it is missing. Not on a recreation.
         if (savedInstanceState == null) try { BundledModel.maybeAutoInstall(this) } catch (_: RuntimeException) {}
@@ -5606,12 +5610,19 @@ class MainActivity : Activity() {
         heading("保護，照你的步調。", "把常用設定留在容易找到的地方。", t)
         sectionTitle("顯示方式", t)
         val modes = LinearLayout(this)
-        for ((bright, text) in listOf(true to "淺色模式", false to "深色模式")) {
+        for ((bright, text) in listOf(true to L("淺色模式", "Light mode"), false to L("深色模式", "Dark mode"))) {
             lateinit var mode: Button
             mode = choiceButton(text, GuardEngine.isBrightTheme(this) == bright, t) { switchTheme(bright, mode) }
             modes.addView(mode, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
         }
         rootContainer.addView(modes)
+        sectionTitle("語言 · Language", t)
+        val languages = LinearLayout(this)
+        for ((choice, text) in listOf("zh" to "中文", "en" to "English")) {
+            languages.addView(choiceButton(text, Lang.english == (choice == "en"), t) { Lang.choose(this, choice); renderUi() }.apply { tag = "language_$choice" },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        }
+        rootContainer.addView(languages)
         sectionTitle("保護與通知", t)
         rootContainer.addView(row("info", "使用條款與同意記錄", "查看此版本的完整條款及最初同意記錄", t) {
             showSheet("使用條款與同意記錄") { _ ->

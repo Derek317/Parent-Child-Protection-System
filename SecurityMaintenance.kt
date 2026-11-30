@@ -75,6 +75,7 @@ class ArchiveMaintenanceJob : JobService() {
     private val completion=Handler(Looper.getMainLooper())
 
     override fun onStartJob(params:JobParameters):Boolean {
+        Lang.load(this)
         val worker=Thread({
             val retry=try {
                 if(params.jobId==ArchiveMaintenance.HEARTBEAT_ID)ArchiveMaintenance.backgroundTick(applicationContext)
