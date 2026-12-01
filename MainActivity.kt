@@ -533,7 +533,7 @@ object GuardEngine {
     val NOTICE_OFF_STATUS get() = if (!captureServicesAvailable) L("未允許通知：監察通知無法顯示 · Notifications not allowed: the monitoring notice cannot show", "Notifications not allowed: the monitoring notice cannot show") else L("擷取已暫停：未允許通知 · Capture paused: notifications not allowed", "Capture paused: notifications are not allowed")
     const val NOTICE_OFF_UPLOAD_MARK = " · 監察提示通知已關閉，分析及傳送已暫停"
     fun noticeOffMark(ctx: Context) = if (RiskLocal.uploadOnly(ctx) || !captureServicesAvailable) NOTICE_OFF_UPLOAD_MARK else NOTICE_OFF_MARK
-    fun noticeOffStatus(ctx: Context) = if (RiskLocal.uploadOnly(ctx) || !captureServicesAvailable) L("監察提示通知已關閉，分析及傳送已暫停 · The monitoring notice is off, so analysis and sending are paused", "The monitoring notice is off, so analysis and sending are paused") else NOTICE_OFF_STATUS
+    fun noticeOffStatus(ctx: Context) = if (RiskLocal.uploadOnly(ctx)) L("監察提示通知已關閉，分析及傳送已暫停 · The monitoring notice is off, so analysis and sending are paused", "The monitoring notice is off, so analysis and sending are paused") else NOTICE_OFF_STATUS
     const val CAPTURE_HELD_MARK = " | 擷取已暫停 (capture held)"
 
     fun getLastChildHeartbeatInfo(ctx: Context): String {
