@@ -1,5 +1,13 @@
 # Changelog
 
+## 6.1-hotfix.3 — documented 1 December 2026 (Hong Kong)
+
+- The Google Play edition's consent page now describes manual upload only: what the phone sends (scores, the other account's name, agreed labels, times, status, phone model), that message text is never sent, and how to pause or withdraw. It no longer mentions capture or Android access permissions. The GitHub edition's consent page is unchanged.
+- In manual-upload mode, the monitoring notice now also pauses analysis and sending, and the parent is told.
+- A wrong-password lockout now starts again in full (10 minutes) after a reboot. The 6.0.4 known limit, that lockout time in the last minutes before a reboot is not counted, no longer applies.
+- Importing an Instagram export accepts only `content://` files.
+- The Google Play edition has its own privacy policy, [convoy-play-privacy-policy.md](docs/convoy-play-privacy-policy.md), and the Play listing points to it. The phone model is added to the Data safety table.
+
 ## 6.1-hotfix.2 — documented 30 November 2026 (Hong Kong)
 
 - The Google Play edition has its own package name, `app.family.convoy`. The edition on GitHub keeps `app.family.igguard`, so the two are separate apps: one cannot update the other, and both can be installed on one phone. The GitHub app is unchanged.
