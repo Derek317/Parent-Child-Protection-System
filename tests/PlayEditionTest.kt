@@ -378,6 +378,21 @@ class PlayEditionConsentTest {
         assertTrue(en.single { it.tag == "consent_child_summary" }.shown().startsWith("Before you agree\n"))
         assertEquals("I understand and agree that risk scores, the other account's name, risk labels and notices without message text are sent encrypted to my verified paired parent or legal guardian, with the protection and retention described above.", en.single { it.tag == "consent_transfer" }.shown())
     }
+    @Test fun thePlayConsentPageOutsideTheBundledTermsNeverDescribesCapture() {
+        for (language in listOf("zh", "en")) {
+            Lang.choose(ctx, language)
+            val own = page().filter { it is TextView && it.tag != "consent_document" }.joinToString(" ") { it.shown() }
+            for (word in listOf("擷取", "captures", "notification access", "通知存取", "Accessibility", "無障礙")) assertFalse("$language page shows $word", own.contains(word, ignoreCase = true))
+            assertTrue(own.contains("72"))
+        }
+    }
+    @Test fun theFullEditionConsentPageKeepsItsCaptureParagraphs() {
+        GuardEngine.captureServicesAvailable = true
+        Lang.choose(ctx, "zh")
+        val own = page().filter { it is TextView && it.tag != "consent_document" }.joinToString(" ") { it.shown() }
+        assertTrue(own.contains("子女模式會將實際擷取的 Instagram 訊息及相關資料傳至指定、已核對配對的家長／法定監護人。"))
+        assertTrue(own.contains("Android 兩項存取權限亦可另行關閉。"))
+    }
     @Test fun theFullEditionKeepsItsOwnSummaryAndBox() {
         GuardEngine.captureServicesAvailable = true
         val views = page()
