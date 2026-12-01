@@ -62,7 +62,7 @@ abstract class UploadTestBase {
     protected fun switchOff() = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), false)
     protected fun count(table: String) = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { it.moveToFirst(); it.getInt(0) } }
     protected fun outbox(): List<JSONObject> {
-        val wires = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT wire FROM outbox WHERE scope=?", arrayOf(scope)).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } } }
+        val wires = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT wire FROM outbox WHERE scope=? ORDER BY rowid", arrayOf(scope)).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } } }
         return wires.mapNotNull { GuardEngine.decryptPayload(token, it) }
     }
     protected fun heartbeats() = outbox().filter { it.optString("type") == "alert" && it.optString("reason") in setOf("heartbeat_ok", "tamper_attempt") }
