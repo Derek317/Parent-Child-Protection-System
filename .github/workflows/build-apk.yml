@@ -233,7 +233,7 @@ jobs:
           def relayConfig = new groovy.json.JsonSlurper().parse(file('relay-config.json'))
           android.defaultConfig.buildConfigField 'String', 'RELAY_BASE_URL', groovy.json.JsonOutput.toJson(relayConfig.base_url)
           android.defaultConfig.buildConfigField 'boolean', 'CAPTURE_SERVICES', '$CAPTURE_SERVICES'
-          tasks.matching { it.name == 'packageRelease' }.configureEach {
+          tasks.matching { it.name in ['packageRelease', 'bundleRelease'] }.configureEach {
               doFirst {
                   if (!relayConfig.base_url) throw new GradleException('[RELAY_CONFIG] Deploy and configure the relay before release packaging.')
               }

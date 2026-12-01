@@ -254,6 +254,10 @@ class PlayBundle(unittest.TestCase):
         self.assertNotIn('play-bundle', JOBS['release']['needs'])
         self.assertEqual(7, next(st for st in job['steps'] if 'upload-artifact' in st.get('uses', ''))['with']['retention-days'])
 
+    def test_an_empty_relay_url_fails_the_bundle_task_as_it_fails_the_apk_task(self):
+        self.assertIn("tasks.matching { it.name in ['packageRelease', 'bundleRelease'] }.configureEach {", TEXT)
+        self.assertIn('[RELAY_CONFIG] Deploy and configure the relay before release packaging.', TEXT)
+
     def test_the_play_edition_has_its_own_package_name_and_the_full_edition_keeps_its_own(self):
         self.assertIn('full) CAPTURE_SERVICES=true; APP_ID=app.family.igguard ;;', TEXT)
         self.assertIn('play) CAPTURE_SERVICES=false; APP_ID=app.family.convoy ;;', TEXT)
