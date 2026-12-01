@@ -388,9 +388,10 @@ internal object InstagramImport {
 
     fun dismiss() { last = null }
 
-    /** Starts an import of the file at [uri]. False if one is already running. */
+    /** Starts an import of the file at [uri]. False if one is already running or [uri] is not a content:// uri (recorded as IO_ERROR). */
     fun start(ctx: Context, uri: Uri): Boolean {
         val app = ctx.applicationContext
+        if (uri.scheme != "content") { synchronized(this) { if (!running) last = ImportSummary(ImportResult.IO_ERROR) }; listener?.invoke(); return false }
         synchronized(this) { if (running) return false; running = true; last = null }
         runner(Runnable {
             val summary = try {

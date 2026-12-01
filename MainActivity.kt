@@ -3650,6 +3650,7 @@ class MainActivity : Activity() {
     private fun handleSharedFile(incoming: Intent) {
         setIntent(Intent(Intent.ACTION_MAIN))
         @Suppress("DEPRECATION") val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        if (uri.scheme != "content") return
         if (!InstagramImport.allowed(this)) {
             Toast.makeText(this, L("只有子女手機選擇「手動上載」後，才能匯入檔案。 · Files can only be imported on the child phone after it chose manual upload.", "Files can only be imported on the child phone after it chose manual upload."), Toast.LENGTH_LONG).show()
             return

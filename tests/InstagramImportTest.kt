@@ -150,6 +150,19 @@ class InstagramImportTest {
             InstagramImport.running = false; InstagramImport.dismiss(); ModelImportJob.running = false; ModelImportJob.dismissResult()
         }
     }
+    @Test fun onlyContentUrisAreImportedAndAFileUriIsRefusedBeforeAnythingIsOpened() {
+        val runner = InstagramImport.runner; var scheduled = false
+        try {
+            InstagramImport.runner = { scheduled = true }
+            val own = android.net.Uri.fromFile(java.io.File(ctx.filesDir, "family_evidence.db"))
+            assertEquals("file", own.scheme)
+            assertFalse(InstagramImport.start(ctx, own))
+            assertFalse("no import thread is started for a file uri", scheduled)
+            assertFalse(InstagramImport.running); assertEquals(ImportResult.IO_ERROR, InstagramImport.last?.result)
+            InstagramImport.dismiss()
+            assertTrue(InstagramImport.start(ctx, android.net.Uri.parse("content://igguard.test/export.zip"))); assertTrue(scheduled)
+        } finally { InstagramImport.runner = runner; InstagramImport.running = false; InstagramImport.dismiss() }
+    }
     @Test fun htmlAndJsonImportsStoreTheSameMessagesOldestFirstUnderTheSameConversation() {
         activate(ScoresMethod.UPLOAD); GuardEngine.setChildSelfHandle(ctx, teen)
         val a = import(html(chat).toByteArray(), "message_1.html")

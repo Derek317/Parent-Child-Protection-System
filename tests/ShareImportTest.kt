@@ -74,6 +74,16 @@ class ShareImportTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    @Test fun aSharedFileUriIsNeverOfferedForImport() {
+        allowManualUpload()
+        val c = launch()
+        try {
+            val before = ShadowDialog.getLatestDialog()
+            deliver(c.get(), share(Uri.fromFile(java.io.File(ctx.filesDir, "family_evidence.db"))))
+            assertSame("no import sheet opens for a file uri", before, ShadowDialog.getLatestDialog())
+            assertTrue(started.isEmpty()); assertNull(InstagramImport.last)
+        } finally { c.pause().stop().destroy() }
+    }
     @Test fun aSharedFileIsImportedOnlyAfterTheTeenConfirms() {
         allowManualUpload()
         val c = launch()
