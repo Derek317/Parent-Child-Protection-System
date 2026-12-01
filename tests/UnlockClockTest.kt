@@ -100,17 +100,17 @@ class UnlockClockTest {
         wall-=6*60*minute;mono+=5*minute
         assertTrue(GuardEngine.checkPasswordLockoutRemainingSec(ctx)in 290..300)
         boot="8";mono=2_000L
-        assertTrue("a reboot resumes the lockout, never ends it",GuardEngine.checkPasswordLockoutRemainingSec(ctx)in 290..300)
+        assertTrue("a reboot restarts the lockout in full",GuardEngine.checkPasswordLockoutRemainingSec(ctx)>=590)
         mono+=11*minute
         assertEquals(0L,GuardEngine.checkPasswordLockoutRemainingSec(ctx))
     }
-    @Test fun lockoutResumesFromItsObservedRemainingTimeAfterReboot() {
+    @Test fun lockoutRestartsInFullAfterReboot() {
         repeat(5){GuardEngine.recordPasswordAttempt(ctx,false)}
         mono+=100_000L
         assertEquals(500L,GuardEngine.checkPasswordLockoutRemainingSec(ctx))
         boot="8";mono=2_000L;wall+=3*60*minute
-        assertEquals(500L,GuardEngine.checkPasswordLockoutRemainingSec(ctx))
-        mono+=499_000L
+        assertEquals(600L,GuardEngine.checkPasswordLockoutRemainingSec(ctx))
+        mono+=599_000L
         assertEquals(1L,GuardEngine.checkPasswordLockoutRemainingSec(ctx))
         mono+=1_000L
         assertEquals(0L,GuardEngine.checkPasswordLockoutRemainingSec(ctx))
