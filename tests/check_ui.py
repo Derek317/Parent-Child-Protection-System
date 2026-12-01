@@ -42,7 +42,7 @@ class Checks(unittest.TestCase):
       self.fail(f'{source.name}:{number} states relay retention that the relay does not implement: {clause[:60]}')
  def test_user_facing_documents_have_no_branch_or_draft_language(self):
   root=Path(__file__).resolve().parents[1]
-  names=['README.md','docs/ig-guard-terms-of-service.md','docs/ig-guard-privacy-policy.md','docs/ig-guard-data-deletion.md','docs/local-storage-security.md','docs/releases/5.0.md','docs/releases/5.1.md','docs/releases/5.2.md','docs/releases/6.0.md']
+  names=['README.md','docs/ig-guard-terms-of-service.md','docs/ig-guard-privacy-policy.md','docs/ig-guard-data-deletion.md','docs/local-storage-security.md','docs/releases/5.0.md','docs/releases/5.1.md','docs/releases/5.2.md','docs/releases/6.0.md','docs/convoy-play-privacy-policy.md']
   banned=['本分支','on this branch','source draft','來源草稿','security/hardening-2026-11-17','not an announcement of a published APK','Local commits do not']
   for name in names:
    text=(root/name).read_text()
@@ -52,9 +52,13 @@ class Checks(unittest.TestCase):
   self.assertIn('Terms revision: '+revision,(root/'docs/ig-guard-terms-of-service.md').read_text())
   for name in names[2:4]+names[5:]:
    self.assertNotIn('2026-11-18-v2',(root/name).read_text(),name)
+ def test_play_privacy_policy_never_describes_the_github_edition(self):
+  text=(Path(__file__).resolve().parents[1]/'docs/convoy-play-privacy-policy.md').read_text()
+  for word in ['GitHub','igguard']:self.assertNotIn(word.lower(),text.lower(),word)
+  self.assertIn('does not read',text)
  def test_documents_match_receipt_time_retention_and_key_fallback(self):
   root=Path(__file__).resolve().parents[1]
-  names=['README.md','docs/ig-guard-terms-of-service.md','docs/ig-guard-privacy-policy.md','docs/local-storage-security.md','docs/releases/5.0.md','CHANGELOG.md','docs/releases/5.1.md','docs/releases/5.2.md','docs/releases/6.0.md']
+  names=['README.md','docs/ig-guard-terms-of-service.md','docs/ig-guard-privacy-policy.md','docs/local-storage-security.md','docs/releases/5.0.md','CHANGELOG.md','docs/releases/5.1.md','docs/releases/5.2.md','docs/releases/6.0.md','docs/convoy-play-privacy-policy.md']
   for name in names:
    text=(root/name).read_text()
    for phrase in ['based on record time','按記錄時間','from record time','measured from record time']:self.assertNotIn(phrase,text,f'{name}: {phrase}')

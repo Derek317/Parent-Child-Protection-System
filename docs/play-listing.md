@@ -71,7 +71,7 @@ Limits you should know
 | Question | Answer |
 |---|---|
 | Does the app collect or share user data? | Yes |
-| Data collected from the teen's phone and sent off the device | Risk scores, the other account's name in each chat, risk labels, times, app status (paused, withdrawn), heartbeat. Sent to the paired parent phone only, end-to-end encrypted |
+| Data collected from the teen's phone and sent off the device | Risk scores, the other account's name in each chat, risk labels, times, app status (paused, withdrawn), heartbeat, phone model (sent at pairing, in the heartbeat and in the test alert). Sent to the paired parent phone only, end-to-end encrypted |
 | Messages | Processed on the device only; not sent off the device in this edition |
 | Is data encrypted in transit? | Yes |
 | Can users request deletion? | Yes: withdraw in the app, "Delete all evidence for this family" on the parent phone, or the contact address in the privacy policy |
@@ -82,7 +82,7 @@ Limits you should know
 
 - Target age groups: 13-15, 16-17, 18 and over. Not for children under 13 (Instagram's minimum age is 13).
 - Ads: none. In-app purchases: none.
-- Privacy policy URL: the published `docs/ig-guard-privacy-policy.md`.
+- Privacy policy URL: the published `docs/convoy-play-privacy-policy.md`.
 
 ## Before the first upload
 
