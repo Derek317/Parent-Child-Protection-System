@@ -214,7 +214,7 @@ object GuardEngine {
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return false
         return manager.areNotificationsEnabled() && manager.getNotificationChannel("child_disclosure")?.importance != NotificationManager.IMPORTANCE_NONE
     }
-    fun capturePausedByNotice(ctx: Context): Boolean = collectionAllowed(ctx) && !RiskLocal.uploadOnly(ctx) && !monitoringNoticeAllowed(ctx)
+    fun capturePausedByNotice(ctx: Context): Boolean = collectionAllowed(ctx) && !monitoringNoticeAllowed(ctx)
     fun transferAllowed(ctx: Context): Boolean = AppConsent.hasAccepted(ctx) && (getRole(ctx) != "child" || collectionAllowed(ctx))
     /**
      * The child may always stop collection. With [noticeWaitMs] > 0 (UI path, background thread) one content-free
@@ -475,7 +475,7 @@ object GuardEngine {
         val notifOn = isNotificationListenerEnabledStatic(ctx)
         val accOn = isAccessibilityEnabledStatic(ctx)
 
-        val statusSummary = "裝置 ${Build.MODEL} Convoy 運作中（通知讀取：${if (notifOn) "已開啟" else "已關閉"} · 畫面保護：${if (accOn) "已開啟" else "選用"}）· 下次回報約 ${nextMins} 分鐘後（時間隨機）" + (if (capturePausedByNotice(ctx)) NOTICE_OFF_MARK else "") + if (RiskLocal.captureHeld(ctx)) CAPTURE_HELD_MARK else ""
+        val statusSummary = "裝置 ${Build.MODEL} Convoy 運作中（通知讀取：${if (notifOn) "已開啟" else "已關閉"} · 畫面保護：${if (accOn) "已開啟" else "選用"}）· 下次回報約 ${nextMins} 分鐘後（時間隨機）" + (if (capturePausedByNotice(ctx)) noticeOffMark(ctx) else "") + if (RiskLocal.captureHeld(ctx)) CAPTURE_HELD_MARK else ""
         // Under manual upload the teen may switch notification access off, which is then no tampering. A held capture is not that: access is expected to stay on.
         val reason = if (notifOn || !captureServicesAvailable || RiskLocal.uploadMethodOn(ctx)) "heartbeat_ok" else "tamper_attempt"
 
@@ -493,6 +493,7 @@ object GuardEngine {
             eventId = eventId
         )
         RiskLocal.dailyReport(ctx)
+        try { RiskScoringSchedule.sync(ctx) } catch (_: RuntimeException) { android.util.Log.w("IGGuard", "Risk scoring could not be scheduled") }
     }
 
     /** Child: the heartbeat [heartbeatId]'s three delivery fields. Heartbeats are not counted: their ids are remembered (only while
@@ -530,6 +531,9 @@ object GuardEngine {
     /** Ends the child's heartbeat summary while its capture is held (content-free). An older parent just shows it as text. */
     const val NOTICE_OFF_MARK = " · 監察提示通知已關閉，擷取已暫停"
     val NOTICE_OFF_STATUS get() = if (!captureServicesAvailable) L("未允許通知：監察通知無法顯示 · Notifications not allowed: the monitoring notice cannot show", "Notifications not allowed: the monitoring notice cannot show") else L("擷取已暫停：未允許通知 · Capture paused: notifications not allowed", "Capture paused: notifications are not allowed")
+    const val NOTICE_OFF_UPLOAD_MARK = " · 監察提示通知已關閉，分析及傳送已暫停"
+    fun noticeOffMark(ctx: Context) = if (RiskLocal.uploadOnly(ctx) || !captureServicesAvailable) NOTICE_OFF_UPLOAD_MARK else NOTICE_OFF_MARK
+    fun noticeOffStatus(ctx: Context) = if (RiskLocal.uploadOnly(ctx)) L("監察提示通知已關閉，分析及傳送已暫停 · The monitoring notice is off, so analysis and sending are paused", "The monitoring notice is off, so analysis and sending are paused") else NOTICE_OFF_STATUS
     const val CAPTURE_HELD_MARK = " | 擷取已暫停 (capture held)"
 
     fun getLastChildHeartbeatInfo(ctx: Context): String {
@@ -5029,7 +5033,7 @@ class MainActivity : Activity() {
         val screen = GuardEngine.isAccessibilityEnabledStatic(this)
         if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("bell-simple", L("Instagram 通知", "Instagram notifications"), if (notification) { if (GuardEngine.cpNotifConnected) L("已授權 · 已連接", "Allowed · connected") else L("已授權 · 等待連接", "Allowed · waiting to connect") } else L("未開啟。讀取 IG 通知並加密傳送警報。", "Not on. Reads Instagram notifications and sends alerts encrypted."), t) { openDirectNotificationToggle() })
         if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("shield-check", L("進階畫面保護", "Advanced screen protection"), if (screen) { if (GuardEngine.cpAccConnected) L("已授權 · 已連接", "Allowed · connected") else L("已授權 · 等待連接", "Allowed · waiting to connect") } else L("未開啟。讀取已顯示的 DM，辨識高危對話。", "Not on. Reads DMs shown on the screen to spot high-risk conversations."), t) { openAccessibilityToggle() })
-        rootContainer.addView(row("info", L("監察狀態通知", "Monitoring status notice"), if (GuardEngine.capturePausedByNotice(this)) GuardEngine.NOTICE_OFF_STATUS else L("持續顯示子女保護模式，與通知讀取是不同權限。", "Always shows child protection mode. This is a different permission from notification access."), t) { requestAppNotifications() })
+        rootContainer.addView(row("info", L("監察狀態通知", "Monitoring status notice"), if (GuardEngine.capturePausedByNotice(this)) GuardEngine.noticeOffStatus(this) else L("持續顯示子女保護模式，與通知讀取是不同權限。", "Always shows child protection mode. This is a different permission from notification access."), t) { requestAppNotifications() })
         if (GuardEngine.captureServicesAvailable && (!notification || !screen) && Build.VERSION.SDK_INT >= 33) {
             val card = makeCard(t, true)
             card.addView(label(L("設定開關變灰了？", "Is the setting switch greyed out?"), 16f, t.textPrimary, true, bottomPad = 8))
@@ -5631,7 +5635,7 @@ class MainActivity : Activity() {
                 addView(label(AppConsent.reviewText(this@MainActivity), 14f, t.textPrimary).apply { setTextIsSelectable(true) })
             }
         }.apply { tag = "terms_review" })
-        rootContainer.addView(row("bell-simple", if (GuardEngine.isParentMode(this)) L("家長警報通知", "Parent alert notifications") else L("監察狀態通知", "Monitoring status notice"), if (!GuardEngine.isParentMode(this) && GuardEngine.capturePausedByNotice(this)) GuardEngine.NOTICE_OFF_STATUS else L("管理系統通知的顯示方式", "Manage how system notifications appear"), t) { requestAppNotifications() })
+        rootContainer.addView(row("bell-simple", if (GuardEngine.isParentMode(this)) L("家長警報通知", "Parent alert notifications") else L("監察狀態通知", "Monitoring status notice"), if (!GuardEngine.isParentMode(this) && GuardEngine.capturePausedByNotice(this)) GuardEngine.noticeOffStatus(this) else L("管理系統通知的顯示方式", "Manage how system notifications appear"), t) { requestAppNotifications() })
         rootContainer.addView(row("shield", L("權限與相容性", "Permissions and compatibility"), L("了解 Android 授權及銀行 App 提醒", "Learn about Android permissions and banking app warnings"), t) {
             showSheet(L("清楚了解，每一份授權。", "Understand every permission clearly.")) { dialog ->
                 addView(label(L("通知存取、無障礙服務及系統通知是不同權限，正式授權由 Android 處理。\n\n子女模式會讀取 Instagram 通知及已顯示的 DM；未送出草稿不會讀取。已確認的擴展模式按子女的選項包含已送出的傳出訊息及信任對象的一般脈絡。", "Notification access, the accessibility service and system notifications are different permissions, and Android handles the actual permission.\n\nChild mode reads Instagram notifications and DMs shown on the screen; unsent drafts are not read. In the confirmed extended mode, sent outgoing messages and general context from trusted contacts are included, depending on the child's options. ") + (if (scoresContentFree()) ScoresChildCopy.MODE_PERMISSIONS_CLAUSE else L("記錄會加密傳至配對家長；新封存預設 30 天，待傳記錄最多 72 小時。", "Records are sent encrypted to the paired parent; new archives are kept for 30 days by default, and queued records for up to 72 hours.")) + L("可在「你的擷取範圍」停止新擷取與待傳送及捨棄佇列；已送達副本須另行刪除。本 App 未獲 Meta 授權，也未整合官方資料轉移機制。銀行 App 或 Play Protect 仍可能提示風險，允許受限設定不代表這些服務已認可本 App。家長模式不啟用子女監察服務。\n\n若遇到封鎖，請保留完整警告及版本資料，交由開發者向 Google 提交審查。", " You can stop new capture and queued sending, and discard the queue, under “Your capture scope”. Copies that already arrived must be deleted separately. This app is not authorized by Meta and does not use any official data-transfer mechanism. Banking apps or Play Protect may still show a warning, and allowing restricted settings does not mean those services have accepted this app. Parent mode does not turn on the child monitoring service.\n\nIf it gets blocked, keep the full warning and the version details and give them to the developer to send to Google for review."), 14f, t.textSecondary, bottomPad = 18))

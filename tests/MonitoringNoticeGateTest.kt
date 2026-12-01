@@ -58,27 +58,74 @@ class MonitoringNoticeGateTest : UploadTestBase() {
         assertEquals(2, heartbeats().size)
         assertTrue(heartbeats().any { it.getString("text").contains(GuardEngine.NOTICE_OFF_MARK) })
     }
-    @Test fun manualUploadHeartbeatDoesNotSayCaptureIsPaused() {
+    @Test fun manualUploadHeartbeatTellsTheParentAnalysisAndSendingArePaused() {
         activate(ScoresMethod.UPLOAD); shadowOf(nm).setNotificationsEnabled(false)
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
-        assertFalse(heartbeats().single().getString("text").contains(GuardEngine.NOTICE_OFF_MARK))
+        val text = heartbeats().single().getString("text")
+        assertTrue(text.contains(GuardEngine.NOTICE_OFF_UPLOAD_MARK)); assertFalse(text.contains("擷取"))
+    }
+    private val noExport = "{ broken".toByteArray()
+    private fun importNow() = InstagramImport.run(ctx, java.io.ByteArrayInputStream(noExport), "message_1.json").result
+    private fun pending() = ctx.getSystemService(android.app.job.JobScheduler::class.java).getPendingJob(RiskScoringSchedule.PRIMARY_ID)
+    private fun scoreReports() = outbox().filter { it.optBoolean("relay_control") }.map { it.getJSONObject("envelope") }.filter { it.optString("type") == "scores_mode_report" }
+    @Test fun manualUploadPausesImportScoringAndSendingWhileTheNoticeIsOffAndResumesByItself() {
+        activate(ScoresMethod.UPLOAD)
+        val now = System.currentTimeMillis()
+        FamilyEvidence(ctx).use { db ->
+            assertTrue(db.storeRiskMessage(scope, "m1", "k", "friend", "incoming", "x", now, now, 0, now))
+            val (thread, seq) = db.riskDueThreads(scope).single()
+            assertTrue(db.saveRiskResult(scope, thread, seq, 0.9, null, now, emptySet()))
+        }
+        RiskScoringSchedule.sync(ctx); assertNotNull(pending())
+        assertNotEquals(ImportResult.NOT_ALLOWED, importNow())
+        shadowOf(nm).setNotificationsEnabled(false)
+        assertFalse(RiskLocal.active(ctx)); assertFalse(InstagramImport.allowed(ctx))
+        assertEquals(ImportResult.NOT_ALLOWED, importNow())
+        assertTrue(RiskReporter.send(ctx))
+        assertTrue(scoreReports().last().getJSONArray("conversations").length() == 0)
+        assertFalse(scoreReports().last().getJSONObject("state").getBoolean("active"))
+        assertEquals(RiskBatch.Outcome.INACTIVE, RiskBatch.run(ctx, { error("no scorer") }, { false }).outcome)
+        GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
+        assertNull(pending())
+        assertTrue(heartbeats().last().getString("text").contains(GuardEngine.NOTICE_OFF_UPLOAD_MARK))
+        shadowOf(nm).setNotificationsEnabled(true)
+        GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
+        assertNotNull(pending()); assertTrue(InstagramImport.allowed(ctx))
+        assertNotEquals(ImportResult.NOT_ALLOWED, importNow())
+        assertFalse(heartbeats().last().getString("text").contains(GuardEngine.NOTICE_OFF_UPLOAD_MARK))
+    }
+    @Test fun aBlockedNoticeChannelPausesManualUploadToo() {
+        activate(ScoresMethod.UPLOAD)
+        nm.createNotificationChannel(NotificationChannel("child_disclosure", "x", NotificationManager.IMPORTANCE_NONE))
+        assertEquals(ImportResult.NOT_ALLOWED, importNow())
+    }
+    @Test fun pausingResumingAndWithdrawingStillWorkWhileTheNoticeIsOff() {
+        activate(ScoresMethod.UPLOAD); shadowOf(nm).setNotificationsEnabled(false)
+        assertTrue(RiskLocal.pause(ctx)); assertTrue(RiskLocal.paused(ctx))
+        assertTrue(RiskLocal.resume(ctx)); assertFalse(RiskLocal.paused(ctx))
+        assertTrue(RiskLocal.withdraw(ctx)); assertEquals("withdrawn", RiskLocal.consentState(ctx))
+    }
+    @Test fun stoppingCollectionStillWorksWhileTheNoticeIsOff() {
+        activate(ScoresMethod.UPLOAD); shadowOf(nm).setNotificationsEnabled(false)
+        GuardEngine.withdrawCollection(ctx)
+        assertFalse(GuardEngine.collectionAllowed(ctx))
     }
     private fun permissionTexts(page: String = "permissions"): List<String> {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
         try { UiSupport.nav(c.get(), page); return UiSupport.texts(UiSupport.current(c.get())) } finally { c.pause().stop().destroy() }
     }
-    @Test fun theNoticeRowTellsTheChildCaptureIsPaused() {
-        assertFalse(permissionTexts().contains(GuardEngine.NOTICE_OFF_STATUS))
+    private fun checkNoticeRow(page: String) {
+        assertFalse(permissionTexts(page).contains(GuardEngine.NOTICE_OFF_STATUS))
         shadowOf(nm).setNotificationsEnabled(false)
-        assertTrue(permissionTexts().contains(GuardEngine.NOTICE_OFF_STATUS))
+        assertTrue(permissionTexts(page).contains(GuardEngine.NOTICE_OFF_STATUS))
+        shadowOf(nm).setNotificationsEnabled(true)
         activate(ScoresMethod.UPLOAD)
-        assertFalse(permissionTexts().contains(GuardEngine.NOTICE_OFF_STATUS))
-    }
-    @Test fun theSettingsNoticeRowTellsTheChildCaptureIsPaused() {
-        assertFalse(permissionTexts("settings").contains(GuardEngine.NOTICE_OFF_STATUS))
+        assertFalse(permissionTexts(page).any { it.contains("分析及傳送已暫停") })
         shadowOf(nm).setNotificationsEnabled(false)
-        assertTrue(permissionTexts("settings").contains(GuardEngine.NOTICE_OFF_STATUS))
-        activate(ScoresMethod.UPLOAD)
-        assertFalse(permissionTexts("settings").contains(GuardEngine.NOTICE_OFF_STATUS))
+        val shown = permissionTexts(page)
+        assertFalse(shown.contains(GuardEngine.NOTICE_OFF_STATUS))
+        assertTrue(shown.contains(GuardEngine.noticeOffStatus(ctx))); assertFalse(shown.any { it.contains("擷取已暫停") })
     }
+    @Test fun theNoticeRowTellsTheChildCaptureIsPaused() = checkNoticeRow("permissions")
+    @Test fun theSettingsNoticeRowTellsTheChildCaptureIsPaused() = checkNoticeRow("settings")
 }

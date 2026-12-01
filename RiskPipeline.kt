@@ -336,7 +336,7 @@ internal object RiskLocal {
     fun contentFree(ctx: Context): Boolean = AppConsent.hasAccepted(ctx) && GuardEngine.isChildMode(ctx) && policyEnabled(ctx) && receiptPrefs(ctx).contains("receipt")
 
     fun active(ctx: Context): Boolean =
-        AppConsent.hasAccepted(ctx) && GuardEngine.isChildMode(ctx) && GuardEngine.collectionAllowed(ctx) &&
+        AppConsent.hasAccepted(ctx) && GuardEngine.isChildMode(ctx) && GuardEngine.collectionAllowed(ctx) && GuardEngine.monitoringNoticeAllowed(ctx) &&
             // Manual upload reads nothing from Instagram, so the confirmed two-way capture scope does not apply to it.
             (GuardEngine.fullCaptureEnabled(ctx) || agreedMethod(ctx) == ScoresMethod.UPLOAD) && policyEnabled(ctx) && consentState(ctx) == "accepted" && !paused(ctx) && RiskModelStore.state(ctx) == RiskModelState.INSTALLED
 
@@ -881,7 +881,7 @@ internal object RiskReporter {
             val replacing = RiskLocal.consentState(app) == "accepted" && db.riskReportRows(scope, now).isNotEmpty()
             val discarded = (replacing && purgeQueued(app, scope, db)) || prefs(app).getBoolean(RiskLocal.REPORT_DUE, false)
             if (discarded) db.resetRiskSent(scope)
-            val merged = if (RiskLocal.consentState(app) == "accepted") merge(db.riskReportRows(scope, now)).filter { it.changed } else emptyList()
+            val merged = if (RiskLocal.consentState(app) == "accepted" && GuardEngine.monitoringNoticeAllowed(app)) merge(db.riskReportRows(scope, now)).filter { it.changed } else emptyList()
             val unknown = db.riskUnknownCount(scope, now)
             reached = merged.any { attention(it.row.score) && it.members.none { m -> m.thread in told } }
             for (chunk in merged.chunked(RiskLimits.MAX_REPORT_ROWS).ifEmpty { listOf(emptyList()) }) {
