@@ -6,6 +6,12 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.internal.ws.RealWebSocket
+import okhttp3.internal.ws.WebSocketReader
+import okio.Buffer
+import okio.ForwardingSource
+import okio.Source
+import okio.buffer
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -32,10 +38,38 @@ object CloudRelay {
     /** Room deletions (up to 15 s each) run here, one at a time in call order, so they never hold up sending and receiving. */
     private val retirer=Executors.newSingleThreadExecutor{task->Thread(task,"ig-guard-relay-retire").apply{isDaemon=true}}
     private val client=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).readTimeout(0,TimeUnit.SECONDS)
-        .pingInterval(60,TimeUnit.SECONDS).build()
+        .pingInterval(60,TimeUnit.SECONDS)
+        // OkHttp always offers compression: neither offered nor accepted here, so a small transfer cannot unpack into a very large one.
+        .addInterceptor{chain->
+            fun plain(headers:okhttp3.Headers)=headers.newBuilder().removeAll("Sec-WebSocket-Extensions").build()
+            chain.proceed(chain.request().let{it.newBuilder().headers(plain(it.headers)).build()}).let{it.newBuilder().headers(plain(it.headers)).build()}
+        }.build()
+    /** The relay sends at most 8,192 bytes per message; this many without a complete message end the connection. */
+    internal const val INCOMING_LIMIT=65_536L
+    /** Counts what arrives since the last complete message, before any of it is assembled. */
+    internal class IncomingLimit(source:Source):ForwardingSource(source) {
+        private var count=0L
+        fun messageDone(){count=0L}
+        override fun read(sink:Buffer,byteCount:Long):Long = super.read(sink,byteCount).also {
+            if(it>0)count+=it
+            if(count>INCOMING_LIMIT)throw java.io.IOException("The relay sent more than a message may hold")
+        }
+    }
+    /** OkHttp has no setting for this, so its reader is replaced before it reads the first frame (onOpen runs on the reading thread).
+     *  The library is pinned by checksum; RelayConnectionTest fails if an update changes these two fields. */
+    internal fun limitIncoming(ws:WebSocket):IncomingLimit {
+        fun field(name:String)=RealWebSocket::class.java.getDeclaredField(name).apply{isAccessible=true}
+        val limit=IncomingLimit((field("streams").get(ws) as RealWebSocket.Streams).source)
+        field("reader").set(ws,WebSocketReader(true,limit.buffer(),ws as RealWebSocket,false,false))
+        return limit
+    }
     private var active:Connection?=null
     private var oldRoute:Connection?=null
     @Volatile private var parentAlert:((JSONObject)->Unit)?=null
+    /** When the parent last came online and unconfirmed alerts were made due at once (monotonic). */
+    private var hurriedNano:Long?=null
+    /** First wait before a command dated ahead of this phone's clock is fetched again; doubled each time up to 5 minutes. */
+    @Volatile internal var EARLY_COMMAND_RETRY_MS=5_000L
 
     /** Parent-authorized erasure uses the old room proof; it carries no replacement pairing secrets. */
     fun retireRoom(ctx:Context, endpoint:String = this.endpoint, onComplete:(Boolean,String)->Unit) =
@@ -79,6 +113,8 @@ object CloudRelay {
         require(session.first!="unconfigured")
         if(token!=session.second)require(session.first=="parent")
         val temporary=token!=session.second
+        // Whoever opens the parent's connection, an alert that arrives on it is shown.
+        if(parentAlert==null)parentAlert=ParentAlertService.alerts(ctx)
         val old=if(temporary)oldRoute else active
         if(old!=null && old.usable && old.origin==session && old.token==token)return old
         old?.close()
@@ -168,6 +204,9 @@ object CloudRelay {
         private var failures=0
         private var readyAt=0L
         private var lastPublish=0L
+        private var lockedTries=0
+        private var early:ScheduledFuture<*>?=null
+        private var earlyTries=0
         private data class Pending(val json:JSONObject,val callback:(PublishResult)->Unit,var sent:Boolean=false,var timeout:ScheduledFuture<*>?=null,var written:Boolean=false)
         private val pending=linkedMapOf<String,Pending>()
         private fun current():Boolean {
@@ -194,7 +233,7 @@ object CloudRelay {
         private val parentFamily=route==null && !temporary && origin.first=="parent"
         private fun stop() {
             if(parentFamily)GuardEngine.parentRelayReady(false)
-            closed=true;ready=false;reconnect?.cancel(false);flush?.cancel(false)
+            closed=true;ready=false;reconnect?.cancel(false);flush?.cancel(false);early?.cancel(false)
             socket?.close(1000,"Session ended");socket=null
             finishAll(L("原連線已停止；加密記錄仍由本機佇列保管", "The previous connection stopped; encrypted records are still held in this phone's queue"))
         }
@@ -222,7 +261,13 @@ object CloudRelay {
                 // Only a child that proves its own key (v2) can be told apart: 409 = its parent has not registered the key yet.
                 val keyedChild=route==null && origin.first=="child" && GuardEngine.childKeyAlias(ctx)!=null
                 socket=client.newWebSocket(request,object:WebSocketListener(){
+                    private var limit:IncomingLimit?=null
+                    override fun onOpen(ws:WebSocket,response:Response){
+                        limit=limitIncoming(ws)
+                        response.headers.getDate("Date")?.let{GuardEngine.relayTimeSeen(it.time)}
+                    }
                     override fun onMessage(ws:WebSocket,text:String) {
+                        limit?.messageDone()
                         if(parentFamily)GuardEngine.parentFrameArrived()
                         executor.execute{try{incoming(ws,text)}finally{if(parentFamily)GuardEngine.parentFrameHandled()}}
                     }
@@ -232,7 +277,7 @@ object CloudRelay {
                         if(socket!==ws){response?.close();return@execute}
                         val code=response?.code
                         val delay=if(code in listOf(401,403))300_000L else response?.header("Retry-After")?.toLongOrNull()?.times(1000)
-                        val clockOff=code==401 && response?.headers?.getDate("Date")?.let{GuardEngine.noteRelayClock(ctx,it.time)}==true
+                        val clockOff=code==401 && response?.headers?.getDate("Date")?.let{GuardEngine.relayTimeSeen(it.time);GuardEngine.noteRelayClock(ctx,it.time)}==true
                         when {
                             clockOff -> fail(L("手機時間與中繼相差超過 2 分鐘 · 請檢查手機的日期和時間 · 已按中繼時間重試", "Phone time differs from the relay by more than 2 minutes · Check the phone's date and time · Retried using the relay's time"),5_000L,exact=true)
                             staleTime && route==null -> fail(L("中繼表示手機時間不正確 · 請檢查手機的日期和時間", "The relay says the phone's time is wrong · Check the phone's date and time"),delay)
@@ -281,7 +326,10 @@ object CloudRelay {
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
                 val eligible=route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
-                    catch(_:Exception){fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
+                    // Another part of the app holds the store for a moment: ask again shortly instead of dropping the connection.
+                    catch(error:Exception){if(error is android.database.sqlite.SQLiteDatabaseLockedException && lockedTries++<2){flush?.cancel(false);flush=executor.schedule({sendNext()},1,TimeUnit.SECONDS);return}
+                        fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
+                lockedTries=0
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)
                     item.callback(PublishResult(false,L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent.")))
@@ -294,6 +342,19 @@ object CloudRelay {
                 if(pending.values.any{!it.sent})flush=executor.schedule({sendNext()},100,TimeUnit.MILLISECONDS)
                 return
             }
+        }
+        /** A stored command dated ahead of this phone's clock stays at the relay and the connection stays up. A new login fetches it again
+         *  (the relay gives each record once per connection), never while a send is waiting for its answer. */
+        private fun fetchEarlyAgain() {
+            if(early?.isDone==false)return
+            val waiting=socket
+            fun again(delay:Long) { early=executor.schedule({
+                if(socket===waiting && current()) {
+                    if(pending.isNotEmpty())again(1_000L)
+                    else {socket=null;ready=false;waiting?.close(1000,"");open()}
+                }
+            },delay,TimeUnit.MILLISECONDS) }
+            again(min(300_000L,EARLY_COMMAND_RETRY_MS shl earlyTries));earlyTries=(earlyTries+1).coerceAtMost(6)
         }
         private fun incoming(ws:WebSocket,text:String) {
             if(socket!==ws || !current())return
@@ -338,12 +399,20 @@ object CloudRelay {
                         val outer=JSONObject().put("event","message").put("id",message.getString("delivery_id")).put("message",message.getString("wire"))
                         val result=GuardEngine.processIncomingRelayLine(ctx,outer.toString(),origin.first,parentAlert,token,origin.third)
                         if(result==RelayConsumption.RETRY){fail(L("本機尚未完成儲存 · 中繼記錄保留並重試", "This phone has not finished saving · The relay record is kept and will be retried"));return}
-                        if(result==RelayConsumption.CLOCK_BEHIND){fail(L("家長指令的時間比此手機快超過 2 分鐘 · 請檢查手機的日期和時間 · 指令保留在中繼，稍後重試", "The parent's command time is more than 2 minutes ahead of this phone · Check the phone's date and time · The command stays on the relay and will be retried later"));return}
+                        if(result==RelayConsumption.CLOCK_BEHIND){state(L("家長指令的時間比此手機快超過 2 分鐘 · 請檢查手機的日期和時間 · 指令保留在中繼，稍後重試", "The parent's command time is more than 2 minutes ahead of this phone · Check the phone's date and time · The command stays on the relay and will be retried later"));fetchEarlyAgain();return}
                         // A committed rotation/reset may change the current session; consume on THIS old socket first.
                         if(message.getBoolean("buffered"))ws.send(JSONObject().put("type","consume").put("id",message.getString("id")).put("digest",message.getString("digest")).toString())
                         if(!current())stop()
                     }
-                    "peer" -> if(message.optBoolean("online")){ws.send("{\"type\":\"replay\"}");if(route==null)GuardEngine.retryPendingAlerts(ctx)}
+                    "peer" -> if(message.optBoolean("online")){
+                        ws.send("{\"type\":\"replay\"}")
+                        if(route==null) {
+                            // What was sent into a connection that had already died is not at the relay: do not wait up to an hour to send it again.
+                            val now=System.nanoTime()
+                            if(origin.first=="child" && hurriedNano?.let{now-it<60_000_000_000L}!=true){hurriedNano=now;FamilyEvidence(ctx).use{it.hurryUnconfirmed(GuardEngine.getChannelTopicForToken(token))}}
+                            GuardEngine.retryPendingAlerts(ctx)
+                        }
+                    }
                     "retired" -> if(route!=null){stop();route.onRefused(410)} else fail(ROOM_RETIRED,DAY_MS)
                     "error" -> {
                         val code=message.optString("code").takeIf{it.matches(Regex("[a-z_]{1,40}"))}?:"relay_unavailable"
@@ -368,7 +437,9 @@ object CloudRelay {
                         fail(L("中繼暫緩：$code · 記錄保留，稍後重試", "Relay holding off: $code · Records kept, will retry later"),delay)
                     }
                 }
-            } catch(_:Exception){fail(L("中繼資料未能驗證 · 加密記錄保留", "Relay data could not be verified · Encrypted records are kept"))}
+            } catch(error:Throwable){
+                if(error !is Exception && error !is StackOverflowError)throw error
+                fail(L("中繼資料未能驗證 · 加密記錄保留", "Relay data could not be verified · Encrypted records are kept"))}
         }
     }
 }

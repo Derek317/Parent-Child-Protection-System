@@ -308,6 +308,7 @@ object GuardEngine {
     private const val PAIRING_FAILED = "child_pairing_failed"
     private const val CHILD_RECORD_STATE = "child_record_state_json"
     private const val TAMPER_NOTICE_MS = "child_tamper_notice_ms"
+    private const val DATE_NOTICE_MS = "child_date_notice_ms"
     private const val QUIET_DROPS = "child_quiet_drops"
     // Parent: the event id of a signed remote reset queued for a pinned child, and the mark set once the relay holds it.
     private const val REMOTE_RESET_EVENT = "child_remote_reset_event"
@@ -320,7 +321,7 @@ object GuardEngine {
     private const val HELD_FAMILIES = "held_families_json"
     /** Parent: the last pairing did not complete and the previous child phone was kept (overview note until "Got it" or the next Accept). */
     private const val PAIRING_RESTORED = "child_pairing_restored"
-    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
+    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, DATE_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -538,6 +539,7 @@ object GuardEngine {
             val (waiting, oldest) = db.receiptWaiting(scope, stillQueued + heartbeatId)
             val since = listOfNotNull(oldest, RiskReporter.unconfirmedSince(ctx, scope, db)).minOrNull()
             DeliveryHealth.fields(waiting, since, prefs(ctx).getLong(DeliveryHealth.EXPIRED_AT_MS, 0L) > 0L, now)
+                .put(DeliveryHealth.RECEIPT_FIELD, DeliveryHealth.receiptField(prefs(ctx).getLong(DeliveryHealth.RECEIPT_AT_MS, 0L)))
         }
     }
     /** Child, on a parent receipt for [eventId]: a counted record queued after the last unreceipted expiry clears the sticky bit. */
@@ -551,19 +553,33 @@ object GuardEngine {
     private const val HEARTBEAT_SENDER = "子女手機定時回報"
     private const val CHILD_REPORT_TEXT = "parent_child_report_text"
     private const val CHILD_REPORT_MS = "parent_child_report_ms"
-    /** [report]: the child's own status report. Only that carries the pause marks, kept with its own time: a test or pairing record dated a moment later must not hide them. */
-    fun recordChildHeartbeatOnParent(ctx: Context, summary: String, sentAt: Long, report: Boolean = true) {
+    /** A report is missing this long after the last one (they come 30 to 95 minutes apart). */
+    private const val REPORT_MISSING_MS = 100 * 60_000L
+    /** Two clocks this close count as equal when a report is dated ahead. */
+    private const val CLOCKS_AGREE_MS = 15 * 60_000L
+    /** [report]: the child's own status report. Only that carries the pause marks, kept with its own time: a test or pairing record dated a moment later must not hide them.
+     *  [receipt]: the time of this phone's newest receipt that the child had when it signed the report (null: a child build without it).
+     *  The child was alive after that receipt and its next report was due within [REPORT_MISSING_MS] of it, so the report proves the
+     *  child until then whatever the child's own clock says, and a report that was held back never proves more. */
+    fun recordChildHeartbeatOnParent(ctx: Context, summary: String, sentAt: Long, report: Boolean = true, receipt: Long? = null) {
         val now = System.currentTimeMillis()
         // A child clock ahead still counts, clamped to now below; only more than 24 h ahead is refused (as readChildRecord does).
         if (sentAt <= 0 || sentAt > now + RiskLimits.REPORT_FUTURE_MS) return
-        val timestamp = minOf(sentAt, now)
+        val echo = prefs(ctx).getLong(DeliveryHealth.ECHO_MS, -1L)
+        // A receipt time ahead of now was written while this phone's own date was wrong: it proves nothing.
+        val proven = if (receipt == null || receipt <= 0L || receipt > now + 120_000L) 0L else minOf(now, receipt + REPORT_MISSING_MS)
+        // Once this child sends receipt times, a date well ahead of now alone proves nothing.
+        val timestamp = if ((receipt != null || echo >= 0L) && sentAt > now + CLOCKS_AGREE_MS) proven else maxOf(minOf(sentAt, now), proven)
         // A stored time ahead of now was written while this phone's date was wrong: it must not hold back every report until then.
         fun last(key: String) = prefs(ctx).getLong(key, 0L).takeIf { it <= now } ?: 0L
-        if (report && timestamp > last(CHILD_REPORT_MS)) prefs(ctx).edit().putLong(CHILD_REPORT_MS, timestamp).putString(CHILD_REPORT_TEXT, summary).apply()
+        // Reports that waited arrive in any order: the later receipt, then the later date, is the newer status.
+        val newer = if (receipt != null && echo >= 0L) receipt > echo || receipt == echo && sentAt > prefs(ctx).getLong(DeliveryHealth.REPORT_SENT_MS, 0L) else timestamp > last(CHILD_REPORT_MS)
+        if (report && newer) prefs(ctx).edit().putLong(CHILD_REPORT_MS, timestamp).putString(CHILD_REPORT_TEXT, summary).putLong(DeliveryHealth.REPORT_SENT_MS, sentAt).apply()
+        if (receipt != null && receipt > echo) prefs(ctx).edit().putLong(DeliveryHealth.ECHO_MS, receipt).apply()
         if (timestamp <= last("parent_last_child_hb_ms")) return
         prefs(ctx).edit().putLong("parent_last_child_hb_ms", timestamp)
             .putString("parent_last_child_hb_text", "${nowDateTimeStr()} — $summary")
-            .apply { if (now - timestamp <= 100 * 60_000L) putBoolean("parent_hb_missing_alerted", false) }.apply()
+            .apply { if (now - timestamp <= REPORT_MISSING_MS) putBoolean("parent_hb_missing_alerted", false) }.apply()
     }
 
     /** Ends the child's heartbeat summary while its capture is held (content-free). An older parent just shows it as text. */
@@ -595,7 +611,7 @@ object GuardEngine {
     fun isChildHeartbeatOverdue(ctx: Context): Boolean {
         val lastMs = prefs(ctx).getLong("parent_last_child_hb_ms", 0L)
         if (lastMs == 0L) return false
-        return (System.currentTimeMillis() - lastMs) > 100 * 60_000L
+        return (System.currentTimeMillis() - lastMs) > REPORT_MISSING_MS
     }
 
     private fun heartbeatMissingAlertDue(ctx: Context) = isChildHeartbeatOverdue(ctx) && !prefs(ctx).getBoolean("parent_hb_missing_alerted", false)
@@ -731,8 +747,17 @@ object GuardEngine {
         loadRelayClock(ctx)
         FamilyRelay.parentAuthorization(parentIdentity(ctx),getChannelTopicForToken(token),token,purpose=FamilyRelay.REMOVAL)
     }
-    fun loadRelayClock(ctx:Context) { FamilyRelay.clockOffsetMs=prefs(ctx).getLong(RELAY_CLOCK_OFFSET,0L) }
+    fun loadRelayClock(ctx:Context) { FamilyRelay.clockOffsetMs=prefs(ctx).getLong(RELAY_CLOCK_OFFSET,0L).takeUnless{isParentMode(ctx) && it>RELAY_AHEAD_LIMIT_MS} ?: 0L }
+    /** A parent phone never signs a login for a day the relay names further ahead than this: such a login could be kept until then. */
+    private const val RELAY_AHEAD_LIMIT_MS=24*60*60_000L
+    /** The relay's time minus the monotonic clock, from its last answer: also tells when this phone's date is changed while connected. */
+    @Volatile private var relayAnchorMs:Long?=null
+    fun relayTimeSeen(serverMs:Long) { relayAnchorMs=serverMs-monotonicClock() }
+    /** This phone's clock is more than 2 minutes off the relay's. Only shown to the person; nothing is dated by the relay's time. */
+    fun clockIsOff(ctx:Context,now:Long=System.currentTimeMillis()):Boolean =
+        kotlin.math.abs(relayAnchorMs?.let{it+monotonicClock()-now} ?: prefs(ctx).getLong(RELAY_CLOCK_OFFSET,0L))>120_000L
     fun noteRelayClock(ctx:Context,serverMs:Long,now:Long=System.currentTimeMillis()):Boolean {
+        if(isParentMode(ctx) && serverMs-now>RELAY_AHEAD_LIMIT_MS)return false // the person is told to correct the date
         if(kotlin.math.abs(serverMs-now-FamilyRelay.clockOffsetMs)<=120_000L)return false
         FamilyRelay.clockOffsetMs=serverMs-now
         prefs(ctx).edit().putLong(RELAY_CLOCK_OFFSET,serverMs-now).apply()
@@ -1202,7 +1227,7 @@ object GuardEngine {
             if (previous != role) {relayGeneration++;CloudRelay.disconnect()}
             prefs(ctx).edit().putString("role", role).apply()
             // Leaving the child role (including a remote reset) ends scores-only mode and deletes the scoring store.
-            if (previous == "child" && role != "child") { RiskLocal.resetFamily(ctx); forgetChildKey(ctx); prefs(ctx).edit().remove(CHILD_QR_PAIRED).remove(DeliveryHealth.EXPIRED_AT_MS).remove(DeliveryHealth.HEARTBEAT_IDS).apply() }
+            if (previous == "child" && role != "child") { RiskLocal.resetFamily(ctx); forgetChildKey(ctx); prefs(ctx).edit().remove(CHILD_QR_PAIRED).remove(DeliveryHealth.RECEIPT_AT_MS).remove(DeliveryHealth.EXPIRED_AT_MS).remove(DeliveryHealth.HEARTBEAT_IDS).apply() }
             if (previous == "child" && role == "unconfigured") purgeChildFamily(ctx, prefs(ctx).getString("family_uuid_token", "").orEmpty())
         }
         syncChildComponents(ctx)
@@ -1416,7 +1441,7 @@ object GuardEngine {
             val editor = prefs(ctx).edit().putString("parent_command_public_key", invite.parentPublicKey)
                 .remove("capture_policy_id").remove("capture_local_ack_id").remove("capture_child_ack_id")
                 .remove("synced_15m_code").remove("synced_15m_exp").remove("synced_15m_rt").remove("synced_15m_start_rt").remove("synced_15m_boot")
-                .putBoolean("sent_setup_ok", false).remove(NOTICE_PAUSE_REPORTED).remove(NOTICE_PAUSE_SINCE).remove(DeliveryHealth.EXPIRED_AT_MS).remove(DeliveryHealth.HEARTBEAT_IDS)
+                .putBoolean("sent_setup_ok", false).remove(NOTICE_PAUSE_REPORTED).remove(NOTICE_PAUSE_SINCE).remove(DeliveryHealth.RECEIPT_AT_MS).remove(DeliveryHealth.EXPIRED_AT_MS).remove(DeliveryHealth.HEARTBEAT_IDS)
             // A QR pairing (design 2.5 C6): from now on every record to the parent is signed with this key.
             if (childKeyAlias != null) { forgetChildKey(ctx); editor.putString(CHILD_KEY_ALIAS, childKeyAlias).putBoolean(CHILD_QR_PAIRED, true) }
             check(editor.commit())
@@ -1497,31 +1522,6 @@ object GuardEngine {
             for (token in tokens) CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) forgetRendezvous(ctx, token) }
         } catch (_: Exception) {}
     }
-    fun removeOrphanedChildKeys(ctx: Context) {
-        try {
-            synchronized(pollLock) {
-                val current = prefs(ctx).getString(CHILD_KEY_ALIAS, null)
-                if (pairingInProgress(current)) return
-                for (alias in FamilySecurity.childSigningKeyAliases(ctx) - setOfNotNull(current))
-                    try { FamilySecurity.deleteChildSigningKey(ctx, alias) } catch (_: Exception) {}
-            }
-        } catch (_: Exception) {}
-    }
-
-    /**
-     * Parent, after ParentPairing.accept and the fresh authentication (design 2.5 P6). (a) In one state transaction T1 replaces the
-     * family token (history kept, as a rotation does), K is pinned and the child's record state starts empty; a child phone this
-     * replaces is held ([HELD_FAMILIES]) and hears nothing before the new one has proved itself. (b) M3 is queued in the
-     * new room's outbox: the family connection opens that room with the v2 proof carrying K and publishes nothing before the relay's
-     * `ready`, so the room is registered and locked to K before (c) M3 can go out. A failed registration is retried by the outbox
-     * like any record; the overview says the pairing is not complete until the child's first verified record, and after
-     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnconfirmedChildPairing] undoes it. [onSent] reports M3's relay acceptance, after
-     * which the caller retires the rendezvous room (d). Null: nothing changed. [StoredPairing.session] is the relay session this
-     * pairing created, captured under the same lock: the only session the Accept may grant (a later change still locks).
-     */
-    data class StoredPairing(val eventId: String, val session: Triple<String, String, Int>)
-    fun completeParentPairing(ctx: Context, result: ParentPairing.Result, now: Long = System.currentTimeMillis(), onSent: ((Boolean) -> Unit)? = null): StoredPairing? {
-        val stored = synchronized(pollLock) {
     /** Parent: family keys this phone has replaced, as "<time replaced, ms>:<token>". The old room still holds the release or key change
      *  for a child phone that is offline, so it is deleted at the relay only when that command has ended ([retireReplacedRooms]). */
     private const val REPLACED_ROOMS = "replaced_family_rooms"
@@ -1547,6 +1547,31 @@ object GuardEngine {
             } }
         } catch (_: Exception) {}
     }
+    fun removeOrphanedChildKeys(ctx: Context) {
+        try {
+            synchronized(pollLock) {
+                val current = prefs(ctx).getString(CHILD_KEY_ALIAS, null)
+                if (pairingInProgress(current)) return
+                for (alias in FamilySecurity.childSigningKeyAliases(ctx) - setOfNotNull(current))
+                    try { FamilySecurity.deleteChildSigningKey(ctx, alias) } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Parent, after ParentPairing.accept and the fresh authentication (design 2.5 P6). (a) In one state transaction T1 replaces the
+     * family token (history kept, as a rotation does), K is pinned and the child's record state starts empty; a child phone this
+     * replaces is held ([HELD_FAMILIES]) and hears nothing before the new one has proved itself. (b) M3 is queued in the
+     * new room's outbox: the family connection opens that room with the v2 proof carrying K and publishes nothing before the relay's
+     * `ready`, so the room is registered and locked to K before (c) M3 can go out. A failed registration is retried by the outbox
+     * like any record; the overview says the pairing is not complete until the child's first verified record, and after
+     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnconfirmedChildPairing] undoes it. [onSent] reports M3's relay acceptance, after
+     * which the caller retires the rendezvous room (d). Null: nothing changed. [StoredPairing.session] is the relay session this
+     * pairing created, captured under the same lock: the only session the Accept may grant (a later change still locks).
+     */
+    data class StoredPairing(val eventId: String, val session: Triple<String, String, Int>)
+    fun completeParentPairing(ctx: Context, result: ParentPairing.Result, now: Long = System.currentTimeMillis(), onSent: ((Boolean) -> Unit)? = null): StoredPairing? {
+        val stored = synchronized(pollLock) {
             if (!isParentMode(ctx) || !FamilySecurity.validToken(result.token) || result.family.token != result.token) return null
             val key = FamilySecurity.canonicalKeyText(result.childKey) ?: return null
             val parentKey = parentIdentity(ctx).publicKey
@@ -2353,7 +2378,10 @@ object GuardEngine {
             }
             is ChildRecords.GateResult.QuietDrop -> {
                 if (decoded.optString("type") == "alert_fragment") FamilyEvidence(ctx).use { it.discardFragments(getChannelTopicForToken(token), decoded.optString("event_id")) }
-                check(prefs(ctx).edit().putInt(QUIET_DROPS, childQuietDrops(ctx) + 1).commit()); return RelayConsumption.REJECTED
+                check(prefs(ctx).edit().putInt(QUIET_DROPS, childQuietDrops(ctx) + 1).commit())
+                if (gate.reason == ChildRecords.DropReason.OUT_OF_WINDOW && ChildRecords.wrongDate(decrypted, now))
+                    noteChildRecordTamper(ctx, onNewAlertForParent, now, DATE_NOTICE_MS, ChildRecords.DATE_SENDER, ChildRecords.DATE_TEXT)
+                return RelayConsumption.REJECTED
             }
             ChildRecords.GateResult.Replay -> {
                 // The signature and the wrapper id were verified before the replay check, so this id is the record's own.
@@ -2438,7 +2466,10 @@ object GuardEngine {
                 if(verified!=null)sendDeliveryReceipt(ctx,controlId,decrypted.optBoolean("receipt_requested"))
             }
             "alert_receipt" -> {
-                if(role=="child")noteReceiptForDeliveryHealth(ctx,getChannelTopic(ctx),inner.getString("event_id"))
+                if(role=="child") {
+                    noteReceiptForDeliveryHealth(ctx,getChannelTopic(ctx),inner.getString("event_id"))
+                    if(msgTs>prefs(ctx).getLong(DeliveryHealth.RECEIPT_AT_MS,0L))check(prefs(ctx).edit().putLong(DeliveryHealth.RECEIPT_AT_MS,msgTs).commit())
+                }
                 if(role=="child" && inner.optString("outcome")=="stored")RiskReporter.confirmed(ctx,getChannelTopic(ctx),inner.getString("event_id"))
                 FamilyEvidence(ctx).use{it.acknowledgeEvent(getChannelTopic(ctx),inner.getString("event_id"))}
                 cpLastHttpStatus = if(inner.optString("outcome")=="discarded") L("家長已刪除此記錄 · 停止重試", "The parent deleted this record · retrying stopped") else L("家長手機已確認接收 · 不代表已閱讀", "The parent phone confirmed receipt · this does not mean it was read")
@@ -2516,7 +2547,7 @@ object GuardEngine {
                     val reason = inner.optString("reason")
                     // A sign of life: a verified record, or any record of a child without a pinned key (5.2 pairing, not verified).
                     if (reason in setOf("heartbeat_ok", "pairing_verified", "tamper_attempt", "test_alert") && (verified != null || pinned == null)) {
-                        recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs, report = inner.optString("sender") == HEARTBEAT_SENDER)
+                        recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs, report = inner.optString("sender") == HEARTBEAT_SENDER, receipt = if (verified != null) DeliveryHealth.receipt(inner) else null)
                     }
                     // Records-not-delivered warning: only from a VERIFIED heartbeat (never Legacy), whose fields are inside the signed text.
                     if (verified != null && reason in setOf("heartbeat_ok", "tamper_attempt")) noteDeliveryHealth(ctx, inner, onNewAlertForParent, deliveryClock())
@@ -2540,6 +2571,8 @@ object GuardEngine {
             if(getOrCreateFamilyToken(ctx)!=token)db.controlConsumed(getChannelTopic(ctx),controlId)
         }
         RelayConsumption.CONSUMED
+        } catch(_:StackOverflowError) {
+            RelayConsumption.REJECTED // nested too deeply to be read: no record of the other phone is
         } catch(e:Exception) {
             cpLastPollStatus=L("本機未能完成儲存 · ${e.javaClass.simpleName} · 保留中繼記錄並重試", "Could not finish saving on this phone · ${e.javaClass.simpleName} · relay record kept, will retry")
             RelayConsumption.RETRY
@@ -2603,11 +2636,12 @@ object GuardEngine {
     }
 
     /** One content-free local evidence row for a refused frame (design 3.5), at most one per hour. Never a sign of life. */
-    private fun noteChildRecordTamper(ctx: Context, onNewAlertForParent: ((JSONObject) -> Unit)?, now: Long) {
-        if (!ChildRecords.tamperNoticeDue(prefs(ctx).getLong(TAMPER_NOTICE_MS, 0L), now)) return
-        check(prefs(ctx).edit().putLong(TAMPER_NOTICE_MS, now).commit())
+    private fun noteChildRecordTamper(ctx: Context, onNewAlertForParent: ((JSONObject) -> Unit)?, now: Long,
+        timer: String = TAMPER_NOTICE_MS, sender: String = ChildRecords.TAMPER_SENDER, text: String = ChildRecords.TAMPER_TEXT) {
+        if (!ChildRecords.tamperNoticeDue(prefs(ctx).getLong(timer, 0L), now)) return
+        check(prefs(ctx).edit().putLong(timer, now).commit())
         val notice = JSONObject().put("type", "alert").put("event_id", "tamper:" + UUID.randomUUID()).put("reason", "tamper_attempt")
-            .put("sender", ChildRecords.TAMPER_SENDER).put("text", ChildRecords.TAMPER_TEXT).put("ts_ms", now).put("time", nowDateTimeStr())
+            .put("sender", sender).put("text", text).put("ts_ms", now).put("time", nowDateTimeStr())
         if (recordParentAlert(ctx, notice, notice.getString("event_id"))) onNewAlertForParent?.invoke(notice)
         ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
     }
@@ -3259,6 +3293,11 @@ class ParentAlertService : Service() {
 
     companion object {
         @Volatile private var activeService:ParentAlertService?=null
+        /** How an alert is shown on this phone; null unless it is a parent's. */
+        internal fun alerts(ctx: Context): ((JSONObject)->Unit)? {
+            val app=ctx.applicationContext
+            return if(GuardEngine.isParentMode(app)){{app.fireNativeParentNotification(it)}} else null
+        }
         fun reconnectActiveStream() {
             val service=activeService ?: return
             CloudRelay.disconnect()
@@ -5260,6 +5299,7 @@ class MainActivity : Activity() {
             addView(label(ScoresChildCopy.PLAY_EDITION, 14f, t.textPrimary))
         })
         renderScoresChildBlocks(t)
+        if (GuardEngine.clockIsOff(this)) rootContainer.addView(stateNote(Note.ERROR, L("此手機的日期或時間不正確。請在 Android 設定開啟自動設定日期和時間；相差超過一日時，家長手機不會接收這部手機的回報。", "This phone's date or time is wrong. Turn on automatic date and time in Android settings; when it is more than a day off, your parent's phone does not accept this phone's reports."), t, cardTag = "child_clock_off"))
         if (GuardEngine.cpChildKeyRefused) {
             rootContainer.addView(stateNote(Note.ERROR, L("需要重新配對：中繼站未接受此手機的配對金鑰。請在家長手機選擇「加入子女」，再掃描 QR 碼。\nPair again: the relay did not accept this phone's pairing key.", "Pair again: the relay did not accept this phone's pairing key."), t, cardTag = "child_key_refused"))
             rootContainer.addView(actionButton(L("掃描 QR 碼 · Scan QR code", "Scan QR code"), t.btnPrimaryBg, t.btnPrimaryText) { showChildPairingSheet() })
