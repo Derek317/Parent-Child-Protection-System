@@ -138,8 +138,15 @@ object PairingCrypto {
 
     // ---------------- QR payload: IGGQ1.<S>.<P>.<exp> ----------------
     data class PairingQr(val secret: String, val parentKey: String, val expiresAt: Long)
-    /** S: 16 random bytes as 32 lowercase hex characters (passes FamilySecurity.validToken). */
+    /** S has the form of 16 bytes as 32 lowercase hex characters (passes FamilySecurity.validToken); a parent phone uses [pairingSecret]. */
     fun newPairingSecret(): String = hex(ByteArray(16).also { random.nextBytes(it) })
+    /**
+     * S also commits the parent phone to its one-time key: the first 16 bytes of SHA-256("igguard-pair-commit-v1\n" + P + "\n" + Ep).
+     * Ep is fixed before the child phone answers and shown only in M2, so the six digits cannot be chosen by either side: one chance in
+     * 10^6 per QR. Ep stays unguessable while only S is known. Two keys with one S cost about 2^64 work and buy one more such chance.
+     */
+    fun pairingSecret(parentKey: String, parentEphemeral: String): String =
+        hex(sha256("igguard-pair-commit-v1\n$parentKey\n$parentEphemeral").copyOf(16))
     fun buildPairingQr(secret: String, parentKey: String, expiresAt: Long): String {
         require(secretPattern.matches(secret) && validP256Key(parentKey) && expiresAt > 0) { "Invalid pairing QR fields" }
         return "$QR_PREFIX.$secret.$parentKey.$expiresAt"

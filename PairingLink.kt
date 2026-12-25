@@ -49,6 +49,7 @@ internal class ParentPairingLink(
     private var start: ParentPairing.Start? = null
     private var sent: Outgoing? = null
     private var retired = false
+    private var begunAt = 0L
     private val ticker = object : Runnable { override fun run() { tick(); if (!ended) main.postDelayed(this, 1_000L) } }
     val ended get() = machine.state is ParentPairingState.Cancelled || outcome != Outcome.NONE
     /** The QR text, only while it may be on screen: shown, not expired, and the relay proved it supports child keys (design 4.5). */
@@ -56,8 +57,11 @@ internal class ParentPairingLink(
     val expiresAt: Long get() = start?.expiresAt ?: 0L
 
     fun begin() {
-        val s = machine.start(GuardEngine.relayPublicKey(ctx), clock())
+        begunAt = clock()
+        val s = machine.start(GuardEngine.relayPublicKey(ctx), begunAt)
         start = s
+        // Ended after the reply but before Accept: the child phone may wait in the new room, so that room is retired and it stops at once.
+        machine.onAbandoned = { retireAbandoned(it) }
         GuardEngine.rememberRendezvous(ctx, s.rendezvous.token)
         val token = s.rendezvous.token
         // As on the child: callbacks of a connection that is no longer this link's socket are ignored.
@@ -104,6 +108,7 @@ internal class ParentPairingLink(
         val stored = try { GuardEngine.completeParentPairing(ctx, result, clock()) } catch (_: Exception) { null }
         acceptedSession = stored?.session
         outcome = if (stored != null) Outcome.ACCEPTED else Outcome.NOT_STORED
+        if (stored == null && GuardEngine.getOrCreateFamilyToken(ctx) != result.token) retireAbandoned(result.token)
         socket?.close(); socket = null
         // Stored or not, the rendezvous room has no further use: the child left it when it accepted M2, which it did before it could
         // show the digits the parent just typed, and M3 travels in the new family room.
@@ -115,7 +120,10 @@ internal class ParentPairingLink(
 
     fun tick() {
         if (ended) return
-        machine.expire(clock())
+        val now = clock()
+        machine.expire(now)
+        // Never connected: name that, not an expired code nobody has seen. The relay client has tried at least twice by then.
+        if (relay == Relay.CONNECTING && (ended || now - begunAt >= CONNECT_WAIT_MS)) { relay = Relay.UNREACHABLE; machine.cancel() }
         if (ended) finish() else onChange()
     }
     fun cancel() { if (!ended) { machine.cancel(); finish() } }
@@ -131,8 +139,16 @@ internal class ParentPairingLink(
     private fun retire(token: String) {
         if (retired) return
         retired = true
+        retireRoom(token)
+    }
+    private fun retireRoom(token: String) {
         try { CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) GuardEngine.forgetRendezvous(ctx, token) } } catch (_: Exception) {}
     }
+    private fun retireAbandoned(token: String) {
+        try { GuardEngine.rememberRendezvous(ctx, token) } catch (_: Exception) {}
+        retireRoom(token)
+    }
+    internal companion object { const val CONNECT_WAIT_MS = 30_000L }
 }
 
 /** Child side. [onResult] stores the finished pairing (it may wait for the old family's notice: call GuardEngine off the main thread). */
@@ -148,7 +164,7 @@ internal class ChildPairingLink(
     val machine = GuardEngine.newChildPairing(ctx) { key = it }
     /** The relay refused a pairing room (401/410): the pairing was stopped. */
     var refused = false; private set
-    /** The rendezvous room was retired while this phone still waited for M2 there: the parent phone stopped this pairing. */
+    /** The room this phone waits in was retired (before M2, or before M3): the parent phone stopped this pairing. */
     var parentStopped = false; private set
     /** When the child confirmed (its own clock); 0 before. The wait for M3 lasts Pairing.CONFIRM_WINDOW_MS from here. */
     var confirmedAt = 0L; private set
@@ -180,9 +196,9 @@ internal class ChildPairingLink(
                 onReady = { main.post { if (current() && !ended) hello?.let { o -> socket?.publish(o.id, o.wire) {} } } },
                 onRecord = { record -> main.post { if (current()) received(record) } },
                 onRefused = { code -> main.post { if (current() && !ended) {
-                    // Retired before M2 arrived (the child is still in it): the parent cancelled or its QR expired. No signal is
-                    // needed: only the parent can retire its rendezvous room.
-                    parentStopped = code == 410 && machine.state == ChildPairingState.AwaitingReply
+                    // Retired while the child still waits in it: the parent cancelled or its time ran out. No signal is
+                    // needed: only the parent can retire these rooms.
+                    parentStopped = code == 410 && (machine.state == ChildPairingState.AwaitingReply || machine.state == ChildPairingState.AwaitingComplete)
                     refused = true; machine.cancel(); stop()
                 } } }))
         } catch (_: Exception) { refused = true; machine.cancel(); stop(); null }

@@ -3483,7 +3483,9 @@ class MainActivity : Activity() {
             }
         } catch(_:Exception){completeParentAuthentication(false)}
     }
-    private fun clearParentAuthRequest() { parentAuthPending=false;parentAuthSession=null;parentAuthAction=null;parentAuthSignal=null;parentAuthFresh=false }
+    /** The check after Accept did not succeed and the pairing sheet closed behind it: nothing is on screen any more to accept or cancel with. */
+    private fun endHiddenPairing() { if (activeSheet == null) parentPairing?.cancel() }
+    private fun clearParentAuthRequest() { endHiddenPairing();parentAuthPending=false;parentAuthSession=null;parentAuthAction=null;parentAuthSignal=null;parentAuthFresh=false }
     private fun completeParentAuthentication(success:Boolean) {
         val expected=parentAuthSession;val action=parentAuthAction;val fresh=parentAuthFresh
         if(fresh && !GuardEngine.isParentMode(this)){
@@ -3495,8 +3497,10 @@ class MainActivity : Activity() {
             return
         }
         parentAuthPending=false;parentAuthSession=null;parentAuthAction=null;parentAuthSignal=null;parentAuthFresh=false
+        val granted=success && expected!=null && expected==GuardEngine.captureRelaySession(this) && GuardEngine.isParentMode(this)
+        if(!granted)endHiddenPairing()
         if(isDestroyed)return
-        if(!success || expected==null || expected!=GuardEngine.captureRelaySession(this) || !GuardEngine.isParentMode(this)){
+        if(!granted || expected==null){
             // A cancelled re-check only cancels the action; the already authenticated session stays as it was.
             if(fresh && expected!=null && expected==GuardEngine.captureRelaySession(this) && GuardEngine.isParentMode(this) && parentAccess.isUnlocked(expected)){
                 Toast.makeText(this,L("驗證未完成，操作已取消。", "Verification was not completed, so the action was cancelled."),Toast.LENGTH_SHORT).show();return
@@ -4554,8 +4558,9 @@ class MainActivity : Activity() {
         Pairing.CancelReason.SECOND_PHONE -> L("此 QR 碼被多於一部手機使用，已停止。請再試一次。\nMore than one phone used this QR code; pairing stopped. Please try again.", "More than one phone used this QR code; pairing stopped. Please try again.")
         Pairing.CancelReason.WRONG_DIGITS -> L("輸入錯誤 3 次，配對已取消。請重新顯示 QR 碼。\nWrong digits 3 times; pairing cancelled. Show a new QR code.", "Wrong digits 3 times; pairing cancelled. Show a new QR code.")
         Pairing.CancelReason.USER_CANCEL -> L("配對已取消。\nPairing cancelled.", "Pairing cancelled.")
-        Pairing.CancelReason.BAD_MESSAGE -> L("收到未能核實的回應，配對已停止。請再試一次。\nA reply could not be verified; pairing stopped. Please try again.", "A reply could not be verified; pairing stopped. Please try again.")
+        Pairing.CancelReason.BAD_MESSAGE -> L("收到未能核實的回應，配對已停止。請檢查兩部手機的日期和時間，然後再試一次。\nA reply could not be verified; pairing stopped. Check the date and time on both phones, then try again.", "A reply could not be verified; pairing stopped. Check the date and time on both phones, then try again.")
         Pairing.CancelReason.KEY_UNAVAILABLE -> L("未能使用此手機的簽署金鑰。\nThis phone's signing key is unavailable.", "This phone's signing key is unavailable.")
+        Pairing.CancelReason.UPDATE_NEEDED -> L("子女手機的 Convoy 版本過舊，未能安全配對。請先在子女手機更新 Convoy，再重新顯示 QR 碼。\nThe child phone has an older version of Convoy and cannot pair safely. Update Convoy on the child phone, then show a new QR code.", "The child phone has an older version of Convoy and cannot pair safely. Update Convoy on the child phone, then show a new QR code.")
     }
     private fun fillParentPairing(body: LinearLayout, dialog: Dialog, link: ParentPairingLink, t: ThemeColors) {
         val state = link.machine.state
@@ -4587,7 +4592,7 @@ class MainActivity : Activity() {
                 if (qr == null) body.addView(stateNote(Note.LOADING, L("正在連接中繼站…\nConnecting to the relay…", "Connecting to the relay…"), t, cardTag = "pairing_connecting"))
                 else {
                     body.addView(label(L("此 QR 碼 3 分鐘內有效，只可使用一次。請在子女手機掃描，勿拍照或傳送。\nValid for 3 minutes, once. Scan it with the child's phone; do not photograph or send it.", "Valid for 3 minutes, once. Scan it with the child's phone; do not photograph or send it."), 14f, t.textSecondary, bottomPad = 14))
-                    val size = minOf(resources.displayMetrics.widthPixels - dp(48), dp(300))
+                    val size = minOf(resources.displayMetrics.widthPixels - dp(48), (resources.displayMetrics.heightPixels * .55f).toInt(), dp(300))
                     body.addView(QrImageView(this).apply { show(qr, size); tag = "pairing_qr" }, LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.CENTER_HORIZONTAL })
                     body.addView(label(left(), 14f, t.textPrimary, true, topPad = 12, bottomPad = 12).apply { gravity = Gravity.CENTER; tag = "pairing_countdown" })
                 }
@@ -4602,7 +4607,7 @@ class MainActivity : Activity() {
                 if (!ready) {
                     val tries = (state as ParentPairingState.EnterDigits).triesLeft
                     val field = EditText(this).apply {
-                        hint = "6 位數字"; contentDescription = L("子女手機上的 6 位數字 · The 6 digits on the child's phone", "The 6 digits on the child's phone"); textSize = 26f; typeface = font(true); gravity = Gravity.CENTER
+                        hint = L("6 位數字", "6 digits"); contentDescription = L("子女手機上的 6 位數字 · The 6 digits on the child's phone", "The 6 digits on the child's phone"); textSize = 26f; typeface = font(true); gravity = Gravity.CENTER
                         letterSpacing = .3f; setTextColor(color(t.textPrimary)); setHintTextColor(color(t.textMuted)); background = focusSurface(t.bgInput, 10, t.accentPowderSky)
                         // Digits only, no suggestions, never offered to autofill; at most 6.
                         inputType = InputType.TYPE_CLASS_NUMBER; importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -4684,7 +4689,7 @@ class MainActivity : Activity() {
         val fields = text.split('.')
         scanProblem = when {
             PairingCrypto.parsePairingQr(text, now) != null -> null
-            fields.size == 4 && fields[0] == PairingCrypto.QR_PREFIX && (fields[3].toLongOrNull() ?: Long.MAX_VALUE) <= now -> L("QR 碼已過期。請在家長手機重新顯示 QR 碼。\nThe QR code has expired. Show a new one on the parent phone.", "The QR code has expired. Show a new one on the parent phone.")
+            fields.size == 4 && fields[0] == PairingCrypto.QR_PREFIX && (fields[3].toLongOrNull() ?: Long.MAX_VALUE) <= now -> L("QR 碼已過期。請在家長手機重新顯示 QR 碼。如果這是新的 QR 碼，請檢查此手機的日期和時間。\nThe QR code has expired. Show a new one on the parent phone. If this is a new code, check the date and time on this phone.", "The QR code has expired. Show a new one on the parent phone. If this is a new code, check the date and time on this phone.")
             fields.size == 4 && PairingCrypto.parsePairingQr(text, (fields[3].toLongOrNull() ?: 0L) - 1) != null -> L("此手機的時間比家長手機慢。請檢查手機的日期和時間，然後再掃描。\nThis phone's clock is behind the parent phone. Check the date and time, then scan again.", "This phone's clock is behind the parent phone. Check the date and time, then scan again.")
             else -> L("這不是 Convoy 配對碼。\nThis is not a Convoy pairing code.", "This is not a Convoy pairing code.")
         }
@@ -4693,10 +4698,11 @@ class MainActivity : Activity() {
         fillChildPairing()
     }
     private fun childCancelText(link: ChildPairingLink, reason: Pairing.CancelReason): String = if (link.parentStopped)
-        L("家長手機已停止這次配對（已取消或 QR 碼已過期）。請在家長手機重新顯示 QR 碼，再掃描一次。\nThe parent phone stopped this pairing (cancelled, or its QR code expired). Show a new QR code on the parent phone and scan it again.", "The parent phone stopped this pairing (cancelled, or its QR code expired). Show a new QR code on the parent phone and scan it again.")
+        L("家長手機已停止這次配對，原因會顯示在家長手機上。請先檢查兩部手機的 Convoy 都已更新，然後在家長手機重新顯示 QR 碼，再掃描一次。\nThe parent phone stopped this pairing and shows the reason. Check that Convoy is up to date on both phones, then show a new QR code on the parent phone and scan it again.", "The parent phone stopped this pairing and shows the reason. Check that Convoy is up to date on both phones, then show a new QR code on the parent phone and scan it again.")
         else if (link.refused) L("中繼站未能完成配對，請重新配對。\nThe relay could not complete the pairing. Please pair again.", "The relay could not complete the pairing. Please pair again.") else when (reason) {
         Pairing.CancelReason.EXPIRED -> L("配對已逾時：QR 碼已過期，或家長未確認。請重新配對。\nPairing timed out: the QR code expired or the parent did not confirm. Please pair again.", "Pairing timed out: the QR code expired or the parent did not confirm. Please pair again.")
         Pairing.CancelReason.BAD_MESSAGE -> L("這不是有效的 Convoy 配對碼，或配對訊息未能核實。請重新掃描家長手機上的新 QR 碼。\nNot a valid Convoy pairing code, or a pairing message could not be verified. Scan a new QR code.", "Not a valid Convoy pairing code, or a pairing message could not be verified. Scan a new QR code.")
+        Pairing.CancelReason.UPDATE_NEEDED -> L("未能確認這個 QR 碼來自最新版本的家長手機，配對已停止，沒有任何改變。請在家長手機更新 Convoy，然後直接掃描家長手機螢幕上的新 QR 碼；不要掃描他人傳來的圖片。\nThis code could not be confirmed as coming from an up-to-date parent phone, so pairing stopped and nothing changed. Update Convoy on the parent phone, then scan a new code directly from its screen, never from a picture someone sent.", "This code could not be confirmed as coming from an up-to-date parent phone, so pairing stopped and nothing changed. Update Convoy on the parent phone, then scan a new code directly from its screen, never from a picture someone sent.")
         Pairing.CancelReason.KEY_UNAVAILABLE -> L("此手機未能建立配對金鑰，請稍後再試。\nThis phone could not create its pairing key. Please try later.", "This phone could not create its pairing key. Please try later.")
         else -> L("配對已取消。\nPairing cancelled.", "Pairing cancelled.")
     }

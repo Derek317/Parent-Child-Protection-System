@@ -40,9 +40,8 @@ class PairingFlowTest {
         TestKeyStore.failEcGeneration = false; TestKeyStore.failEcSigning = false
     }
 
-    private fun parentMachine(signer: FamilySecurity.SigningIdentity = parent, ephemeral: (() -> KeyPair)? = null, secret: (() -> String)? = null) =
-        ParentPairing({ FamilySecurity.signCommand(it, signer.privateKey) }, palette,
-            newSecret = secret ?: PairingCrypto::newPairingSecret, newEphemeral = ephemeral ?: PairingCrypto::newEphemeralKeyPair)
+    private fun parentMachine(signer: FamilySecurity.SigningIdentity = parent, ephemeral: (() -> KeyPair)? = null) =
+        ParentPairing({ FamilySecurity.signCommand(it, signer.privateKey) }, palette, newEphemeral = ephemeral ?: PairingCrypto::newEphemeralKeyPair)
     private fun childMachine(key: (() -> FamilySecurity.ChildSigningKey)? = null, ephemeral: (() -> KeyPair)? = null) =
         ChildPairing({ (key?.invoke() ?: FamilySecurity.createChildSigningKey(ctx)).also { created += it } },
             { deleted += it; FamilySecurity.deleteChildSigningKey(ctx, it) }, palette, newEphemeral = ephemeral ?: PairingCrypto::newEphemeralKeyPair)
@@ -85,7 +84,7 @@ class PairingFlowTest {
     /** An M1 built by hand: record fields as the child sends them, signed with a software key. */
     private fun hello(scope: String, k: String, ec: String, signer: FamilySecurity.SigningIdentity, ts: Long = now + 1_000, p: String = parent.publicKey,
                       model: Any = "Pixel 7", id: String = UUID.randomUUID().toString()): JSONObject {
-        val r = JSONObject().put("type", "pair_hello").put("scope", scope).put("command_id", id).put("ts_ms", ts).put("k", k).put("ec", ec).put("model", model).toString()
+        val r = JSONObject().put("type", "pair_hello").put("scope", scope).put("command_id", id).put("ts_ms", ts).put("k", k).put("ec", ec).put("model", model).put("commit", 1).toString()
         return JSONObject().put("type", "alert").put("event_id", "control:$id").put("child_signed", r)
             .put("child_sig", encoder.encodeToString(FamilySecurity.signBytes(FamilySecurity.childRecordSignedBytes(r, p, k), signer.privateKey)))
     }
@@ -111,7 +110,7 @@ class PairingFlowTest {
         val m1 = relay(cs.hello, start.rendezvous.token)
         assertEquals(setOf("type", "event_id", "child_signed", "child_sig"), m1.keys().asSequence().toSet())
         val r1 = inner(m1)
-        assertEquals(setOf("type", "scope", "command_id", "ts_ms", "k", "ec", "model"), r1.keys().asSequence().toSet())
+        assertEquals(setOf("type", "scope", "command_id", "ts_ms", "k", "ec", "model", "commit"), r1.keys().asSequence().toSet())
         assertEquals("control:" + r1.getString("command_id"), m1.getString("event_id"))
         assertEquals(created.single().publicKey, r1.getString("k"))
         assertNotNull(FamilySecurity.readChildRecord(m1, created.single().publicKey, parent.publicKey, now + 2_000))
@@ -260,14 +259,16 @@ class PairingFlowTest {
             val start = p.start(parent.publicKey, now)
             val r1 = inner(c.start(start.qrText, "Pixel 7", now + 1_000)!!.hello)
             assertFalse(name, c.onReply(relay(build(start.rendezvous.scope, r1.getString("k"), r1.getString("ec")), start.rendezvous.token), now + 3_000))
-            assertChildCancelled(c, CancelReason.BAD_MESSAGE)
+            // A well-formed, signed M2 whose key is not the one the QR committed to has its own reason (see PairingCommitTest).
+            assertChildCancelled(c, if (name == "Ep equal to Ec") CancelReason.UPDATE_NEEDED else CancelReason.BAD_MESSAGE)
             assertNull(name, c.confirm(now + 4_000))
         }
         // Control: a correct hand-built M2 is accepted by the same harness.
         created.clear(); deleted.clear()
-        val c = childMachine(); val start = parentMachine().start(parent.publicKey, now)
+        val own = PairingCrypto.newEphemeralKeyPair()
+        val c = childMachine(); val start = parentMachine(ephemeral = { own }).start(parent.publicKey, now)
         val r1 = inner(c.start(start.qrText, "Pixel 7", now + 1_000)!!.hello)
-        assertTrue(c.onReply(command("pair_reply", start.rendezvous.scope, mapOf("k_hash" to Pairing.sha256Hex(r1.getString("k")), "ec_hash" to Pairing.sha256Hex(r1.getString("ec")), "ep" to otherKey())), now + 3_000))
+        assertTrue(c.onReply(command("pair_reply", start.rendezvous.scope, mapOf("k_hash" to Pairing.sha256Hex(r1.getString("k")), "ec_hash" to Pairing.sha256Hex(r1.getString("ec")), "ep" to PairingCrypto.publicKeyText(own.public))), now + 3_000))
     }
 
     @Test fun anOutOfTurnM2CancelsButAByteIdenticalResendIsIgnored() {
@@ -317,8 +318,8 @@ class PairingFlowTest {
         val s = PairingCrypto.newPairingSecret()
         assertNotEquals(PairingCrypto.familyToken(eph, s, padded, k, ep, ec), PairingCrypto.familyToken(eph, s, unpadded, k, ep, ec))
         // Parent: its own key is normalised, so the QR always carries the padded text.
-        val fromUnpadded = parentMachine(secret = { s }).start(unpadded, now)
-        assertEquals(parentMachine(secret = { s }).start(padded, now).qrText, fromUnpadded.qrText)
+        val fromUnpadded = parentMachine(ephemeral = { eph }).start(unpadded, now)
+        assertEquals(parentMachine(ephemeral = { eph }).start(padded, now).qrText, fromUnpadded.qrText)
         assertEquals(padded, fromUnpadded.qrText.split('.')[2])
         // Child: a QR whose P is unpadded is refused before any key is made.
         val c = childMachine()
@@ -431,10 +432,9 @@ class PairingFlowTest {
     }
 
     // The fixed vector of PairingCryptoTest cannot run end to end: its P and K have no private keys in the tests, and the
-    // machines must sign with both. What can be checked: with the vector's S, Ep and Ec injected, both machines feed exactly
+    // machines must sign with both. What can be checked: with the vector's Ep and Ec injected, both machines feed exactly
     // the message texts into PairingCrypto and agree.
     private val dec = Base64.getUrlDecoder()
-    private val vectorS = "00112233445566778899aabbccddeeff"
     private val vectorEp = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDNzWGXVjcNopKNMrkRw29O-mwZauEszgIiI2bp-UpMuvU8-pGuR-MawqlktforiFNIBLGhKAB8ul98QmK5-7Lw=="
     private val vectorEc = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvPCH2ODvIg8xM16tTGPinJIiMlKd1uyfv44TS9lFfi1GJ_FIygD36p79hnFXt_p12bI3Jmy1-7rKrPTuld3nmw=="
     private fun vectorPair(pub: String, priv: String) = KeyFactory.getInstance("EC").let {
@@ -443,8 +443,10 @@ class PairingFlowTest {
     @Test fun injectedVectorKeysFlowThroughBothMachines() {
         val ep = vectorPair(vectorEp, "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg15LHkAoC2z2FjaThltoMQm3Xis8hOJeiT8gT0ZQDR6ehRANCAAQM3NYZdWNw2iko0yuRHDb076bBlq4SzOAiIjZun5Sky69Tz6ka5H4xrCqWS1-iuIU0gEsaEoAHy6X3xCYrn7sv")
         val ec = vectorPair(vectorEc, "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg0Xij49DwlfNWO_9WEqaPKJFjA4-PN6cxFMIZ5YNe9C6hRANCAAS88IfY4O8iDzEzXq1MY-KckiIyUp3W7J-_jhNL2UV-LUYn8UjKAPfqnv2GcVe3-nXZsjcmbLX7usqs9O6V3eeb")
-        val p = parentMachine(ephemeral = { ep }, secret = { vectorS }); val c = childMachine(ephemeral = { ec })
+        val p = parentMachine(ephemeral = { ep }); val c = childMachine(ephemeral = { ec })
         val start = p.start(parent.publicKey, now)
+        val vectorS = start.qrText.split('.')[1]
+        assertEquals(PairingCrypto.pairingSecret(parent.publicKey, vectorEp), vectorS)
         val m1 = relay(c.start(start.qrText, "Pixel 7", now + 1_000)!!.hello, start.rendezvous.token)
         assertEquals(vectorEc, inner(m1).getString("ec"))
         val m2 = p.onHello(m1, now + 2_000)!!
