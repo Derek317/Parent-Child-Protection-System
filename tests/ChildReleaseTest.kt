@@ -303,16 +303,17 @@ class ChildReleaseTest {
         }
     }
 
-    // ---- the remote reset toast and the pairing wording ----
-    @Test fun theRemoteResetToastSaysItCanTakeUpToTenDaysInBothLanguages() {
+    // ---- the remote reset message and the pairing wording ----
+    private fun message()=(ShadowDialog.getLatestDialog() as? android.app.AlertDialog)?.takeIf{it.isShowing}?.findViewById<TextView>(android.R.id.message)?.text?.toString()
+    @Test fun theRemoteResetMessageSaysItCanTakeUpToTenDaysAndStaysUntilItIsRead() {
         withRelay("accept"){_->
             val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
             try {
                 call(a,"sendParentCommand",true);idle();answer(a)
-                waitFor("the sent toast"){org.robolectric.shadows.ShadowToast.getTextOfLatestToast()?.contains("指令已發送")==true}
-                val text=org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
-                assertTrue(text,text.contains("10 天")&&text.contains("受監察")&&text.contains("up to 10 days")&&text.contains("monitored"))
-                assertTrue("Chinese first",text.indexOf("10 天")<text.indexOf("up to 10 days"))
+                waitFor("the sent message"){message()?.contains("指令已發送")==true}
+                val text=message()!!
+                assertTrue(text,text.contains("10 天")&&text.contains("受監察"))
+                val (_,english)=GuardEngine.releaseDelayNotice();assertTrue(english,english.contains("up to 10 days")&&english.contains("monitored"))
             } finally {c.pause().stop().destroy()}
         }
     }
@@ -376,9 +377,9 @@ class ChildReleaseTest {
             button("繼續")!!.performClick()
             waitFor("result"){button("我已記下，繼續")!=null}
             button("我已記下，繼續")!!.performClick()
-            waitFor("the deletion toast"){org.robolectric.shadows.ShadowToast.getTextOfLatestToast()?.contains("子女手機如已解除")==true}
-            val text=org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
-            assertTrue(text,text.contains("「加入子女」以 QR 碼重新配對")&&text.contains("by QR code under “Add a child”"))
+            waitFor("the deletion message"){message()?.contains("子女手機如已解除")==true}
+            val text=message()!!
+            assertTrue(text,text.contains("「加入子女」以 QR 碼重新配對"))
             assertFalse(text,text.contains("邀請"))
         } finally {c.pause().stop().destroy();CloudRelay.endpoint=BuildConfig.RELAY_BASE_URL;server.shutdown()}
     }
@@ -397,11 +398,10 @@ class ChildReleaseTest {
             button("繼續")!!.performClick()
             waitFor("result"){button("我已記下，繼續")!=null}
             button("我已記下，繼續")!!.performClick()
-            waitFor("the kept-room toast"){org.robolectric.shadows.ShadowToast.getTextOfLatestToast()?.contains("舊中繼房間未刪除")==true}
+            waitFor("the kept-room message"){message()?.contains("舊中繼房間未刪除")==true}
             Thread.sleep(500);idle()
             assertEquals("no DELETE may overtake the unconfirmed release",0,server.requestCount)
             assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))
-            assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("was not deleted"))
         } finally {c.pause().stop().destroy();CloudRelay.endpoint=BuildConfig.RELAY_BASE_URL;server.shutdown()}
     }
 }

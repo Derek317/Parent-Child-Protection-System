@@ -147,6 +147,13 @@ class SentLogTest {
         assertFalse(everything.any { it.contains(marker) })
     }
 
+    @Test fun theSentLogPageShowsEveryKeptEntry() {
+        pairedChild(); val now = System.currentTimeMillis()
+        FamilyEvidence(ctx).use { db -> db.clearSentLog(scope); db.logSent(scope, "score_report", now - 260 * 3_600_000L); for (i in 249 downTo 1) db.logSent(scope, "heartbeat", now - i * 3_600_000L) }
+        val kept = log(1000).size; assertEquals(FamilyEvidence.SENT_LOG_CAP, kept)
+        assertEquals(kept, openSentLog().count { Regex("^\\d\\d-\\d\\d \\d\\d:\\d\\d ").containsMatchIn(it) })
+    }
+
     @Test fun theSentLogPageSaysWhenNothingWasSent() {
         pairedChild()
         assertTrue(openSentLog().any { it.contains("Nothing has been sent yet") })

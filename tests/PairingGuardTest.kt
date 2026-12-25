@@ -6,6 +6,7 @@ import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.TextView
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -16,7 +17,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
-import org.robolectric.shadows.ShadowToast
 import java.util.UUID
 
 /** F3: pairing links never act on a parent phone, and never delete parent secrets as a side effect. */
@@ -75,9 +75,9 @@ class PairingGuardTest {
         val intent=Intent(Intent.ACTION_VIEW,link(foreignInvite()))
         val c=Robolectric.buildActivity(MainActivity::class.java,intent).setup()
         try {
-            assertTrue(ShadowToast.getTextOfLatestToast().contains("離開家庭"))
-            val sheet=ShadowDialog.getLatestDialog()
-            assertTrue(sheet==null || all(sheet.window!!.decorView).filterIsInstance<Button>().none{it.text.toString().contains("確認配對")})
+            val sheet=ShadowDialog.getLatestDialog() as android.app.AlertDialog
+            assertTrue("the message stays until it is read",sheet.isShowing && sheet.findViewById<TextView>(android.R.id.message).text.contains("離開家庭"))
+            assertTrue(all(sheet.window!!.decorView).filterIsInstance<Button>().none{it.text.toString().contains("確認配對")})
             assertEquals("parent",GuardEngine.getRole(ctx));assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))
             assertEquals("ParentPrivate928!",prefs.getString("parent_master_password",null))
         } finally {c.pause().stop().destroy()}

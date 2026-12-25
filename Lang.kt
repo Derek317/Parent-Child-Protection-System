@@ -20,3 +20,6 @@ object Lang {
 }
 
 fun L(zh: String, en: String): String = if (Lang.english) en else zh
+
+/** "1 chat", "2 chats". */
+internal fun count(n: Int, one: String, many: String): String = "$n ${if (n == 1) one else many}"

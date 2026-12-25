@@ -31,7 +31,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         private const val DAY=86_400_000L
         private const val PENDING_TTL=3*DAY
         @Volatile internal var contentLookups=0
-        private const val SENT_LOG_CAP=200
+        internal const val SENT_LOG_CAP=200
         private const val SENT_LOG_DAYS=30
         private val SENT_KINDS=setOf("heartbeat","score_report","alert","message","control")
         private const val SEEN_KEEP=2*FamilySecurity.CONTENT_RECORD_WINDOW_MS

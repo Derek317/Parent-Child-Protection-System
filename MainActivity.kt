@@ -320,7 +320,8 @@ object GuardEngine {
     private const val HELD_FAMILIES = "held_families_json"
     /** Parent: the last pairing did not complete and the previous child phone was kept (overview note until "Got it" or the next Accept). */
     private const val PAIRING_RESTORED = "child_pairing_restored"
-    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
+    private const val COMMAND_NOTE = "parent_command_note"
+    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED, COMMAND_NOTE) + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -1008,6 +1009,12 @@ object GuardEngine {
     }
 
     // ================= 4. REMOTE KEY ROTATION & REMOTE CHILD UNLOCK/RESET =================
+    /** Kind, time and result ("waiting", "sent", "failed") of the parent's last command, for the screen. No code, key or name. */
+    fun parentCommandNote(ctx: Context): JSONObject? = prefs(ctx).getString(COMMAND_NOTE, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } }
+    fun noteParentCommand(ctx: Context, reset: Boolean, result: String) = synchronized(pollLock) {
+        if (isParentMode(ctx)) prefs(ctx).edit().putString(COMMAND_NOTE, JSONObject().put("reset", reset).put("at", System.currentTimeMillis()).put("result", result).toString()).apply()
+    }
+    fun clearParentCommandNote(ctx: Context) = prefs(ctx).edit().remove(COMMAND_NOTE).apply()
     private fun familyKeyCommand(ctx: Context, type: String, newToken: String): JSONObject = JSONObject().put("type", type)
         .put("new_token", newToken).put("new_pin", parentPasswordVerifier(ctx))
         .put("command_id",UUID.randomUUID().toString()).put("ts_ms", System.currentTimeMillis()).put("time", nowDateTimeStr())
@@ -3433,6 +3440,7 @@ class MainActivity : Activity() {
     private fun renderParentLock() {
         if(isDestroyed)return
         themeReveal?.end() // the reveal's snapshot of the old parent screen sits on the decor overlay, above this lock
+        shownList="";pendingScroll=null
         val t=currentTheme()
         val box=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(48),dp(24),dp(24));tag="parent_privacy_lock"
@@ -3444,7 +3452,7 @@ class MainActivity : Activity() {
         box.addView(Button(this).apply {text=L("設定手機螢幕鎖 / Set device lock", "Set a device lock");actionLook(this,t.btnSecondaryBg,t.btnSecondaryText,t);setOnClickListener{
             try{startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){Toast.makeText(this@MainActivity,L("請在 Android 設定啟用螢幕鎖。", "Turn on a screen lock in Android settings."),Toast.LENGTH_LONG).show()}
         }})
-        setContentView(box)
+        setContentView(ScrollView(this).apply{isFillViewport=true;addView(box)})   // large text in landscape: the button stays reachable
     }
     /** Secrets and destructive actions need a device authentication performed right now, not just an open session. */
     private fun requireFreshParentAuth(action: () -> Unit) {
@@ -3508,7 +3516,9 @@ class MainActivity : Activity() {
         renderUi()
         val incoming=deferredParentIntent;deferredParentIntent=null
         if(incoming!=null)handleDeepLinkIntent(incoming)
-        openPendingEvidence();action?.invoke()
+        openPendingEvidence()
+        if(action==null && uiDialogs.isEmpty())maybeShowTermsUpdatedNotice()   // onResume ran while the page was still locked
+        action?.invoke()
     }
     @Deprecated("Native device credential result")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
@@ -3555,6 +3565,10 @@ class MainActivity : Activity() {
     private var displayed15MinCode = ""
     private var lastRenderedSection = ""
     private var lastRenderedPage = ""
+    private var shownList = "" // the alerts or scores list on screen; "" on other pages
+    private var pendingScroll: Int? = null
+    private val SCORES_PAGE = 50
+    private var scoresShown = SCORES_PAGE
     private var pageMotion: ValueAnimator? = null
     private var navShown = "" // "role/destination" of the highlighted tab; "" while the bar is hidden
     private var navPillX = 0f // the highlight's last drawn left edge, px inside the bar
@@ -3864,9 +3878,9 @@ class MainActivity : Activity() {
         when {
             section == "alerts" && evidenceSender != null -> { evidenceSender = null;evidenceConversationKey=null;evidenceDirection="all"; evidencePage = 0; renderUi(animate = true) }
             section.endsWith("_setup") -> navigateTo("role")
-            section == "role" -> super.onBackPressed()
+            section == "role" && GuardEngine.getRole(this) == "unconfigured" -> super.onBackPressed()
             section != "overview" -> navigateTo("overview")
-            else -> navigateTo("role")
+            else -> AppConsent.leaveToHome(this)   // the role page is reached from Settings
         }
     }
     override fun onNewIntent(intent: Intent?) {
@@ -3934,8 +3948,12 @@ class MainActivity : Activity() {
             GuardEngine.PairingBlock.PARENT_DATA_PRESENT -> L("此手機仍保存家長資料，不會被配對邀請刪除。請先離開家庭或重設，再使用邀請。", "This phone still holds parent data, and a pairing invitation will not delete it. Leave the family or reset it first, then use the invitation.")
             null -> return false
         }
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        showMessage(message)
         return true
+    }
+    /** A result or instruction too long for a toast (Android 12 and later show two lines): it stays until it is read. */
+    private fun showMessage(message: String, onRead: () -> Unit = {}) {
+        alert().setMessage(message).setPositiveButton(L("知道了", "Got it")) { _, _ -> onRead() }.show()
     }
     private fun finishPairing() {
         section = "permissions"
@@ -4098,7 +4116,11 @@ class MainActivity : Activity() {
         val focusHint = focus?.hint?.toString(); val selection = focus?.selectionStart ?: -1
         val sameSection = lastRenderedSection == section
         val page = section + when (section) { "alerts" -> "/$evidenceSection/$evidenceSender"; "overview" -> "/$chartMode"; else -> "" } // a sub-tab, an open conversation or a chart mode is its own page
-        val savedY = if (sameSection) scrollView.scrollY else 0
+        // These two pages get their rows later, in the background: the place is kept until they are in, for the same list only.
+        val list = when (section) { "alerts" -> "$page/$evidenceConversationKey/$evidencePage"; "scores" -> section; else -> "" }
+        val savedY = if (!sameSection || list != shownList) 0 else pendingScroll ?: scrollView.scrollY
+        shownList = list; pendingScroll = savedY.takeIf { list.isNotEmpty() }
+        if (section != "scores") scoresShown = SCORES_PAGE
         pageMotion?.cancel()
         contentFrame.removeAllViews()
         screenShell.setBackgroundColor(color(t.bgCanvas))
@@ -4131,6 +4153,11 @@ class MainActivity : Activity() {
         pageMotion = if (animate && lastRenderedPage.isNotEmpty() && page != lastRenderedPage) motion(ObjectAnimator.ofPropertyValuesHolder(scrollView,
             PropertyValuesHolder.ofFloat(View.ALPHA, 0f, 1f), PropertyValuesHolder.ofFloat(View.TRANSLATION_Y, dp(12).toFloat(), 0f)), 220) else null
         lastRenderedSection = section; lastRenderedPage = page; updateStatus()
+    }
+    /** After the background rows of the alerts or scores page were added. */
+    private fun restoreScroll() {
+        val view = scrollView
+        view.post { pendingScroll?.let { if (view === scrollView) { pendingScroll = null; view.scrollTo(0, it) } } }
     }
     private fun buildHeader(t: ThemeColors, role: String) {
         fixedHeader.removeAllViews(); fixedHeader.setBackgroundColor(color(t.bgCanvas))
@@ -4354,6 +4381,7 @@ class MainActivity : Activity() {
         if (connected && GuardEngine.isChildCaptureHeld(this)) card.addView(label(ScoresUi.PARENT_CAPTURE_HELD, 13f, t.textPrimary, true, topPad = 6))
         if (!connected && trust == GuardEngine.ChildTrust.NO_CHILD) card.addView(textAction(L("加入子女 · Add a child", "Add a child")) { startParentPairing() })
         rootContainer.addView(card)
+        renderCommandNote(t)
         renderChildTrust(trust, t)
         if (!GuardEngine.captureServicesAvailable && (trust == GuardEngine.ChildTrust.VERIFIED || trust == GuardEngine.ChildTrust.NOT_VERIFIED) && GuardEngine.scoresModePolicy(this)?.enabled != true)
             rootContainer.addView(noticeCard(t, cardTag = "play_edition_card").apply {
@@ -4384,10 +4412,10 @@ class MainActivity : Activity() {
         val card = makeCard(t)
         card.addView(label(L("${values.sum()} 則", "${values.sum()} alerts"), 34f, t.textPrimary, true, bottomPad = 6))
         card.addView(label("${stats.dates.first()} — ${stats.dates.last()} · ${stats.zone.id}", 12f, t.textMuted, bottomPad = 16))
-        val tabs = LinearLayout(this)
+        val tabs = LinearLayout(this).apply { isBaselineAligned = false }
         for ((mode, title) in listOf("trend" to L("每日趨勢", "Daily trend"), "types" to L("警報分類", "Alert types"))) {
             tabs.addView(choiceButton(title, chartMode == mode, t) { chartMode = mode; renderUi(animate = true) },
-                LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, if (mode == "trend") dp(8) else 0, 0) })
+                LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(0, 0, if (mode == "trend") dp(8) else 0, 0) })
         }
         card.addView(tabs)
         val line = chartMode == "trend"
@@ -4911,14 +4939,14 @@ class MainActivity : Activity() {
     private fun renderParentAlerts(t: ThemeColors) {
         GuardEngine.prepareParentArchive(this)
         val inConversation=evidenceSender!=null
-        heading(evidenceSender ?: when(evidenceSection){"review"->L("需要跟進", "Needs follow-up");"device"->L("裝置與傳送", "Device and sending");else->L("對話記錄", "Conversation records")},
+        heading(evidenceSender ?: when(evidenceSection){"review"->L("需要跟進", "Needs follow-up");"device"->L("裝置與傳送", "Device and sending");else->L("對話記錄", "Chats")},
             if(inConversation)L("只顯示實際擷取內容，按可確認的先後順序整理。", "Only what was actually captured is shown, arranged in an order that can be confirmed.") else L("按對話對象整理。一般訊息與需要跟進的內容分開。", "Arranged by who the conversation is with. Ordinary messages are kept apart from items that need follow-up."),t)
         if(inConversation)backLink(L("返回對話列表", "Back to conversation list")) { evidenceSender=null;evidenceConversationKey=null;evidenceDirection="all";evidencePage=0;renderUi(animate=true) }
         else {
-            val tabs=LinearLayout(this)
-            for((key,title) in listOf("conversations" to L("對話記錄", "Conversation records"),"review" to L("需要跟進", "Needs follow-up"),"device" to L("裝置與傳送", "Device and sending"))) {
+            val tabs=LinearLayout(this).apply{isBaselineAligned=false}   // a title of two lines is not cut off
+            for((key,title) in listOf("conversations" to L("對話記錄", "Chats"),"review" to L("需要跟進", "Needs follow-up"),"device" to L("裝置與傳送", "Device and sending"))) {
                 tabs.addView(choiceButton(title,evidenceSection==key,t){evidenceSection=key;evidencePage=0;alertFilter="all";evidenceDirection="all";renderUi(animate=true)}.apply{textSize=13f},
-                    LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(0,0,if(key=="device")0 else dp(8),0)})
+                    LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(0,0,if(key=="device")0 else dp(8),0)})
             }
             rootContainer.addView(tabs)
             if(GuardEngine.captureServicesAvailable)rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))L("雙向擷取已確認 · 查看範圍", "Two-way capture confirmed · view scope") else L("雙向擷取尚未確認 · 前往設定", "Two-way capture not confirmed yet · go to Settings")){showFullCaptureSetup(t)})
@@ -4930,7 +4958,9 @@ class MainActivity : Activity() {
             }
         })
         val search=inputBox(t,L("搜尋帳號或訊息", "Search accounts or messages"),evidenceSearch,remember=false).apply{tag="evidence_search";maxLines=1}
-        val searchUpdate=Runnable{evidencePage=0;renderUi()}
+        lateinit var load:()->Unit
+        // Only the rows are loaded again: a new search box would end what a Chinese keyboard is still composing.
+        val searchUpdate=Runnable{evidencePage=0;load()}
         search.addTextChangedListener(object:TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){evidenceSearch=s?.toString()?:"";uiHandler.removeCallbacks(searchUpdate);uiHandler.postDelayed(searchUpdate,300)}
@@ -4955,13 +4985,15 @@ class MainActivity : Activity() {
             pair.forEachIndexed{index,button->toolRow.addView(button,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(0,dp(4),if(index==0 && pair.size>1)dp(8)else 0,dp(6))})}
             rootContainer.addView(toolRow)
         }
+        val container=rootContainer;val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};container.addView(results)
+        load={
         if(evidencePage==0)evidenceCursors.clear()
         val query=EvidenceQuery(evidenceSearch,if(!inConversation && evidenceSection=="device")"any" else alertFilter,if(evidenceConversationKey==null)evidenceSender?.trim()?.removePrefix("@")?.lowercase(Locale.ROOT) else null,
             evidenceSaved,if(evidenceDays==0)0 else System.currentTimeMillis()-evidenceDays*86_400_000L,if(inConversation)0 else evidencePage,
             evidenceConversationKey,if(inConversation)"conversations" else evidenceSection,if(!inConversation && evidenceSection=="review")evidenceReview else "all",evidenceDirection,
             if(inConversation)evidenceCursors[evidencePage] else null)
-        val scope=GuardEngine.getChannelTopic(this);val session=GuardEngine.captureRelaySession(this);val container=rootContainer
-        val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};container.addView(results)
+        val scope=GuardEngine.getChannelTopic(this);val session=GuardEngine.captureRelaySession(this)
+        results.removeAllViews()
         results.addView(stateNote(Note.LOADING,L("正在搜尋本機記錄…", "Searching the records on this phone…"),t,"evidence_loading"))
         thread {
             try {
@@ -5007,17 +5039,21 @@ class MainActivity : Activity() {
                     paging.addView(label(L("第 ${evidencePage+1} 頁", "Page ${evidencePage+1}"),13f,t.textMuted).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(0,dp(48),1f))
                     if(more)paging.addView(textAction(if(inConversation)L("較早訊息", "Older messages") else L("下一頁", "Next page")){evidencePage++;scrollView.scrollTo(0,0);renderUi()},LinearLayout.LayoutParams(0,-2,1f))
                     results.addView(paging)
+                    restoreScroll()
                 }
             } catch(_:Exception) {
                 uiHandler.post{if(!isDestroyed && rootContainer===container && GuardEngine.captureRelaySession(this)==session){results.removeAllViews();results.addView(stateNote(Note.ERROR,L("未能讀取本機記錄，請保留資料並重試。", "Could not read the records on this phone. Keep the data and try again."),t))}}
             }
         }
+        }
+        load()
         rootContainer.addView(textAction(L("重新同步可用記錄", "Sync available records again")){thread{GuardEngine.pollChannelOnce(applicationContext,since="all")};Toast.makeText(this,L("正在同步；未擷取或中繼站已過期的內容無法復原。", "Syncing. Content that was not captured, or that has expired on the relay, cannot be recovered."),Toast.LENGTH_LONG).show()})
         if(!inConversation)rootContainer.addView(textAction(L("刪除此家庭的全部證據", "Delete all evidence for this family"), t.warmCoral){
             alert(critical = true).setTitle(L("永久刪除證據？", "Delete the evidence for good?")).setMessage(L("將刪除此家庭本機記錄及收藏。圖表統計保留；操作無法復原。", "This deletes this family's records and saved items on this phone. The chart statistics are kept. This cannot be undone."))
                 .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("永久刪除", "Delete for good")){_,_->requireFreshParentAuth{GuardEngine.clearParentAlerts(this);evidencePage=0;renderUi()}}.show()
         })
     }
+    private fun reviewState(message:JSONObject)=when(message.optString("_review_state")){"reviewed"->L("已查看", "Seen");"follow_up"->L("待跟進", "To follow up");else->L("新記錄", "New")}
     private fun conversationBubble(message:JSONObject,t:ThemeColors):View {
         val outgoing=message.optString("direction")=="outgoing"
         val holder=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setPadding(0,dp(4),0,dp(4))}
@@ -5029,7 +5065,7 @@ class MainActivity : Activity() {
             setOnClickListener(sessionClick{showAlertDetails(message,t)})
         }
         bubble.addView(label((if(message.optBoolean("_saved"))L("已儲存 · ", "Saved · ") else "")+evidenceSpeaker(message),13f,t.textPrimary,true,bottomPad=6))
-        if(ConversationCapture.actionable(message))bubble.addView(label(alertTitle(message.optString("reason"))+" · "+when(message.optString("_review_state")){"reviewed"->L("已查看", "Seen");"follow_up"->L("待跟進", "To follow up");else->L("新記錄", "New")},12f,t.warmCoral,bottomPad=6))
+        if(ConversationCapture.actionable(message))bubble.addView(label(alertTitle(message.optString("reason"))+" · "+reviewState(message),12f,t.warmCoral,bottomPad=6))
         if(signalLabels(message).isNotEmpty())bubble.addView(label(signalLabels(message),12f,t.warmHoney,bottomPad=6))
         bubble.addView(label(shortEvidence(evidenceBody(message)),15f,t.textPrimary,bottomPad=8).apply{maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END})
         bubble.addView(label("${evidenceClock(message)}\n${evidenceSource(message)}"+(if(message.optBoolean("possible_duplicate"))L(" · 可能重複", " · possible duplicate") else ""),12f,t.textMuted))
@@ -5052,14 +5088,15 @@ class MainActivity : Activity() {
         showSheet(if(stored.optString("type")=="captured_message")ConversationCapture.displayLabel(stored.optString("conversation_label"),unidentified)else alertTitle(stored.optString("reason"))) { dialog ->
             val reason = stored.optString("reason");val sender = stored.optString("sender",L("未識別來源", "Unknown source"))
             addView(label("${evidenceSpeaker(stored)}\n${evidenceClock(stored)}\n${evidenceSource(stored)}",13f,t.textSecondary,bottomPad=16))
+            if(ConversationCapture.actionable(stored))addView(label(L("跟進狀態：", "Follow-up status: ")+reviewState(stored),13f,t.textPrimary,true,bottomPad=12).apply{tag="evidence_review_state"})
             if(unidentified)addView(stateNote(Note.WARNING,L("舊版曾把導覽按鈕當作對話名稱，這些內容可能來自不同對話。原文保留，無法可靠還原對象，請勿據此判定發訊人。", "An older version used a navigation button as the conversation name, so these items may come from different conversations. The original text is kept, but who it was with cannot be restored reliably, so do not use it to decide who sent a message."),t))
             addView(label(if(reason=="archive_recovery")L("原始舊資料未能自動解析，完整原始內容保留於此，可複製後尋求復原協助。", "The old data could not be read automatically. The full original content is kept here, and you can copy it to ask for recovery help.") else if(stored.optBoolean("_legacy_partial"))L("舊版本記錄，內容可能已截短，無法復原未保留的部分。", "Record from an older version. The content may have been shortened, and the parts that were not kept cannot be recovered.") else L("保留 App 實際擷取的文字，未必涵蓋 Instagram 原始對話的全部內容。", "Keeps the text the app actually captured. It may not cover everything in the original Instagram conversation."),12f,t.textMuted,bottomPad=14))
             addView(label(evidenceBody(stored),16f,t.textPrimary,bottomPad=20).apply{setTextIsSelectable(true)})
             if(reason=="sexual_or_grooming_content")addView(actionButton(L("尋求協助建議", "Get help advice"),t.btnSecondaryBg,t.btnSecondaryText) { dialog.dismiss();showSafetyAdvice(stored,t) })
             fun actions(vararg buttons:Button) {
                 val vertical=resources.configuration.fontScale>1.3f
-                val row=LinearLayout(this@MainActivity).apply{orientation=if(vertical)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL}
-                buttons.forEach{button->row.addView(button,LinearLayout.LayoutParams(if(vertical)-1 else 0,-2,if(vertical)0f else 1f).apply{setMargins(0,dp(4),dp(4),dp(8))})}
+                val row=LinearLayout(this@MainActivity).apply{orientation=if(vertical)LinearLayout.VERTICAL else LinearLayout.HORIZONTAL;isBaselineAligned=false}
+                buttons.forEach{button->row.addView(button,LinearLayout.LayoutParams(if(vertical)-1 else 0,if(vertical)-2 else -1,if(vertical)0f else 1f).apply{setMargins(0,dp(4),dp(4),dp(8))})}
                 addView(row)
             }
             actions(actionButton(if(stored.optBoolean("_saved"))L("取消儲存", "Remove from saved") else L("儲存此訊息", "Save this message"),t.btnSecondaryBg,t.btnSecondaryText) {
@@ -5097,7 +5134,7 @@ class MainActivity : Activity() {
             if(!unidentified && reason in setOf("stranger_message","sexual_or_grooming_content") && !sender.startsWith("子女留言") &&
                 stored.optString("conversation_kind")!="group" && handle.matches(Regex("[a-z0-9._]{2,30}")) &&
                 handle !in GuardEngine.getTrustedHandles(this@MainActivity) && !GuardEngine.isChildSelfHandle(this@MainActivity,handle) && !handle.contains("instagram")) {
-                addView(actionButton(L("加入信任好友並解除封鎖", "Add as trusted friend and unblock"),t.btnSecondaryBg,t.btnSecondaryText) { addTrustedSender(handle);GuardEngine.syncTrustedFromParent(this@MainActivity);dialog.dismiss() })
+                addView(actionButton(L("加入信任好友", "Add as trusted friend"),t.btnSecondaryBg,t.btnSecondaryText) { addTrustedSender(handle);GuardEngine.syncTrustedFromParent(this@MainActivity);dialog.dismiss() })
             }
             addView(actionButton(L("刪除此記錄", "Delete this record"),t.btnSecondaryBg,t.warmCoral) {
                 alert(critical = true).setTitle(L("永久刪除此記錄？", "Delete this record for good?")).setMessage(L("此操作會移除本機文字及收藏，無法復原。", "This removes the text and the saved item on this phone. It cannot be undone."))
@@ -5659,6 +5696,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || rootContainer !== container || GuardEngine.captureRelaySession(this) != session) return@post
                 results.removeAllViews()
                 showScoresModel(results, model ?: ScoresPageModel(ScoresPage.ERROR, emptyList(), 0, 0, null), t)
+                restoreScroll()
             }
         }
     }
@@ -5708,7 +5746,9 @@ class MainActivity : Activity() {
         out.addView(notice)
         ScoresUi.listHeading(m)?.let { heading ->
             out.addView(label(heading, 16f, t.textPrimary, true, topPad = 16, bottomPad = 10).apply { tag = "scores_list_title" })
-            for (row in m.rows) out.addView(scoreRow(row, t))
+            for (row in m.rows.take(scoresShown)) out.addView(scoreRow(row, t))   // highest first
+            val hidden = m.rows.size - scoresShown
+            if (hidden > 0) out.addView(actionButton(L("顯示更多 · 尚有 $hidden 個對話", "Show more · ${count(hidden, "more chat", "more chats")}"), t.btnSecondaryBg, t.btnSecondaryText) { scoresShown += SCORES_PAGE; renderUi() }.apply { tag = "scores_show_more" })
         }
     }
     /** Manual upload only: one request per 24 hours. Nothing here says the request was delivered or read. */
@@ -5777,6 +5817,11 @@ class MainActivity : Activity() {
         line.addView(android.widget.Switch(this).apply {
             isChecked = on; isEnabled = usable; isClickable = false; isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; tag = "scores_mode_switch_view"
+            // Drawn here: the phone maker's own switch can be too pale on a light card.
+            val fill = if (on) t.accentSeafoam else t.textMuted
+            trackDrawable = background(fill, 14).apply { setSize(dp(48), dp(28)) }
+            thumbDrawable = background(t.bgCard, 14).apply { setSize(dp(28), dp(28)); setStroke(dp(4), color(fill)) }
+            trackTintList = null; thumbTintList = null; if (!usable) alpha = .7f
         })
         rootContainer.addView(line, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(8)) })
         if (on) {
@@ -5907,11 +5952,11 @@ class MainActivity : Activity() {
         if (GuardEngine.isParentMode(this) || GuardEngine.isChildMode(this)) backLink()   // no overview to go back to before a role is set
         heading(L("保護，照你的步調。", "Protection at your own pace."), L("把常用設定留在容易找到的地方。", "Keep the settings you use most where they are easy to find."), t)
         sectionTitle(L("顯示方式", "Display"), t)
-        val modes = LinearLayout(this)
+        val modes = LinearLayout(this).apply { isBaselineAligned = false }
         for ((bright, text) in listOf(true to L("淺色模式", "Light mode"), false to L("深色模式", "Dark mode"))) {
             lateinit var mode: Button
             mode = choiceButton(text, GuardEngine.isBrightTheme(this) == bright, t) { switchTheme(bright, mode) }
-            modes.addView(mode, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
+            modes.addView(mode, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(0, 0, dp(8), 0) })
         }
         rootContainer.addView(modes)
         sectionTitle(L("語言 · Language", "Language"), t)
@@ -5964,7 +6009,7 @@ class MainActivity : Activity() {
     private fun showSentLog(t: ThemeColors) = showSheet(L("已傳送記錄 · Sent log", "Sent log")) { dialog ->
         tag = "sent_log"
         addView(label(L("這裡不含訊息文字，除非該行寫明「訊息」。 · Nothing here contains message text unless the line says \"message\".", "Nothing here contains message text unless the line says \"message\"."), 13f, t.textSecondary, bottomPad = 12))
-        val entries = FamilyEvidence(this@MainActivity).use { it.sentLog(GuardEngine.getChannelTopic(this@MainActivity)) }
+        val entries = FamilyEvidence(this@MainActivity).use { it.sentLog(GuardEngine.getChannelTopic(this@MainActivity), FamilyEvidence.SENT_LOG_CAP) }
         if (entries.isEmpty()) addView(label(L("尚未傳送任何記錄。 · Nothing has been sent yet.", "Nothing has been sent yet."), 14f, t.textPrimary, bottomPad = 12))
         val time = SimpleDateFormat("MM-dd HH:mm", Locale.US)
         for (entry in entries) addView(label("${time.format(Date(entry.sentAt))}  ${sentKindName(entry.kind)}", 14f, t.textPrimary, bottomPad = 8))
@@ -6011,6 +6056,7 @@ class MainActivity : Activity() {
     private fun renderRoleSwitchFooter(t: ThemeColors, requirePin: Boolean) {
         sectionTitle(L("家庭管理", "Family management"), t)
         if(GuardEngine.isParentMode(this))rootContainer.addView(row("clock",L("保留期限與舊記錄預覽", "Retention period and old-record preview"),L("設定新記錄到期日；舊記錄須確認後採用。", "Set when new records expire. Old records apply only after you confirm."),t){showRetentionSettings(t)})
+        if (GuardEngine.isParentMode(this)) renderCommandNote(t)
         if (GuardEngine.isParentMode(this)) rootContainer.addView(row("key", L("家長主密碼與金鑰", "Parent master password and keys"), L("密碼查看、金鑰更新及遠端救援", "See the password, update keys and remote rescue"), t) {
             showSheet(L("家長主密碼與金鑰", "Parent master password and keys")) { dialog ->
                 addView(actionButton(L("查看家長主密碼", "See the parent master password"), t.btnSecondaryBg, t.btnSecondaryText) {
@@ -6106,14 +6152,14 @@ class MainActivity : Activity() {
                 // The signed release must leave before the room does: a deleted room delivers nothing.
                 releaseChildSheet(L("刪除舊中繼房間", "Delete the old relay room"),L("先向子女手機送出已簽署的解除指令，然後刪除舊中繼房間。子女手機收到後會清除舊配對的金鑰及未傳送記錄；若它離線，需當面重新配對。", "First sends a signed release command to the child phone, then deletes the old relay room. Once the child phone receives it, it clears the old pairing's key and unsent records. If it is offline, pair it again in person."),purgeFamily=true) { resetSent, confirmed ->
                     if(resetSent && !confirmed){
-                        Toast.makeText(this@MainActivity,L("解除指令未獲中繼站確認，舊中繼房間未刪除：現在刪除可能令子女手機收不到解除指令。請稍後再試，或改選「只建立新配對」。\nThe relay did not confirm the release, so the old relay room was not deleted: deleting it now could stop the release reaching the child phone. Try again later.", "The relay did not confirm the release, so the old relay room was not deleted: deleting it now could stop the release reaching the child phone. Try again later."),Toast.LENGTH_LONG).show()
+                        showMessage(L("解除指令未獲中繼站確認，舊中繼房間未刪除：現在刪除可能令子女手機收不到解除指令。請稍後再試，或改選「只建立新配對」。\nThe relay did not confirm the release, so the old relay room was not deleted: deleting it now could stop the release reaching the child phone. Try again later.", "The relay did not confirm the release, so the old relay room was not deleted: deleting it now could stop the release reaching the child phone. Try again later."))
                         return@releaseChildSheet
                     }
                     val expected=GuardEngine.captureRelaySession(this@MainActivity)
                     CloudRelay.retireRoom(this@MainActivity){ok,message->runOnUiThread{
                         if(isDestroyed || !parentUnlocked() || GuardEngine.captureRelaySession(this@MainActivity)!=expected)return@runOnUiThread
                         if(ok)create(resetSent,roomDeleted=true)
-                        else Toast.makeText(this@MainActivity,if(resetSent)L("$message 子女手機如已解除，請在「加入子女」以 QR 碼重新配對。\nIf the child phone was released, pair it again by QR code under “Add a child”.", "$message If the child phone was released, pair it again by QR code under “Add a child”.") else message,Toast.LENGTH_LONG).show()
+                        else showMessage(if(resetSent)L("$message 子女手機如已解除，請在「加入子女」以 QR 碼重新配對。", "$message If the child phone was released, pair it again by QR code under “Add a child”.") else message)
                     }}
                 }
             }})
@@ -6129,15 +6175,33 @@ class MainActivity : Activity() {
         Toast.makeText(this, L("正在傳送已簽署的家長指令。", "Sending the signed parent command."), Toast.LENGTH_SHORT).show()
         // A replaced child phone that still waits for its release is released with the current one.
         if (resetChild) try { GuardEngine.releaseHeldFamilies(this) } catch (_: Exception) {}
+        GuardEngine.noteParentCommand(this, resetChild, "waiting")
         GuardEngine.rotateKeyAndNotifyChild(this, resetChild) { success ->
+            GuardEngine.noteParentCommand(applicationContext, resetChild, if (success) "sent" else "failed")   // first: leaving the screen drops everything posted below
             uiHandler.post {
                 if (!activityVisible || !GuardEngine.isParentMode(this)) return@post
-                val sent = if (!resetChild) L("指令已發送，請等待子女手機確認。", "The command was sent. Wait for the child phone to confirm.")
-                    else GuardEngine.releaseDelayNotice().let { (zh, en) -> L("指令已發送，請等待子女手機確認。$zh / The command was sent; wait for the child phone to confirm. $en", "The command was sent. Wait for the child phone to confirm. $en") }
-                Toast.makeText(this, if (success) sent else L("未能發送，保留目前配對。請查看診斷後重試。", "Could not send. The current pairing is kept. Check the diagnostics, then try again."), Toast.LENGTH_LONG).show()
                 renderUi()
+                // A key update starts a new session and locks the page: the note is then there after the unlock.
+                if (parentUnlocked()) GuardEngine.parentCommandNote(this)?.let { showMessage(commandNoteText(it)) { GuardEngine.clearParentCommandNote(this); renderUi() } }
             }
         }
+    }
+    private fun commandNoteText(note: JSONObject): String {
+        val reset = note.optBoolean("reset")
+        val name = if (reset) L("遠端重設子女手機", "Remote reset of the child phone") else L("更新金鑰", "Key update")
+        return "$name · ${evidenceTime(note.optLong("at"))}\n" + when (note.optString("result")) {
+            "sent" -> if (!reset) L("指令已發送，請等待子女手機確認。", "The command was sent. Wait for the child phone to confirm.")
+                else GuardEngine.releaseDelayNotice().let { (zh, en) -> L("指令已發送，請等待子女手機確認。$zh", "The command was sent. Wait for the child phone to confirm. $en") }
+            "failed" -> L("未能發送，保留目前配對。請查看診斷後重試。", "Could not send. The current pairing is kept. Check the diagnostics, then try again.")
+            else -> L("尚未收到中繼站的結果。如一直沒有結果，請重試。", "No answer from the relay yet. If none arrives, try again.")
+        }
+    }
+    /** The last parent command's result, on the overview and above the keys row, until the parent dismisses it. */
+    private fun renderCommandNote(t: ThemeColors) {
+        val note = GuardEngine.parentCommandNote(this) ?: return
+        rootContainer.addView(stateNote(if (note.optString("result") == "sent") Note.EMPTY else Note.WARNING, commandNoteText(note), t, cardTag = "parent_command_note").apply {
+            addView(textAction(L("知道了", "Got it")) { GuardEngine.clearParentCommandNote(this@MainActivity); renderUi() }.apply { tag = "parent_command_note_ok" })
+        })
     }
     private var activeSheet: Dialog? = null
     private var storageReady = false
@@ -6165,7 +6229,7 @@ class MainActivity : Activity() {
         content.addView(label(L("無法開啟加密儲存空間", "Cannot open the encrypted storage"), 21f, t.textPrimary, true, bottomPad = 16))
         content.addView(label(L("現有資料已保留。請先解鎖手機再重試。如持續失敗，請保留 App 資料並聯絡支援；請勿清除資料或重新配對。", "Your existing data is kept. Unlock the phone, then try again. If it keeps failing, keep the app data and contact support; do not clear the data or pair again."), 16f, t.textPrimary, bottomPad = 24))
         content.addView(Button(this).apply { text = L("重試", "Try again"); actionLook(this, t.btnPrimaryBg, t.btnPrimaryText, t); setOnClickListener { recreate() } })
-        setContentView(content)
+        setContentView(ScrollView(this).apply { isFillViewport = true; addView(content) })
     }
     private val uiDialogs = mutableSetOf<Dialog>()
     private fun trackDialog(dialog: Dialog, onDismiss: (() -> Unit)? = null) {
@@ -6234,7 +6298,7 @@ class MainActivity : Activity() {
         val handle = View(this).apply { background = background(t.borderSubtle, 3) }
         wrap.addView(handle, LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; setMargins(0, 0, 0, dp(14)) })
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(label(title, 21f, t.textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(label(title, 21f, t.textPrimary, true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
         header.addView(iconButton("x", L("關閉對話框", "Close dialog")) { dialog.dismiss() }); wrap.addView(header)
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, 0) }
         body.content(dialog); wrap.addView(body)
