@@ -94,13 +94,14 @@ class ParentPairing(
     }
     /** [childKey] to pin, [token] = T1 to store, [family] the new room, [complete] = M3 to send there (encrypted under T1). */
     data class Result(val childKey: String, val token: String, val pictures: String, val childModel: String,
-                      val family: Pairing.Rendezvous, val complete: JSONObject) {
+                      val family: Pairing.Rendezvous, val complete: JSONObject, /** PhoneProof.challenge of this pairing. */ val proofChallenge: ByteArray) {
         override fun toString() = "Result(childKey=$childKey)"
     }
 
     var state: ParentPairingState = ParentPairingState.Idle
         private set
     private var parentKey = ""
+    private var proofChallenge = ByteArray(0)
     private var scope = ""
     private var startedAt = 0L
     private var expiresAt = 0L
@@ -129,6 +130,7 @@ class ParentPairing(
         val exp = now + PairingCrypto.QR_LIFETIME_MS
         val qr = PairingCrypto.buildPairingQr(s, p, exp)
         val rendezvous = Pairing.rendezvous(s, p)
+        proofChallenge = PhoneProof.challenge(s, p)
         this.parentKey = p; ephemeral = own; secret = s; scope = rendezvous.scope; startedAt = now; expiresAt = exp
         state = ParentPairingState.ShowingQr(exp)
         return Start(qr, rendezvous, exp)
@@ -199,7 +201,7 @@ class ParentPairing(
         val commandId = newId()
         val payload = JSONObject().put("type", "pair_complete").put("scope", family.scope).put("command_id", commandId).put("ts_ms", now)
             .put("new_pin", passwordVerifier).put("k_hash", Pairing.sha256Hex(childKey))
-        val result = Result(childKey, t1, pictures, childModel, family, Pairing.commandRecord(sign(payload), commandId))
+        val result = Result(childKey, t1, pictures, childModel, family, Pairing.commandRecord(sign(payload), commandId), proofChallenge)
         state = ParentPairingState.Accepted
         clear()
         return result
@@ -238,8 +240,8 @@ sealed class ChildPairingState {
 
 /** One per scan. Single use. Any failure or timeout cancels and deletes the child signing key through [deleteKey]. */
 class ChildPairing(
-    /** FamilySecurity.createChildSigningKey(ctx). */
-    private val createKey: () -> FamilySecurity.ChildSigningKey,
+    /** FamilySecurity.createChildSigningKey(ctx, PhoneProof.challenge of this QR code). */
+    private val createKey: (ByteArray) -> FamilySecurity.ChildSigningKey,
     /** FamilySecurity.deleteChildSigningKey(ctx, alias). */
     private val deleteKey: (String) -> Unit,
     private val palette: List<String>,
@@ -285,7 +287,7 @@ class ChildPairing(
             return cancelled(if (expired) Pairing.CancelReason.EXPIRED else Pairing.CancelReason.BAD_MESSAGE)
         }
         try {
-            val created = createKey()
+            val created = createKey(PhoneProof.challenge(qr.secret, qr.parentKey))
             key = created
             k = requireNotNull(Pairing.canonicalKey(created.publicKey))
             val ownEphemeral = newEphemeral()

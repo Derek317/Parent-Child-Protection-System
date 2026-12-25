@@ -345,8 +345,18 @@ object GuardEngine {
      *  for a pinned child, {"prefs"} with [heldChildKeys]. Released after the new child's verified record; see [expireUnconfirmedChildPairing]. */
     private const val HELD_FAMILIES = "held_families_json"
     /** Parent: the last pairing did not complete and the previous child phone was kept (overview note until "Got it" or the next Accept). */
+    /** Parent: what the paired child's key had to be made for (set by a pairing with this version), and "ok" once PhoneProof held or "seen" once the note was read. */
+    private const val PROOF_CHALLENGE = "child_proof_challenge"
+    private const val CHILD_PROOF = "child_proof"
+    fun childPhoneNotProven(ctx: Context): Boolean = isParentMode(ctx) && prefs(ctx).contains(PROOF_CHALLENGE) && !prefs(ctx).contains(CHILD_PROOF)
+    fun dismissPhoneNotProven(ctx: Context) { prefs(ctx).edit().putString(CHILD_PROOF, "seen").apply() }
+    private fun checkPhoneProof(ctx: Context, proof: String?) {
+        val challenge = prefs(ctx).getString(PROOF_CHALLENGE, null) ?: return
+        if (PhoneProof.proves(proof, java.util.Base64.getUrlDecoder().decode(challenge), pinnedChildKey(ctx) ?: return, PhoneProof.ownSigners(ctx)))
+            prefs(ctx).edit().putString(CHILD_PROOF, "ok").apply()
+    }
     private const val PAIRING_RESTORED = "child_pairing_restored"
-    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED, ENDED_PAIRING_NOTICE_MS, "private_until_ms") + DeliveryHealth.PARENT_KEYS
+    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PROOF_CHALLENGE, CHILD_PROOF, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED, ENDED_PAIRING_NOTICE_MS, "private_until_ms") + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -1549,7 +1559,7 @@ object GuardEngine {
     }
     /** [created] receives K as soon as it exists: the child proves it to the new family room before M3 (relay v2). */
     fun newChildPairing(ctx: Context, created: (FamilySecurity.ChildSigningKey) -> Unit = {}): ChildPairing =
-        ChildPairing({ FamilySecurity.createChildSigningKey(ctx).also(created) }, { FamilySecurity.deleteChildSigningKey(ctx, it) }, EMOJI_PALETTE.toList()).also { live(it) }
+        ChildPairing({ FamilySecurity.createChildSigningKey(ctx, it).also(created) }, { FamilySecurity.deleteChildSigningKey(ctx, it) }, EMOJI_PALETTE.toList()).also { live(it) }
 
     /** The pairing machines of this process, held weakly: a machine nobody holds any more stops counting. */
     private val livePairings = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Any, Boolean>())
@@ -1639,6 +1649,7 @@ object GuardEngine {
             val replaced = if (pairingReplacesChild(ctx)) getOrCreateFamilyToken(ctx) else null
             val change = JSONObject().put(PINNED_CHILD_KEY, key).put(PAIRING_PENDING_MS, now)
             for (stale in heldChildKeys + listOf(PAIRING_FAILED, PAIRING_CANCELLED, PAIRING_RESTORED, CHILD_REMOTE_RESET, REMOTE_RESET_EVENT, QUIET_DROPS)) if (stale != PINNED_CHILD_KEY) change.put(stale, JSONObject.NULL)
+            change.put(PROOF_CHALLENGE, java.util.Base64.getUrlEncoder().encodeToString(result.proofChallenge))
             if (replaced != null) {
                 val held = JSONObject().put("token", replaced)
                 if (pinnedChildKey(ctx) != null) held.put("prefs", prefs(ctx).all.let { all -> JSONObject().apply { for (name in heldChildKeys) put(name, all[name] ?: JSONObject.NULL) } })
@@ -1659,7 +1670,7 @@ object GuardEngine {
     }
 
     /** What this parent knows about its pinned child: kept with a held family so that it can become the paired one again. */
-    private val heldChildKeys = listOf(PINNED_CHILD_KEY, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
+    private val heldChildKeys = listOf(PINNED_CHILD_KEY, PROOF_CHALLENGE, CHILD_PROOF, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
         "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json") + DeliveryHealth.PARENT_KEYS
 
     /** Parent, after a verified record of the paired child: every held child phone gets its signed reset in its own room, signed only
@@ -1735,7 +1746,8 @@ object GuardEngine {
         } catch (_: Exception) { false }
         if (!ok) { try { FamilySecurity.deleteChildSigningKey(ctx, result.childKeyAlias) } catch (_: Exception) {}; return false }
         cpChildKeyRefused = false
-        sendAlertFromChild(ctx, "pairing_verified", Build.MODEL ?: "Child_Phone", "子女手機已用 QR 碼完成配對。", bypassDedupe = true)
+        sendAlertFromChild(ctx, "pairing_verified", Build.MODEL ?: "Child_Phone", "子女手機已用 QR 碼完成配對。", bypassDedupe = true,
+            extra = FamilySecurity.childKeyProof(result.childKeyAlias)?.let { JSONObject().put(PhoneProof.FIELD, it) })
         return true
     }
 
@@ -2634,6 +2646,9 @@ object GuardEngine {
                         }
                         prefs(ctx).edit().putString("capture_child_ack_id",inner.getString("policy_id")).apply()
                     }
+                    // Certificates of the child's phone: checked here, never kept.
+                    val proof = inner.remove(PhoneProof.FIELD) as? String
+                    if (verified != null && inner.optString("reason") == "pairing_verified") checkPhoneProof(ctx, proof)
                     val inserted = recordParentAlert(ctx, inner, "relay:$msgId")
                     sendDeliveryReceipt(ctx,inner.optString("event_id"),inner.optBoolean("receipt_requested"))
                     if (!inserted) return RelayConsumption.CONSUMED
@@ -4805,6 +4820,10 @@ class MainActivity : Activity() {
             GuardEngine.ChildTrust.VERIFIED -> if (GuardEngine.previousChildRestored(this)) rootContainer.addView(stateNote(Note.WARNING, L("新的配對未有完成，之前的配對已保留。如之前的子女手機已重設或重新安裝 Convoy，請重新配對。\nThe new pairing did not complete, so the previous pairing is kept. If that child phone was reset or Convoy was installed again on it, pair again.", "The new pairing did not complete, so the previous pairing is kept. If that child phone was reset or Convoy was installed again on it, pair again."), t, cardTag = "child_pairing_restored").apply {
                 addView(textAction(L("重新配對 · Pair again", "Pair again")) { startParentPairing() })
                 addView(textAction(L("知道了", "Got it")) { GuardEngine.dismissPreviousChildRestored(this@MainActivity); renderUi() })
+            })
+            else if (GuardEngine.childPhoneNotProven(this)) rootContainer.addView(stateNote(Note.WARNING, L("此手機未能證明是未經改動的手機。許多正常手機亦不支援此檢查，守護照常運作。請親自確認：配對時顯示 6 位數字的，是子女平日使用的手機。\nThis phone could not prove that it is an unmodified phone. Many ordinary phones do not support this check, and protection works as usual. Check for yourself that the phone that showed the 6 digits is the one your child uses every day.",
+                "This phone could not prove that it is an unmodified phone. Many ordinary phones do not support this check, and protection works as usual. Check for yourself that the phone that showed the 6 digits is the one your child uses every day."), t, "child_phone_not_proven").apply {
+                addView(textAction(L("知道了", "Got it")) { GuardEngine.dismissPhoneNotProven(this@MainActivity); renderUi() })
             })
             GuardEngine.ChildTrust.NOT_VERIFIED -> rootContainer.addView(noticeCard(t, cardTag = "child_not_verified").apply {
                 addView(iconLine("shield-warning", t.warmHoney, L("舊配對已結束 · The old pairing has ended", "The old pairing has ended"), t, 15f))

@@ -59,6 +59,11 @@ class TestKeyStore : KeyStoreSpi() {
         /** Whether each EC generation asked for StrongBox; [failStrongBox] makes such a request fail as a phone without it does. */
         val strongBoxRequests = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
         var failStrongBox = false
+        /** The attestation challenge of each EC generation (null: none); [failAttestation] refuses one as a phone without attestation does. */
+        val attestationRequests = java.util.Collections.synchronizedList(mutableListOf<ByteArray?>())
+        var failAttestation = false
+        /** The certificate chain the Keystore reports for a key, when a test needs more than the key's own certificate. */
+        var chainFor: ((PublicKey) -> Array<Certificate>)? = null
         @Volatile var onLoad: () -> Unit = {}
     }
     override fun engineLoad(stream: InputStream?, password: CharArray?) { check(!failReads) { "Synthetic unavailable Keystore" }; onLoad() }
@@ -72,7 +77,7 @@ class TestKeyStore : KeyStoreSpi() {
     override fun engineIsCertificateEntry(alias: String): Boolean = false
     override fun engineGetCreationDate(alias: String): Date? = if (engineContainsAlias(alias)) Date(0) else null
     override fun engineGetCertificate(alias: String): Certificate? = certificates[alias]
-    override fun engineGetCertificateChain(alias: String): Array<Certificate>? = certificates[alias]?.let { arrayOf(it) }
+    override fun engineGetCertificateChain(alias: String): Array<Certificate>? = certificates[alias]?.let { chainFor?.invoke(it.publicKey) ?: arrayOf(it) }
     override fun engineGetCertificateAlias(cert: Certificate?): String? = certificates.entries.firstOrNull { it.value == cert }?.key
     override fun engineSetEntry(alias: String, entry: KeyStore.Entry, protection: KeyStore.ProtectionParameter?) {
         check(!failEcImport) { "Synthetic EC import failure" }
@@ -117,18 +122,21 @@ class TestEcPrivateKey(val delegate: PrivateKey) : PrivateKey {
 class EcTestKeys : KeyPairGeneratorSpi() {
     private var alias = ""
     private var strongBox = false
+    private var challenge: ByteArray? = null
     override fun initialize(keysize: Int, random: SecureRandom?) = throw UnsupportedOperationException()
     override fun initialize(params: AlgorithmParameterSpec, random: SecureRandom?) {
         alias = params.javaClass.getMethod("getKeystoreAlias").invoke(params) as String
         // isStrongBoxBacked exists from API 28 only.
         strongBox = try { params.javaClass.getMethod("isStrongBoxBacked").invoke(params) as Boolean } catch (_: NoSuchMethodException) { false }
+        challenge = params.javaClass.getMethod("getAttestationChallenge").invoke(params) as ByteArray?
         TestKeyStore.ecAuthenticationRequired = params.javaClass.getMethod("isUserAuthenticationRequired").invoke(params) as Boolean
         val curve = params.javaClass.getMethod("getAlgorithmParameterSpec").invoke(params) as ECGenParameterSpec
         require(curve.name == "secp256r1")
     }
     override fun generateKeyPair(): KeyPair {
         check(!TestKeyStore.failEcGeneration) { "Synthetic EC generation failure" }
-        TestKeyStore.strongBoxRequests.add(strongBox)
+        TestKeyStore.strongBoxRequests.add(strongBox); TestKeyStore.attestationRequests.add(challenge)
+        if (challenge != null && TestKeyStore.failAttestation) throw ProviderException("Synthetic attestation unavailable")
         if (strongBox && TestKeyStore.failStrongBox) throw ProviderException("Synthetic StrongBox unavailable")
         val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         TestKeyStore.privateKeys[alias] = TestEcPrivateKey(pair.private)
