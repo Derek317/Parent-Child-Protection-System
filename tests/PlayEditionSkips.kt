@@ -44,7 +44,11 @@ internal object PlayEditionSkips {
             MonitoringNoticeGateTest: alertOnlyModeIsGatedToo captureRunsWhileTheNoticeCanShow
             OutboxTextFilterTest: acceptingScoresModeDiscardsQueuedTextOnAQrPairedChild changingCaptureOptionsKeepsTamperAndScoreRecordsButDropsText
             RecoveryFlowTest: structuredIncomingSenderCannotBeReplacedByBodyPrefix
-            ScoresModeChildTest: aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes
+            ScoresAlertNameTest: anAlertAboutAGroupNamesTheWriterAndNeverTheGroupsTitle anAlertOnTheChildsOwnWordsSaysThatTheChildWroteThem
+                withoutACurrentAgreementAnAlertCarriesNothingNew
+            ScoresGroupRuleTest: aGroupWithTheTitleOfAPrivateChatDoesNotEndThatChatsAnalysis aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle
+            ScoresModeChildTest: aLongThreadIsScoredInBlocksOf30WithTheExactPrompt theMessageLimitPerThreadAndFourteenDaysAreEnforced
+                aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes
                 aGroupKnownByNotificationIsAlsoSetAsideWhenItsTitleIsReadFromTheScreen
                 aMessageReadByNotificationAndScreenIsKeptOnceAndIdenticalMessagesStayTwo
                 aMethodChangeAsksAgainAndTheAgreedMethodStaysInEffectMeanwhile aNotificationMatchesAScreenReadWhateverTheGap
