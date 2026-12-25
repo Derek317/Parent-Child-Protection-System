@@ -45,6 +45,7 @@ class RotationTest {
         val frames=FamilyEvidence(ctx).use{it.due(scope,Long.MAX_VALUE,"parent")}
         for(frame in frames)GuardEngine.recordRelayAcceptance(ctx,scope,frame)
         assertEquals(next,GuardEngine.getOrCreateFamilyToken(ctx))
+        assertEquals("the old room is deleted later",listOf(old),LocalVault.preferences(ctx).getStringSet("replaced_family_rooms",emptySet())!!.map{it.substringAfter(':')})
         FamilyEvidence(ctx).use{assertEquals(0,it.pendingCount(scope))}
         // The preserved original command also moves the child to that exact token.
         GuardEngine.setFamilyToken(ctx,old);GuardEngine.setRole(ctx,"child")

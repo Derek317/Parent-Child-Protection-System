@@ -136,8 +136,8 @@ class ChildRecordsTest {
         fun drop(r: JSONObject) = gate(wrap(r))
         val q = { reason: DropReason -> GateResult.QuietDrop(reason) }
         // Past limits per class, and the edge itself accepted.
-        for ((older, edge) in listOf(alert(ts = now - 8 * day - 1) to alert(ts = now - 8 * day),
-                captured("stranger_message", now - 8 * day - 1) to captured("stranger_message", now - 8 * day),
+        for ((older, edge) in listOf(alert(ts = now - 15 * day - 1) to alert(ts = now - 15 * day),
+                captured("stranger_message", now - 15 * day - 1) to captured("stranger_message", now - 15 * day),
                 scores(now - RiskLimits.REPORT_HORIZON_MS - 1) to scores(now - RiskLimits.REPORT_HORIZON_MS),
                 control("capture_ack", now - day - 1) to control("capture_ack", now - day),
                 control("sync_child_handle", now - day - 1) to control("sync_child_handle", now - day))) {
@@ -180,7 +180,7 @@ class ChildRecordsTest {
             assertEquals(GateResult.Tamper(TamperKind.REWRAPPED), gate(JSONObject(w.toString()).apply { remove("event_id") }))
         }
         // Re-wrapped and also out of its window: still reported as re-wrapped.
-        val old = wrap(alert(ts = now - 9 * day))
+        val old = wrap(alert(ts = now - 16 * day))
         assertEquals(GateResult.Tamper(TamperKind.REWRAPPED), gate(old.put("event_id", UUID.randomUUID().toString())))
     }
 

@@ -383,7 +383,7 @@ class PlayEditionConsentTest {
             Lang.choose(ctx, language)
             val own = page().filter { it is TextView && it.tag != "consent_document" }.joinToString(" ") { it.shown() }
             for (word in listOf("擷取", "captures", "notification access", "通知存取", "Accessibility", "無障礙")) assertFalse("$language page shows $word", own.contains(word, ignoreCase = true))
-            assertTrue(own.contains("72"))
+            assertTrue(own.contains(if (language == "zh") "最多保留 7 天" else "7 days"))
         }
     }
     @Test fun theFullEditionConsentPageKeepsItsCaptureParagraphs() {

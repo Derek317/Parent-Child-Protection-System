@@ -16,6 +16,7 @@ object FamilyRelay {
     private val decoder = Base64.getUrlDecoder()
     private fun encoded(bytes:ByteArray) = encoder.encodeToString(bytes)
     @Volatile var clockOffsetMs = 0L
+    const val REMOVAL = "igguard-relay-delete-v1"
     private fun hash(text:String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
 
     fun room(publicKey:String,scope:String):String {
@@ -28,10 +29,11 @@ object FamilyRelay {
     }
     fun capabilityHash(capability:String):String = hash(capability)
 
-    fun parentAuthorization(identity:FamilySecurity.SigningIdentity,scope:String,token:String,now:Long=System.currentTimeMillis()+clockOffsetMs,nonce:String=UUID.randomUUID().toString()):String {
+    /** [purpose] is signed: the relay takes a login proof for connecting only and a [REMOVAL] proof for deleting the room only. */
+    fun parentAuthorization(identity:FamilySecurity.SigningIdentity,scope:String,token:String,now:Long=System.currentTimeMillis()+clockOffsetMs,nonce:String=UUID.randomUUID().toString(),purpose:String="igguard-relay-auth-v1"):String {
         val room=room(identity.publicKey,scope)
         val capabilityHash=capabilityHash(childCapability(token))
-        val proof=listOf("igguard-relay-auth-v1","parent",room,scope,now.toString(),nonce,capabilityHash).joinToString("\n")
+        val proof=listOf(purpose,"parent",room,scope,now.toString(),nonce,capabilityHash).joinToString("\n")
         val signature=encoded(FamilySecurity.signBytes(proof.toByteArray(Charsets.UTF_8),identity.privateKey))
         return authorization(JSONObject().put("v",1).put("role","parent").put("room",room).put("scope",scope)
             .put("public_key",encoded(decoder.decode(identity.publicKey))).put("capability_hash",capabilityHash)

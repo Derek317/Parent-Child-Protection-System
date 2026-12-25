@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { family, header, headerV2, childIdentity, runtime, connection, publish, consume, wire, sql } from './helpers.js';
+import { family, header, headerV2, childIdentity, runtime, connection, publish, consume, remove, wire, sql } from './helpers.js';
 
 test('only the signing parent bootstraps a room; child capability cannot cross families', async () => {
   const mf = runtime();
@@ -185,7 +185,7 @@ test('a parent v2 proof locks the room; unproven child logins get 401 and never 
     await refused(mf, f, headerV2(f, 'child', key, { capability: 'A'.repeat(43) })); // right key, wrong family secret
     assert.equal((await publish(parent, 'after-attempts')).mode, 'forwarded');
     assert.equal((await child.next(m => m.type === 'message')).wire, wire('after-attempts'));
-    parent.send({ type: 'retire' }); await parent.next(m => m.type === 'retired');
+    assert.equal((await remove(mf, f)).status, 204);
     await refused(mf, f, headerV2(f, 'child', key), 410, String(90 * 24 * 60 * 60));
   } finally { await mf.dispose(); }
 });
@@ -234,7 +234,8 @@ test('an unlocked room keeps last-login-wins for v1 and tells a v2 child to wait
     await refused(mf, f, headerV2(f, 'child', key, { signer: childIdentity() }));
     assert.equal((await publish(parent, 'still-here')).mode, 'forwarded');
     assert.equal((await second.next(m => m.type === 'message')).wire, wire('still-here'));
-    assert.deepEqual(await owner(mf, f), { ...before, last_active: (await owner(mf, f)).last_active });
+    const after = await owner(mf, f);
+    assert.deepEqual(after, { ...before, last_active: after.last_active, trial: { since: after.trial.since, joined: true } });
     parent.close(); second.close();
   } finally { await mf.dispose(); }
 });

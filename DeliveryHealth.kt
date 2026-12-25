@@ -14,13 +14,19 @@ object DeliveryHealth {
     // Child (encrypted preferences): ids of heartbeat events (not counted), and when a counted record last expired unreceipted.
     const val HEARTBEAT_IDS = "child_heartbeat_event_ids"
     const val EXPIRED_AT_MS = "child_receipt_expired_ms"
+    /** Child: the parent-clock time of the newest receipt it has verified; every signed heartbeat repeats it as [RECEIPT_FIELD]. */
+    const val RECEIPT_AT_MS = "child_newest_receipt_ms"
+    const val RECEIPT_FIELD = "receipt_at"
+    /** Parent: the newest such time this child has sent back, and the send time of the report its status text comes from. */
+    const val ECHO_MS = "child_receipt_echo_ms"
+    const val REPORT_SENT_MS = "child_report_sent_ms"
     // Parent: the notice's own once-per-hour timer, and when the current run of bad verified heartbeats began.
     const val NOTICE_MS = "child_undelivered_notice_ms"
     const val FIRST_BAD_MS = "child_undelivered_first_bad_ms"
     /** The child's send time (signed ts_ms) of the last heartbeat whose fields were acted on: an older or equal one is ignored. */
     const val LAST_SENT_MS = "child_undelivered_last_sent_ms"
     /** The parent's notice state: dropped with the pin (new pairing, rollback, remote reset) and with the family or the role. */
-    val PARENT_KEYS = listOf(NOTICE_MS, FIRST_BAD_MS, LAST_SENT_MS)
+    val PARENT_KEYS = listOf(NOTICE_MS, FIRST_BAD_MS, LAST_SENT_MS, ECHO_MS, REPORT_SENT_MS)
 
     const val NOTICE_SENDER = "送達檢查"
     val NOTICE_TEXT get() = L("有子女手機的回報超過 1 小時仍未送達此手機。請檢查兩部手機的網絡；如持續出現，請當面查看子女手機。 / Reports from the child phone have not reached this phone for over an hour. Check both phones' network; if it continues, check the child phone in person.", "Reports from the child phone have not reached this phone for over an hour. Check both phones' network; if it continues, check the child phone in person.")
@@ -39,6 +45,12 @@ object DeliveryHealth {
             .put("oldest_min", String.format(Locale.ROOT, "%04d", minutes.coerceIn(0L, 9999L)))
             .put("expired", if (expired) "1" else "0")
     }
+
+    /** Always 13 digits; all zeros before the first receipt. */
+    fun receiptField(at: Long): String = String.format(Locale.ROOT, "%013d", at.coerceIn(0L, 9_999_999_999_999L))
+    private val thirteen = Regex("[0-9]{13}")
+    /** Null for a child build that does not send the field. */
+    fun receipt(record: JSONObject): Long? = (record.opt(RECEIPT_FIELD) as? String)?.takeIf { thirteen.matches(it) }?.toLong()
 
     data class Report(val waiting: Int, val oldestMin: Int, val expired: Boolean) {
         val bad get() = expired || waiting > 0 && oldestMin >= OLDEST_LIMIT_MIN

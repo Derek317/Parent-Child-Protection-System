@@ -273,10 +273,12 @@ object FamilySecurity {
         val id = command.optString("command_id")
         if (try { UUID.fromString(id).toString() != id } catch (_: Exception) { true }) return false
         val timestamp = command.optLong("ts_ms")
+        // A receipt only ends the sending of one record, and its id is kept: on a phone whose clock is slow it counts at once.
+        val ahead = if (type == "alert_receipt") EARLY_COMMAND_BOUND_MS else 120_000L
         // Pairing messages only matter while a pairing screen is open (QR 3 min, child waits at most 10 min for pair_complete).
         val lifetime = if (type in relayedCommandTypes) RELAYED_COMMAND_LIFETIME_MS
             else if (type in setOf("pair_reply", "pair_complete")) 20 * 60_000L else 24 * 60 * 60_000L
-        if (timestamp <= 0 || timestamp > now + 120_000L || timestamp < now - lifetime) return false
+        if (timestamp <= 0 || timestamp > now + ahead || timestamp < now - lifetime) return false
         return when (type) {
             "capture_policy" -> GuardEngine.captureServicesAvailable && command.optInt("schema_version")==2 && command.optString("mode")=="full_visible_conversation" &&
                 try { UUID.fromString(command.getString("policy_id")).toString()==command.getString("policy_id") } catch(_:Exception){false}
@@ -414,7 +416,8 @@ object FamilySecurity {
     private val childRecordId = Regex("[A-Za-z0-9:_-]{1,160}")
     private const val CHILD_RECORD_MAX = 1_048_576 // AlertFrames' transport bound: captured messages and scores reports exceed 16 KiB
     private const val CHILD_CONTROL_MAX = 16_384
-    const val CONTENT_RECORD_WINDOW_MS = 8 * 86_400_000L
+    /** The child's queue (FamilyEvidence CHILD_PENDING_TTL, 7 days), then the relay's (worker.js TTL, 7 days), and a day more. */
+    const val CONTENT_RECORD_WINDOW_MS = 15 * 86_400_000L
 
     /** Signature, type, id and time only; replay and ordering state stay with the caller. Null on any deviation. */
     fun readChildRecord(wrapper: JSONObject, childPublicKey: String, parentPublicKey: String, now: Long): ChildRecord? =

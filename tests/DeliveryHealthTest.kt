@@ -269,7 +269,7 @@ class DeliveryHealthTest {
         assertEquals(RelayConsumption.CONSUMED, deliver(signed(hb("00", "0000", "0", ts = now - 101 * 60_000L))))   // the last good heartbeat
         val drops = GuardEngine.childQuietDrops(ctx)
         assertEquals("11 days ahead", RelayConsumption.REJECTED, deliver(signed(hb("00", "0000", "0", ts = now + 11 * 86_400_000L))))
-        assertEquals("11 days behind", RelayConsumption.REJECTED, deliver(signed(hb("00", "0000", "0", ts = now - 11 * 86_400_000L))))
+        assertEquals("16 days behind", RelayConsumption.REJECTED, deliver(signed(hb("00", "0000", "0", ts = now - 16 * 86_400_000L))))
         assertEquals(drops + 2, GuardEngine.childQuietDrops(ctx))
         assertTrue("no heartbeat counted: overdue", GuardEngine.isChildHeartbeatOverdue(ctx))
         assertTrue("the parent's missing-heartbeat alert fires", GuardEngine.shouldFireHeartbeatMissingAlert(ctx))

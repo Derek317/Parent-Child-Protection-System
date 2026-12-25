@@ -99,7 +99,7 @@ class RetentionTest {
             assertTrue(parts.all{db.fragment("f",it)==null})
             db.fragment("f",AlertFrames.split(event("expires",now,"secret".repeat(1000))).first())
             db.setCaptureWindow("f","thread",listOf("secret"))
-            db.pruneExpired("f",now+3*day+1000)
+            db.pruneExpired("f",now+7*day+1000)
             assertEquals(0,db.incompleteCount("f"));assertTrue(db.hasSeen("f","expires"))
             assertTrue(db.captureWindowState("f","thread").tokens.isEmpty())
         }
@@ -171,7 +171,7 @@ class RetentionTest {
             db.enqueue("f","gone:0","cipher")
             fun lifetimes()=db.readableDatabase.rawQuery("SELECT COUNT(*) FROM outbox_lifetimes WHERE scope='f'",null).use{it.moveToFirst();it.getInt(0)}
             assertEquals(1,lifetimes())
-            db.pruneExpired("f",now+4*day)
+            db.pruneExpired("f",now+8*day)
             assertEquals(0,db.pendingCount("f"))
             assertEquals("no lifetime row outlives its outbox row after expiry",0,lifetimes())
             db.enqueue("f","gone:0","replayed cipher")

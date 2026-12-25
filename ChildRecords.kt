@@ -97,6 +97,16 @@ object ChildRecords {
         return GateResult.Verified(record, child.type, child.id, child.timeMs, state.toString())
     }
 
+    const val DATE_SENDER = "日期核對"
+    val DATE_TEXT get() = L("子女手機有記錄因日期不符而未能接收。請檢查兩部手機的日期和時間。", "A record from the child phone was not accepted because its date does not fit. Check the date and time on both phones.")
+    /** Whether a genuine record refused as OUT_OF_WINDOW has a date that waiting cannot explain: ahead of the limit, or older than the
+     *  child's queue and the relay together can hold it (14 days). A record that only came late is not meant. */
+    fun wrongDate(frame: JSONObject, now: Long): Boolean {
+        val record = try { JSONObject(frame.optString("child_signed")) } catch (_: Exception) { return false }
+        val at = record.optLong(when (record.optString("type")) { "scores_mode_report" -> "sent_at_ms"; "captured_message" -> "captured_at_ms"; else -> "ts_ms" })
+        return at > now + RiskLimits.REPORT_FUTURE_MS || at < now - FamilySecurity.CONTENT_RECORD_WINDOW_MS
+    }
+
     /** At most one tamper notice per child per hour. [lastNoticeAtMs] is 0 when none was raised; a clock that went back allows one. */
     fun tamperNoticeDue(lastNoticeAtMs: Long, now: Long): Boolean =
         lastNoticeAtMs <= 0L || now < lastNoticeAtMs || now - lastNoticeAtMs >= TAMPER_INTERVAL_MS
