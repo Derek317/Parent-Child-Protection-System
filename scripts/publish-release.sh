@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run inside the tag workflow, after the signed APK and the Play bundle were built. Signing keys remain exclusively in the sign job.
-# Publishes both files with one SHA256SUMS, or nothing.
+# A new release becomes public only with both files and one SHA256SUMS. A release that already exists is updated in place: if that
+# upload breaks off, its files can be a mix until the job is run again, and its notes say so meanwhile.
 set -euo pipefail
 source_tag="${GITHUB_REF_NAME:?}"
 release_tag="$source_tag"
@@ -37,6 +38,14 @@ if [[ "${#apks[@]}" != 1 || ! -s "${apks[0]:-}" || "${#bundles[@]}" != 1 || ! -s
   echo "::error::A release needs exactly one signed APK and one Play bundle. Nothing was published."
   exit 1
 fi
+# Both files must be the ones their own jobs built: those jobs report the checksums, not the download.
+for pair in "${APK_SHA256:-}|${apks[0]}" "${BUNDLE_SHA256:-}|${bundles[0]}"; do
+  want="${pair%%|*}"
+  if [[ ! "$want" =~ ^[0-9a-f]{64}$ || "$(sha256sum < "${pair#*|}" | cut -d' ' -f1)" != "$want" ]]; then
+    echo "::error::${pair##*/} is not the file its build job reported. Nothing was published."
+    exit 1
+  fi
+done
 release_temp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/ig-guard-release.XXXXXX")"
 trap 'rm -rf "$release_temp"' EXIT
 apk_name="Convoy-$release_tag.apk"

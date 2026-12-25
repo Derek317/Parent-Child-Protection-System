@@ -48,8 +48,10 @@ class ChildRecordWiringTest {
         // Full capture confirmed (capture_ack) and a captured message.
         val policy = UUID.randomUUID().toString()
         prefs.edit().putString("capture_policy_id", policy).commit()
-        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
-        assertEquals(1, GuardEngine.captureMessages(ctx, listOf(CapturedText("stranger", "send nudes", "incoming", author = "stranger", sourceKey = "k1"))).size)
+        if (BuildConfig.CAPTURE_SERVICES) {
+            assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
+            assertEquals(1, GuardEngine.captureMessages(ctx, listOf(CapturedText("stranger", "send nudes", "incoming", author = "stranger", sourceKey = "k1"))).size)
+        }
         GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_handle")                                          // sync_child_handle
         GuardEngine.sendAlertFromChild(ctx, "test_alert", "測試", "test", bypassDedupe = true)                 // test alert
         GuardEngine.sendAlertFromChild(ctx, "unlock_used", "@kid", "unlocked", bypassDedupe = true)            // unlock notice
@@ -61,9 +63,10 @@ class ChildRecordWiringTest {
             .put("state", state).put("conversations", JSONArray().put(row))))                               // scores_mode_report (fragmented)
         val beforeScoresMode = queued(token)
         // Scores-only mode: a message alert leaves without its text.
-        RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true); assertTrue(RiskLocal.accept(ctx))
+        RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true, PlayEditionSkips.method); assertTrue(RiskLocal.accept(ctx))
         GuardEngine.sendAlertFromChild(ctx, "stranger_message", "peer", "secret words", bypassDedupe = true)
 
+        val heartbeat = if (BuildConfig.CAPTURE_SERVICES) "tamper_attempt" else "heartbeat_ok"   // a phone without capture misses no listener
         val records = beforeScoresMode + queued(token)
         val types = mutableSetOf<String>()
         for ((id, wrapper) in records) {
@@ -77,8 +80,8 @@ class ChildRecordWiringTest {
                 assertFalse("the signed text is the scrubbed one", wrapper.getString("child_signed").contains("secret words"))
             }
         }
-        assertTrue(types.toString(), types.containsAll(listOf("alert:pairing_verified", "alert:test_alert", "alert:unlock_used", "alert:tamper_attempt",
-            "alert:stranger_message", "captured_message", "capture_ack", "sync_child_handle", "scores_mode_report")))
+        assertTrue(types.toString(), types.containsAll(listOf("alert:pairing_verified", "alert:test_alert", "alert:unlock_used", "alert:$heartbeat",
+            "alert:stranger_message", "sync_child_handle", "scores_mode_report") + if (BuildConfig.CAPTURE_SERVICES) listOf("captured_message", "capture_ack") else emptyList()))
 
         // The same ciphertexts, delivered to this phone as the parent with K pinned.
         val all = wires(token)
@@ -96,15 +99,15 @@ class ChildRecordWiringTest {
         assertTrue("the heartbeat counts", GuardEngine.hasChildHeartbeat(ctx))
         assertFalse("the first verified record completes the pairing", GuardEngine.childPairingPending(ctx))
         assertEquals(GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx))
-        assertEquals(policy, prefs.getString("capture_child_ack_id", null))
+        if (BuildConfig.CAPTURE_SERVICES) assertEquals(policy, prefs.getString("capture_child_ack_id", null))
         assertEquals("kid_handle", GuardEngine.getChildSelfHandle(ctx))
         assertEquals(listOf("alice"), FamilyEvidence(ctx).use { it.riskScores(GuardEngine.getChannelTopic(ctx)) }.map { it.accountLabel })
         val reasons = GuardEngine.getParentAlerts(ctx).map { it.optString("reason") }
-        assertTrue(reasons.toString(), reasons.containsAll(listOf("pairing_verified", "test_alert", "unlock_used", "tamper_attempt", "stranger_message")))
+        assertTrue(reasons.toString(), reasons.containsAll(listOf("pairing_verified", "test_alert", "unlock_used", "stranger_message") + if (BuildConfig.CAPTURE_SERVICES) listOf("tamper_attempt") else emptyList()))
         assertTrue(notified.any { it.optString("reason") == "test_alert" })
         assertTrue("no tamper notice for genuine records", GuardEngine.getParentAlerts(ctx).none { it.optString("sender") == ChildRecords.TAMPER_SENDER })
         // capture_ack / sync_child_handle replay state persisted for this child.
-        assertTrue(JSONObject(prefs.getString("child_record_state_json", "{}")!!).has("capture_ack"))
+        assertTrue(JSONObject(prefs.getString("child_record_state_json", "{}")!!).has(if (BuildConfig.CAPTURE_SERVICES) "capture_ack" else "sync_child_handle"))
         // Delivered twice: consumed without effect.
         for (wire in all) assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx,
             JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", wire).toString(), "parent", null))

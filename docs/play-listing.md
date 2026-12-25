@@ -80,18 +80,48 @@ Limits you should know
 | Data shared with third parties | None. The relay operator (the developer, on Cloudflare) handles encrypted data and connection metadata only |
 | Purpose | App functionality (family safety) |
 
-## Target audience and content
+## App content checklist
 
-- Target age groups: 13-15, 16-17, 18 and over. Not for children under 13 (Instagram's minimum age is 13).
-- Ads: none. In-app purchases: none.
-- Privacy policy URL: the published `docs/convoy-play-privacy-policy.md`.
+One line per form on Play Console's **App content** page. The names of the forms can change; answer from the build.
+
+| Form | Answer |
+|---|---|
+| Privacy policy | The public address of a page with the text of `docs/convoy-play-privacy-policy.md` and nothing else. **Still to do:** put it on a page that needs no login and does not lead to a download of any app; a repository page does not fit. The app shows the same text offline: on the first page before agreeing, and in **Settings > Privacy policy** on both phones |
+| Ads | No ads. No in-app purchases |
+| App access | Parts of the app are restricted: they need two paired phones. Give the steps in "How a reviewer can test" below. There is no account and no login |
+| Target audience | 13-15, 16-17, 18 and over. Not for children under 13 (Instagram's minimum age is 13) |
+| Content rating | Fill in the questionnaire as a utility, not a game or a social network. Say that users cannot contact strangers in the app, that it does not share location, that it has no purchases, and that it shows safety text about online grooming and help lines |
+| Data safety | The table above. Google does not require end-to-end encrypted data that the developer cannot read to be declared as collected. The fuller answer is kept because the paired parent can read the results and the relay handles connection metadata |
+| Data deletion | No account can be created, so there is no account deletion address. For the question on deleting data, give the privacy policy address; its section "Retention and deletion" has the steps and the contact. Do not give the address of `docs/ig-guard-data-deletion.md`: it describes the other edition |
+| Foreground service | `dataSync`, on the parent phone only. See below |
+
+### How a reviewer can test
+
+Paste this into **App access**, in English, and attach the sample file.
+
+1. Use two Android phones with a screen lock and an internet connection. Install the app on both from the test track and accept the Terms on each.
+2. Phone A: **I'm a parent > Continue**. Tap **Generate a strong password**, note it, then **Create family**. Unlock with the phone's own screen lock when asked.
+3. Phone B: **This is a child's phone > Continue**, then **Scan QR code**.
+4. Phone A: **Family > Add a child**. Phone B scans the code (valid for 3 minutes). Type the 6 digits shown on phone B on phone A and confirm.
+5. Phone A: **Overview > Turn on AI risk analysis** and confirm. Phone B: open **Read and decide**, then **I agree**.
+6. Phone B: import the sample file (invented chats, in the JSON format of an Instagram export). Its messages must be less than 14 days old, so make a new one for each submission.
+7. Phone B: connect the charger. Analysis runs only while charging, and can take several minutes. The score then appears on phone A.
+8. Phone B: **What my parent sees**, **Sent log**, pause and withdraw show the teen's controls.
+
+Try these steps on two phones with the submitted build before sending them.
+
+### Foreground service declaration (dataSync)
+
+- **What it does.** On the parent phone it keeps the encrypted relay connection open to receive the safety alerts, scores and check-ins that the paired child phone sends. The parent starts it by setting the phone up as the parent phone. A notification shows as long as it runs. It does not run on the child phone.
+- **If it is interrupted or delayed.** An alert about a possible risk to a child arrives late. A scheduled check about every 15 minutes takes over, but Android can delay that by hours while the phone is idle. Android also stops this service type after a time limit; the app then tells the parent that alerts can be delayed.
+- **Video.** Show, in one take: (1) the parent phone with the app open and paired; (2) the app sent to the background and the "Parent connection active" notification; (3) an action on the child phone, for example its connection test; (4) the alert arriving on the parent phone while the app is in the background.
 
 ## Before the first upload
 
-1. Twelve testers opted in for 14 days in a row (closed test).
+1. Closed test: at least 12 testers opted in for 14 days in a row. This applies to personal developer accounts created after 13 November 2023.
 2. Play App Signing: decide whether Google creates the app signing key or an own key is uploaded. This is the developer's decision and action. The Play edition is a separate app (see "Package name"), so it cannot update the GitHub edition whichever key is chosen.
 3. The relay runs on Cloudflare's free plan (100,000 requests a day for all families together). Move to the paid plan and add a rate limit when funding allows, and before usage nears that limit.
-4. Each release on GitHub carries the unsigned Play-edition bundle as `Convoy-<version>-play-unsigned.aab`, next to the APK. The build server holds no Play key, and Google Play does not accept an unsigned bundle. On the developer's own machine:
+4. From 6.2 on, each release on GitHub carries the unsigned Play-edition bundle as `Convoy-<version>-play-unsigned.aab`, next to the APK. The build server holds no Play key, and Google Play does not accept an unsigned bundle. On the developer's own machine:
    1. Download the bundle and `SHA256SUMS` from the release.
    2. Compare the bundle's SHA-256 with `SHA256SUMS` and with the value in the summary of the build run's `play-bundle` job (`sha256sum <file>`, or `Get-FileHash <file>` in PowerShell). Stop if they differ.
    3. Sign it with the upload key: `jarsigner -keystore <upload keystore> Convoy-<version>-play-unsigned.aab <alias>`.

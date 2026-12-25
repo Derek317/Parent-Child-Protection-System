@@ -64,14 +64,14 @@ class TeenToldTest {
         RiskModelStore.expectation = RiskModelStore.Expectation(tinyBytes.size.toLong(), sha)
         assertEquals(RiskImportResult.OK, RiskModelStore.importModel(ctx, ByteArrayInputStream(tinyBytes), {}, tinyBytes.size.toLong(), sha))
         RiskLocal.changed(ctx)
-        RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true); assertTrue(RiskLocal.accept(ctx))
+        RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true, PlayEditionSkips.method); assertTrue(RiskLocal.accept(ctx))
     }
     private fun obs(body: String, conversation: String): CapturedText {
         val t = clock++
         return CapturedText(conversation, body, "incoming", conversation, "", "notification", t, "$conversation:$body:$t", false, "direct")
     }
     private fun scoreChat(conversation: String, body: String, high: Boolean) {
-        GuardEngine.captureMessages(ctx, listOf(obs(body, conversation)))
+        RiskSeed.store(ctx, listOf(obs(body, conversation)))
         RiskBatch.run(ctx, { FakeScorer(logits = { if (high) FakeScorer.HIGH else FakeScorer.LOW }) }, { false })
     }
     private fun told() = shadowOf(manager).allNotifications.filter { it.channelId == TeenNotice.CHANNEL }

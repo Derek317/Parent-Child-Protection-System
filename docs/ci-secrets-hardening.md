@@ -2,7 +2,7 @@
 
 **Read this first.** The workflow signs only on `main` and on release tags, and deploys the relay only from `main`. That alone is **not a security boundary**. While a secret is still a *repository* secret, anyone who can push a branch can edit `.github/workflows/build-apk.yml` on that branch so that it reads the secret and sends it somewhere. GitHub runs the workflow file from the pushed branch. The boundary only exists once you finish the steps below in the GitHub and Cloudflare websites. Code cannot do them for you.
 
-**State on 26 November 2026, as shown by the owner's own settings page (not checked by any code).** The `relay-prod` environment exists and allows branch `main` and tags `*-hotfix.*`. It has no required reviewer and no wait timer, and administrators may bypass its rules. It holds no secrets and no variables, so the Cloudflare token the deploy uses is still a repository secret. Steps 1 and 2 below are therefore only partly done: the warning above still applies to the Cloudflare token, and a deploy starts without anyone approving it. The `release` environment was not shown and is not described here.
+**State on 25 December 2026.** Both environments exist. `relay-prod` has a deployment branch policy and no other protection rule. `release` has no protection rules yet. The repository has no rulesets. Still to do, in this order: the reviewer and bypass settings of both environments and the branch and tag policy of `release` (Step 1), the check that each secret is stored only in its environment (Step 2), and the two rulesets (Step 3). Update this paragraph when a step is done.
 
 Replace `OWNER/REPO` below with `Derek317/Parent-Child-Protection-System`.
 
@@ -12,12 +12,14 @@ Replace `OWNER/REPO` below with `Derek317/Parent-Child-Protection-System`.
 | --- | --- | --- | --- |
 | Any other branch | No | Built and tested, **never signed**, no secrets in any step | `ig-guard-unsigned-apk`, kept 7 days |
 | `main` | Yes, in environment `relay-prod` | Built without secrets, then signed in environment `release` | the unsigned one and `ig-guard-signed-apk`, kept 7 days |
-| Release tag (`6.2`, `6.2.1`, `6.2-beta.N`, `6.2-hotfix.N`) | **Never** | Built without secrets, signed in environment `release`, then published with the unsigned Play bundle and `SHA256SUMS` | as above, plus `convoy-play-bundle-unsigned` (7 days) and the GitHub release |
+| Release tag (`6.2`, `6.2.1`, `6.2-beta.N`, `6.2-hotfix.N`) | **Never** | Built without secrets, signed in environment `release`, then published with the unsigned Play bundle and `SHA256SUMS` | as above, plus `ig-guard-release-apk` (3 days), `convoy-play-bundle-unsigned` (7 days) and the GitHub release |
 
 - **Build and signing are separate jobs.** The `build` and `play-bundle` jobs run Gradle and its plugins and never see a secret. The `sign` job sees the signing key and runs only `apksigner` and this repository's own packaging script.
 - **Gradle is checked.** Its download must match the SHA-256 written in the workflow, and every library it loads must match `gradle/verification-metadata.xml`. Only the test jobs use a shared Gradle cache.
-- **The tag must match the app.** The app's version is set once, as `VER_NAME` at the top of the workflow. A version tag that does not match it stops at the first job.
-- **A release is complete or it does not exist.** If a test, the build, the signing, its approval or the Play bundle fails, nothing is published.
+- **The tag must match the app.** The app's version is set once, as `VER_NAME` at the top of the workflow. A version tag that does not match it stops at the first job. So does a version tag without its release notes (`docs/releases/<version>.md`).
+- **The release takes only the files that were checked.** The `sign` and `play-bundle` jobs report the SHA-256 of the APK and of the bundle, and the release job refuses any other file.
+- **A new release is complete or it is not public.** If a test, the build, the signing, its approval or the Play bundle fails, nothing is published. A release that already exists (a hotfix, or a second run of the same tag) is updated in place: if that upload breaks off, its files can be a mix of old and new until the job is run again, and its notes say so meanwhile.
+- **No version tag checks or deploys the live relay.** The relay is deployed and checked only by a push to `main`; see that run before tagging.
 - Other tag names (for example `foo`) are treated like a branch: unsigned, nothing published. The tag patterns are the ones in `scripts/publish-release.sh`.
 
 ## Step 1. Set up the two environments

@@ -429,7 +429,7 @@ class InstagramImportTest {
     @Test fun anImportIsRefusedUnlessTheChildAgreedToUploadAndNothingIsPaused() {
         val bytes = json(chat).toByteArray()
         assertEquals(ImportResult.NOT_ALLOWED, import(bytes).result)                          // nothing agreed
-        activate(ScoresMethod.CAPTURE); assertEquals(ImportResult.NOT_ALLOWED, import(bytes).result); assertFalse(InstagramImport.allowed(ctx))
+        if (BuildConfig.CAPTURE_SERVICES) { activate(ScoresMethod.CAPTURE); assertEquals(ImportResult.NOT_ALLOWED, import(bytes).result); assertFalse(InstagramImport.allowed(ctx)) } else assertTrue(installModel())
         RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true, ScoresMethod.UPLOAD)
         assertEquals("a requested method is not an agreed one", ImportResult.NOT_ALLOWED, import(bytes).result)
         assertTrue(RiskLocal.accept(ctx)); assertTrue(InstagramImport.allowed(ctx))

@@ -13,7 +13,7 @@ VERSION=re.search(r"^  VER_NAME: '([0-9.]+)'$",WORKFLOW.read_text(),re.M).group(
 CERT='0eb6f30787c2d6dc23136a28cfd7a08a7956e5fe0565ba142f6711be38ca3f0e'
 
 class ApkVerification(unittest.TestCase):
-    def verify(self,badging,certificate=CERT,terms_match=True):
+    def verify(self,badging,certificate=CERT,terms_match=True,policy_match=True):
         source=WORKFLOW.read_text().split('      - name: Verify signed APK\n',1)[1].split('\n      - name:',1)[0]
         script='\n'.join(line[10:] for line in source.split('        run: |\n',1)[1].splitlines())
         with tempfile.TemporaryDirectory() as temp:
@@ -23,8 +23,10 @@ class ApkVerification(unittest.TestCase):
             for tool in tools.iterdir():tool.chmod(0o700)
             apk=root/'app/build/outputs/apk/release/app-release.apk';apk.parent.mkdir(parents=True)
             (root/'docs').mkdir();(root/'docs/ig-guard-terms-of-service.md').write_bytes(b'canonical terms fixture')
+            (root/'docs/ig-guard-privacy-policy.md').write_bytes(b'policy fixture')
             with zipfile.ZipFile(apk,'w') as bundle:
                 bundle.writestr('assets/ig-guard-terms-of-service.md',b'canonical terms fixture' if terms_match else b'outdated fixture')
+                bundle.writestr('assets/privacy-policy.md',b'policy fixture' if policy_match else b'outdated fixture')
             env={**os.environ,'ANDROID_HOME':str(root/'sdk'),'RUNNER_TEMP':temp,'GITHUB_OUTPUT':str(root/'output'),'VER_NAME':VERSION,'TEST_CERT':certificate,'TEST_BADGING':badging}
             result=subprocess.run(['bash','-c',script],cwd=root,env=env,capture_output=True,text=True)
             return result.returncode,(root/'output').read_text() if (root/'output').exists() else ''
@@ -41,6 +43,11 @@ class ApkVerification(unittest.TestCase):
     def test_packaged_terms_must_match_the_repository_verbatim(self):
         good=f"package: name='app.family.igguard' versionCode='151' versionName='{VERSION}'"
         code,output=self.verify(good,terms_match=False)
+        self.assertNotEqual(0,code);self.assertNotIn('signed_verified=true',output)
+
+    def test_packaged_privacy_policy_must_match_the_repository_verbatim(self):
+        good=f"package: name='app.family.igguard' versionCode='151' versionName='{VERSION}'"
+        code,output=self.verify(good,policy_match=False)
         self.assertNotEqual(0,code);self.assertNotIn('signed_verified=true',output)
 
 FAKE_PACKAGER='''import json, os, sys, zipfile
