@@ -691,7 +691,7 @@ class ScoresChildUiTest {
         RiskModelStore.expectation = RiskModelStore.Expectation(tiny.size.toLong(), sha(tiny))
         assertEquals(RiskImportResult.OK, RiskModelStore.importModel(ctx, ByteArrayInputStream(tiny), {}, tiny.size.toLong(), sha(tiny))); RiskLocal.changed(ctx)
     }
-    private fun policy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled)
+    private fun policy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled, PlayEditionSkips.method)
     private fun activate() { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); assertTrue(RiskLocal.active(ctx)) }
     private fun launch() = Robolectric.buildActivity(MainActivity::class.java).setup().also { UiSupport.nav(it.get(), "overview") }
     private fun v(c: org.robolectric.android.controller.ActivityController<MainActivity>) = UiSupport.all(c.get().window.decorView)

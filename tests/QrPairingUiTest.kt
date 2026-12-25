@@ -253,7 +253,7 @@ class QrPairingUiTest {
             assertEquals("the bottom navigation is shown", View.VISIBLE, (field(a, "bottomNav").get(a) as View).visibility)
             assertNotNull("the status line is shown", (field(a, "statusText").get(a) as View).parent)
             assertTrue("no way back to the role choice", all(a.window.decorView).none { it.contentDescription == "返回身份選擇" })
-            assertEquals("role services synced", PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            assertEquals("role services synced", if (BuildConfig.CAPTURE_SERVICES) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
                 a.packageManager.getComponentEnabledSetting(android.content.ComponentName(a, IgNotificationListener::class.java)))
             assertEquals("the child is told", "已完成家庭配對。", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         } finally { c.pause().stop().destroy() }

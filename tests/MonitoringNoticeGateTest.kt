@@ -56,7 +56,7 @@ class MonitoringNoticeGateTest : UploadTestBase() {
         shadowOf(nm).setNotificationsEnabled(false)
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
         assertEquals(2, heartbeats().size)
-        assertTrue(heartbeats().any { it.getString("text").contains(GuardEngine.NOTICE_OFF_MARK) })
+        assertTrue(heartbeats().any { it.getString("text").contains(GuardEngine.noticeOffMark(ctx)) })
     }
     @Test fun manualUploadHeartbeatTellsTheParentAnalysisAndSendingArePaused() {
         activate(ScoresMethod.UPLOAD); shadowOf(nm).setNotificationsEnabled(false)

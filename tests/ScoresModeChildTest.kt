@@ -83,7 +83,7 @@ class ScoresModeChildTest {
         if (ok) RiskLocal.changed(ctx)
         return ok
     }
-    private fun enablePolicy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled)
+    private fun enablePolicy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled, PlayEditionSkips.method)
     private fun activate() { assertTrue(installModel()); enablePolicy(); assertTrue(RiskLocal.accept(ctx)); assertTrue(RiskLocal.active(ctx)) }
     private fun text(n: Int) = "$secret$n"
     private fun obs(body: String, direction: String = "incoming", conversation: String = "friend", kind: String = "direct", key: String? = null): CapturedText {

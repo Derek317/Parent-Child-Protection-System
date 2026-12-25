@@ -18,7 +18,10 @@ import javax.crypto.SecretKey
 
 /** Test-only adapter for Robolectric, which has no Android Keystore service.
  * AES-GCM, HMAC and EC still execute real JCA algorithms; this does not emulate hardware isolation. */
-class VaultTestApplication : Application() {
+class VaultTestApplication : Application(), org.robolectric.TestLifecycleApplication {
+    override fun beforeTest(method: java.lang.reflect.Method) = PlayEditionSkips.check(method)
+    override fun prepareTest(test: Any) {}
+    override fun afterTest(method: java.lang.reflect.Method) {}
     override fun onCreate() {
         super.onCreate()
         java.util.Locale.setDefault(java.util.Locale("zh", "HK"))
