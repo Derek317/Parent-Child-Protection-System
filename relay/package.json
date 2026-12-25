@@ -15,12 +15,16 @@
   "devDependencies": {
     "miniflare": "4.20260730.0",
     "wrangler": "4.158.0",
-    "ws": "8.21.0"
+    "ws": "8.23.4"
   },
   "overrides": {
     "miniflare": {
       "sharp": "0.35.5",
-      "undici": "7.30.2"
+      "undici": "7.30.2",
+      "ws": "8.23.4"
+    },
+    "wrangler": {
+      "ws": "8.23.4"
     }
   }
 }
