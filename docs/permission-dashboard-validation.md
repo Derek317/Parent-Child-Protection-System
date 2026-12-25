@@ -1,6 +1,6 @@
 # Permission and dashboard changes
 
-The app remains one APK. Child mode retains notification interception, Instagram screen inspection, anti-mute behavior, encrypted alerts, pairing, allowlists and temporary unlock. Parent mode disables the child-only components. The app does not hide its capabilities from banks or bypass Android security.
+The app remains one APK. Child mode retains notification interception, Instagram screen inspection, encrypted alerts, pairing, allowlists and temporary unlock. Parent mode disables the child-only components. The app does not hide its capabilities from banks or bypass Android security.
 
 ## Play Protect and Samsung S26
 
@@ -33,7 +33,7 @@ On the Samsung S26, record Android/One UI and installation source. Test each rol
 1. Parent: child services disabled; notifications explicitly granted/denied; menu destinations and pairing work.
 2. Child: explain and attempt each special-access toggle. If blocked, follow the device's actual message, open App Info only when appropriate, then return and retry. Verify the UI updates after returning.
 3. Open permission help while locked: the child must remain locked. Exercise a valid parent unlock separately.
-4. With the user's informed permission, enable both child capabilities and test foreground/background IG alerts, anti-mute, allowlist and parent delivery. Check the child-mode disclosure notification.
+4. With the user's informed permission, enable both child capabilities and test foreground/background IG alerts, allowlist and parent delivery. Check the child-mode disclosure notification.
 5. Reproduce the exact Play Protect/HSBC warning with the new release. Record its wording rather than treating a successful build as acceptance.
 6. Test TalkBack, large system text, rotation, Back navigation, pending form text and alert arrival while editing. Compare both themes.
 

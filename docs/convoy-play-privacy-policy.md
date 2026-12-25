@@ -28,7 +28,7 @@ For each one-to-one chat, only:
 - the other account's name;
 - a risk score from 0 to 100, or "needs review";
 - the time;
-- risk labels, only after the teen has agreed on a page that lists them (asks for secrecy, asks for photos, asks to move to another app, asks to meet in person, mentions money or gifts, threatens to share). A label carries no message text, comes from fixed word patterns and can be wrong;
+- risk labels, only after the teen has agreed on a page that lists them (asks for secrecy, asks for photos, asks to move to another app, asks to meet in person, mentions money or gifts, threatens to share). A label carries no message text, comes from fixed word patterns and can be wrong. The patterns cover English and traditional Chinese (including Cantonese) wording only: other languages, unusual spelling, photos, videos and voice notes are not detected;
 - app status (analysis on, paused or withdrawn), and a heartbeat from the teen's phone;
 - the phone model (`Build.MODEL`), sent at pairing, in the heartbeat and in the test alert.
 
