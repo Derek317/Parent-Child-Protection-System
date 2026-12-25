@@ -364,6 +364,68 @@ class TwoPhoneRelayTest {
         }
     }
 
+    /** A whole pairing and the child's first signed record, taken by the parent. */
+    private fun pairedPhones(): ChildPairing.Result {
+        val p = Phones(); p.upToDigits()
+        assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept()); assertTrue(p.child.confirm()); assertPaired(p)
+        p.child.cancel(); report(p.result!!); return p.result!!
+    }
+    private fun report(child: ChildPairing.Result) {
+        val record = JSONObject().put("type", "alert").put("event_id", UUID.randomUUID().toString()).put("capture_source", "app_or_visible_screen")
+            .put("reason", "pairing_verified").put("sender", "Pixel 7").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "x").put("trusted_csv", "").put("child_self_handle", "")
+        val frame = ChildRecords.wrapForParent(record.toString(), record.getString("event_id"), GuardEngine.relayPublicKey(ctx), child.childKey, { FamilySecurity.signChildBytes(it, child.childKeyAlias) }, true)
+        assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, JSONObject().put("event", "message").put("id", UUID.randomUUID().toString())
+            .put("message", GuardEngine.encryptPayload(child.token, frame.toString())).toString(), "parent", null))
+        assertEquals(GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx))
+    }
+    /** The signed resets waiting for the child phone in [token]'s room, as that phone reads them. */
+    private fun resetsWaitingFor(token: String) = synchronized(relay) { roomOf(token).inbox.getValue("child").values.toList() }.count {
+        Pairing.readCommandRecord(GuardEngine.decryptPayload(token, it)!!, "remote_reset_child", GuardEngine.relayPublicKey(ctx), GuardEngine.getChannelTopicForToken(token), System.currentTimeMillis()) != null }
+
+    /** The replaced phone may be the very phone that pairs again: nothing may reach it before the new pairing is complete. */
+    @Test fun pairingAgainReleasesTheOldRoomOnlyAfterTheNewChildsFirstRecord() {
+        val old = pairedPhones()
+        waitUntil("the family connection is ready on the old room") { GuardEngine.cpParentStreamState.isNotEmpty() && synchronized(relay) { roomOf(old.token).sockets["parent"] != null } }
+        waitUntil("the receipt for the old child's record is out", seen = { whyNotSent(old.token) }) { FamilyEvidence(ctx).use { it.pendingCount(GuardEngine.getChannelTopicForToken(old.token)) } == 0 }
+        val before = synchronized(relay) { roomOf(old.token).published.count { it.first == "parent" } }
+        val p = Phones(); p.upToDigits()
+        assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept())
+        settle(2_000)
+        assertTrue(p.child.confirm()); assertPaired(p); settle(1_000)
+        assertEquals("nothing was written to the old room", before, synchronized(relay) { roomOf(old.token).published.count { it.first == "parent" } })
+        assertEquals(0, resetsWaitingFor(old.token)); assertEquals(0, FamilyEvidence(ctx).use { it.pendingCount(GuardEngine.getChannelTopicForToken(old.token)) })
+        report(p.result!!)
+        waitUntil("the old room has its reset", seen = { whyNotSent(old.token) }) { resetsWaitingFor(old.token) == 1 }
+        settle(1_500)
+        assertEquals("exactly one", before + 1, synchronized(relay) { roomOf(old.token).published.count { it.first == "parent" } })
+        assertEquals("none in the new room", 0, resetsWaitingFor(p.result!!.token)); assertFalse(roomOf(p.result!!.token).retired)
+    }
+
+    @Test fun aCancelledReplacementRetiresTheNewRoomAndReconnectsToTheOldOne() {
+        val old = pairedPhones()
+        val p = Phones(); p.upToDigits()
+        assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept())
+        val abandoned = GuardEngine.getOrCreateFamilyToken(ctx)
+        waitUntil("M3 at the relay", seen = { whyNotSent(abandoned) }) { synchronized(relay) { roomOf(abandoned).published.isNotEmpty() } }
+        assertTrue(GuardEngine.expireUnconfirmedChildPairing(ctx, force = true))
+        waitUntil("the new room is retired") { roomOf(abandoned).retired }
+        waitUntil("its token is forgotten") { rendezvousTokens().isEmpty() }
+        waitUntil("back in the old room") { synchronized(relay) { roomOf(old.token).sockets["parent"] != null } }
+        settle(1_500)
+        assertFalse(roomOf(old.token).retired); assertEquals(0, resetsWaitingFor(old.token)); assertEquals(old.token, GuardEngine.getOrCreateFamilyToken(ctx))
+        assertEquals("still locked to the kept child's key", old.childKey.trimEnd('='), roomOf(old.token).childKey?.trimEnd('='))
+        report(old)
+    }
+
+    /** A process death between remembering the abandoned room and leaving it: the next start must not retire the current family's room. */
+    @Test fun theNextStartNeverRetiresTheCurrentFamilysRoom() {
+        val token = pairedPhones().token
+        waitUntil("earlier rooms settled") { rendezvousTokens().isEmpty() }
+        GuardEngine.forgetLivePairingsForTest(); GuardEngine.rememberRendezvous(ctx, token)
+        GuardEngine.retireLeftoverRendezvous(ctx); settle(1_500)
+        assertFalse(roomOf(token).retired); assertEquals(setOf(token), rendezvousTokens())
+    }
+
     @Test fun anExpiredQrStopsAChildThatStillWaitsForM2() {
         var t = System.currentTimeMillis()
         val p = Phones { t }; p.showQr()

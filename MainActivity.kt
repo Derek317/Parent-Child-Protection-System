@@ -314,7 +314,12 @@ object GuardEngine {
     private const val RELEASED_FAMILY_TOKENS = "released_family_tokens"
     /** Parent: the last rollback was the parent's own cancel, not the 10-minute expiry (PAIRING_FAILED is set either way). */
     private const val PAIRING_CANCELLED = "child_pairing_cancelled"
-    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS) + DeliveryHealth.PARENT_KEYS
+    /** Parent: the replaced families whose child phone is not released yet, the last replaced one last: a JSON array of {"token"} and,
+     *  for a pinned child, {"prefs"} with [heldChildKeys]. Released after the new child's verified record; see [expireUnconfirmedChildPairing]. */
+    private const val HELD_FAMILIES = "held_families_json"
+    /** Parent: the last pairing did not complete and the previous child phone was kept (overview note until "Got it" or the next Accept). */
+    private const val PAIRING_RESTORED = "child_pairing_restored"
+    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -733,6 +738,12 @@ object GuardEngine {
     fun childPairingCancelled(ctx:Context):Boolean = childPairingFailed(ctx) && prefs(ctx).getBoolean(PAIRING_CANCELLED,false)
     /** Parent: the relay took a signed remote reset for the pinned child; no child is paired until a new QR pairing. */
     fun childRemotelyReset(ctx:Context):Boolean = isParentMode(ctx) && prefs(ctx).getBoolean(CHILD_REMOTE_RESET,false)
+    /** Parent: the last pairing was undone and the previous child phone is still the paired one. */
+    fun previousChildRestored(ctx:Context):Boolean = isParentMode(ctx) && prefs(ctx).getBoolean(PAIRING_RESTORED,false)
+    fun dismissPreviousChildRestored(ctx:Context) { prefs(ctx).edit().remove(PAIRING_RESTORED).apply() }
+    private fun heldFamilies(ctx:Context):List<JSONObject> = prefs(ctx).getString(HELD_FAMILIES,null)?.let{raw->JSONArray(raw).let{a->(0 until a.length()).map{a.getJSONObject(it)}}}.orEmpty()
+    /** Parent: a replaced child phone was not told to release yet; it is once a new pairing completes. */
+    fun replacedChildNotReleased(ctx:Context):Boolean = isParentMode(ctx) && heldFamilies(ctx).isNotEmpty()
     enum class ChildTrust { NO_CHILD, NOT_VERIFIED, PAIRING, PAIRING_FAILED, VERIFIED, REMOTE_RESET }
     /** Parent overview model: NOT_VERIFIED is a child that reports without a pinned key (a 5.2 pairing): a permanent banner. */
     fun childTrust(ctx:Context):ChildTrust = when {
@@ -983,6 +994,9 @@ object GuardEngine {
     }
 
     // ================= 4. REMOTE KEY ROTATION & REMOTE CHILD UNLOCK/RESET =================
+    private fun familyKeyCommand(ctx: Context, type: String, newToken: String): JSONObject = JSONObject().put("type", type)
+        .put("new_token", newToken).put("new_pin", parentPasswordVerifier(ctx))
+        .put("command_id",UUID.randomUUID().toString()).put("ts_ms", System.currentTimeMillis()).put("time", nowDateTimeStr())
     fun rotateKeyAndNotifyChild(ctx: Context, resetChildToUnconfigured: Boolean, purgeFamily: Boolean = false, onComplete: ((Boolean) -> Unit)? = null): String = synchronized(pollLock) {
         val session = captureRelaySession(ctx)
         check(session.first == "parent")
@@ -992,9 +1006,7 @@ object GuardEngine {
         val newToken = if (retry) pending.getString("new_token") else UUID.randomUUID().toString()
         val oldCommand=pending.optJSONObject("command")
         val queued=retry && oldCommand!=null && FamilyEvidence(ctx).use{it.hasQueuedEvent(getChannelTopicForToken(oldToken),"control:"+oldCommand.optString("command_id"))}
-        val command = if(queued)JSONObject(oldCommand.toString()) else JSONObject().put("type", if (resetChildToUnconfigured) "remote_reset_child" else "key_rotated")
-            .put("new_token", newToken).put("new_pin", parentPasswordVerifier(ctx))
-            .put("command_id",UUID.randomUUID().toString()).put("ts_ms", System.currentTimeMillis()).put("time", nowDateTimeStr())
+        val command = if(queued)JSONObject(oldCommand.toString()) else familyKeyCommand(ctx, if (resetChildToUnconfigured) "remote_reset_child" else "key_rotated", newToken)
         // Sent just before the parent deletes the relay room: the child must not keep that room's secrets or unsent records.
         if (resetChildToUnconfigured && purgeFamily && !queued) command.put("purge_family", true)
         if (resetChildToUnconfigured) { lastResetEvent = getChannelTopicForToken(oldToken) to "control:" + command.getString("command_id"); lastResetWritten = null }
@@ -1216,8 +1228,17 @@ object GuardEngine {
                 encryptPayload(next,(decryptPayload(old,wire) ?: error("Queued ciphertext requires recovery")).toString())
             }
         }
-        check(prefs(ctx).edit().putString("family_uuid_token",next).remove("evidence_transition_json").commit())
+        check(prefs(ctx).edit().apply{transition.optJSONObject("prefs")?.let{applyPrefs(this,it)}}.putString("family_uuid_token",next).remove("evidence_transition_json").commit())
         relayGeneration++
+    }
+    /** Every number stored through here is read with getLong. */
+    private fun applyPrefs(editor: android.content.SharedPreferences.Editor, values: JSONObject) {
+        for (key in values.keys()) when (val value = values.get(key)) {
+            is Boolean -> editor.putBoolean(key, value)
+            is Number -> editor.putLong(key, value.toLong())
+            is String -> editor.putString(key, value)
+            else -> editor.remove(key)
+        }
     }
     fun getOrCreateFamilyToken(ctx: Context): String = synchronized(pollLock) {
         recoverFreshFamily(ctx)
@@ -1230,9 +1251,11 @@ object GuardEngine {
     }
 
     /** [qrOnly] marks the family FAMILY_QR_ONLY in the same commit as the token. With [preserveFamilyHistory] (rotation, QR pairing)
-     *  an existing mark is kept; a new family (no history) keeps it only when [qrOnly], and the child's CHILD_QR_PAIRED is dropped. */
-    fun setFamilyToken(ctx: Context, token: String, preserveFamilyHistory: Boolean = false, qrOnly: Boolean = false) = synchronized(pollLock) {
+     *  an existing mark is kept; a new family (no history) keeps it only when [qrOnly], and the child's CHILD_QR_PAIRED is dropped.
+     *  [stored] (JSONObject.NULL removes a key) is stored in the same commit as the token, also when a restart finishes the move. */
+    fun setFamilyToken(ctx: Context, token: String, preserveFamilyHistory: Boolean = false, qrOnly: Boolean = false, stored: JSONObject = JSONObject()) = synchronized(pollLock) {
         recoverEvidenceTransition(ctx)
+        if (qrOnly) stored.put(FAMILY_QR_ONLY, true)
         val clean = token.trim().lowercase(Locale.US)
         if (clean.isNotEmpty()) {
             val old = prefs(ctx).getString("family_uuid_token", "") ?: ""
@@ -1243,7 +1266,7 @@ object GuardEngine {
                 if (old.isNotEmpty()) FamilyEvidence(ctx).use { db ->
                     if (isParentMode(ctx)) migrateEvidence(ctx)
                     if (preserveFamilyHistory) {
-                        val journal=JSONObject().put("old_token",old).put("new_token",clean)
+                        val journal=JSONObject().put("old_token",old).put("new_token",clean).put("prefs",stored)
                         check(prefs(ctx).edit().putString("evidence_transition_json",journal.toString()).commit())
                         db.rotate(getChannelTopicForToken(old), getChannelTopicForToken(clean)) { wire ->
                             encryptPayload(clean, (decryptPayload(old, wire) ?: error("Invalid queued ciphertext")).toString())
@@ -1273,7 +1296,7 @@ object GuardEngine {
                 }
             }
             // Token and family-scoped history change in the same state transaction.
-            if (qrOnly) editor.putBoolean(FAMILY_QR_ONLY, true)
+            applyPrefs(editor, stored)
             check(editor.putString("family_uuid_token", clean).remove("evidence_transition_json").commit())
             if(getRole(ctx)!="unconfigured")CloudRelay.connect(ctx)
         }
@@ -1428,7 +1451,8 @@ object GuardEngine {
                 val kept = storedRendezvous(ctx, now).also { if (prefs(ctx).contains(RENDEZVOUS_TOKENS)) storeRendezvous(ctx, it) }
                 if (pairingInProgress(prefs(ctx).getString(CHILD_KEY_ALIAS, null))) return
                 if (!isParentMode(ctx)) { if (prefs(ctx).contains(RENDEZVOUS_TOKENS)) check(prefs(ctx).edit().remove(RENDEZVOUS_TOKENS).commit()); return }
-                kept.map { it.second }
+                // A pairing that was being undone when the process died is still the current one: undoing it again retires its room.
+                kept.map { it.second } - getOrCreateFamilyToken(ctx)
             }
             for (token in tokens) CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) forgetRendezvous(ctx, token) }
         } catch (_: Exception) {}
@@ -1446,11 +1470,12 @@ object GuardEngine {
 
     /**
      * Parent, after ParentPairing.accept and the fresh authentication (design 2.5 P6). (a) In one state transaction T1 replaces the
-     * family token (history kept, as a rotation does), K is pinned and the child's record state starts empty. (b) M3 is queued in the
+     * family token (history kept, as a rotation does), K is pinned and the child's record state starts empty; a child phone this
+     * replaces is held ([HELD_FAMILIES]) and hears nothing before the new one has proved itself. (b) M3 is queued in the
      * new room's outbox: the family connection opens that room with the v2 proof carrying K and publishes nothing before the relay's
      * `ready`, so the room is registered and locked to K before (c) M3 can go out. A failed registration is retried by the outbox
      * like any record; the overview says the pairing is not complete until the child's first verified record, and after
-     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnconfirmedChildPairing] unpins K. [onSent] reports M3's relay acceptance, after
+     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnconfirmedChildPairing] undoes it. [onSent] reports M3's relay acceptance, after
      * which the caller retires the rendezvous room (d). Null: nothing changed. [StoredPairing.session] is the relay session this
      * pairing created, captured under the same lock: the only session the Accept may grant (a later change still locks).
      */
@@ -1464,12 +1489,14 @@ object GuardEngine {
             val eventId = result.complete.optString("event_id")
             if (!eventId.startsWith("control:")) return null
             val replaced = if (pairingReplacesChild(ctx)) getOrCreateFamilyToken(ctx) else null
-            if (replaced != null) try { rotateKeyAndNotifyChild(ctx, true); lastResetEvent?.let { deliveryCallbacks.remove(it) } } catch (_: Exception) { addCheckpointLog(ctx, "CP3-PAIR", L("未能為被取代的子女手機保留解除指令", "Could not keep the release command for the replaced child phone")) }
-            val released = (releasedFamilyTokens(ctx) + listOfNotNull(replaced)).distinct().joinToString(",")
-            setFamilyToken(ctx, result.token, preserveFamilyHistory = true, qrOnly = true)
-            val editor = prefs(ctx).edit().putString(PINNED_CHILD_KEY, key).putLong(PAIRING_PENDING_MS, now).remove("pending_rotation_json").putString(RELEASED_FAMILY_TOKENS, released)
-            for (stale in listOf(PAIRING_FAILED, PAIRING_CANCELLED, CHILD_REMOTE_RESET, REMOTE_RESET_EVENT, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT, "parent_hb_missing_alerted", "capture_child_ack_id") + DeliveryHealth.PARENT_KEYS) editor.remove(stale)
-            check(editor.commit())
+            val change = JSONObject().put(PINNED_CHILD_KEY, key).put(PAIRING_PENDING_MS, now)
+            for (stale in heldChildKeys + listOf(PAIRING_FAILED, PAIRING_CANCELLED, PAIRING_RESTORED, CHILD_REMOTE_RESET, REMOTE_RESET_EVENT, QUIET_DROPS)) if (stale != PINNED_CHILD_KEY) change.put(stale, JSONObject.NULL)
+            if (replaced != null) {
+                val held = JSONObject().put("token", replaced)
+                if (pinnedChildKey(ctx) != null) held.put("prefs", prefs(ctx).all.let { all -> JSONObject().apply { for (name in heldChildKeys) put(name, all[name] ?: JSONObject.NULL) } })
+                change.put(HELD_FAMILIES, JSONArray(heldFamilies(ctx) + held).toString())
+            }
+            setFamilyToken(ctx, result.token, preserveFamilyHistory = true, qrOnly = true, stored = change)
             relayGeneration++; CloudRelay.disconnect()
             val session = captureRelaySession(ctx)
             val scope = getChannelTopicForToken(result.token)
@@ -1483,20 +1510,60 @@ object GuardEngine {
         return stored
     }
 
-    /** Parent: an accepted pairing whose child sent no verified record within 10 minutes is undone (nothing stays pinned, the queued
-     *  M3 is dropped, the phone is marked unpaired) and the new family room is retired at the relay, so a child that confirms late
-     *  gets 410 and deletes its key instead of waiting. [force]: the parent's own "取消並重新配對", the same rollback at once and
-     *  marked as a deliberate cancel. True when it rolled back. */
+    /** What this parent knows about its pinned child: kept with a held family so that it can become the paired one again. */
+    private val heldChildKeys = listOf(PINNED_CHILD_KEY, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
+        "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json") + DeliveryHealth.PARENT_KEYS
+
+    /** Parent, after a verified record of the paired child: every held child phone gets its signed reset in its own room, signed only
+     *  now so its lifetime starts now. An interruption leaves the family held and the next verified record starts over. */
+    private fun releaseHeldFamilies(ctx: Context) {
+        if (!prefs(ctx).contains(HELD_FAMILIES)) return
+        val tokens = heldFamilies(ctx).map { it.getString("token") } - getOrCreateFamilyToken(ctx)
+        for (token in tokens) {
+            val scope = getChannelTopicForToken(token)
+            val command = familyKeyCommand(ctx, "remote_reset_child", UUID.randomUUID().toString()).put("scope", scope)
+            val record = Pairing.commandRecord(FamilySecurity.signCommand(command, parentIdentity(ctx).privateKey), command.getString("command_id"))
+            val frames = AlertFrames.split(record).mapIndexed { index, frame -> "${record.getString("event_id")}:$index" to encryptPayload(token, frame.toString()) }
+            FamilyEvidence(ctx).use { it.discardPending(scope, "parent", "control"); it.enqueueBatch(scope, frames, role = "parent", kind = "control") }
+        }
+        check(prefs(ctx).edit().putString(RELEASED_FAMILY_TOKENS, (releasedFamilyTokens(ctx) + tokens).distinct().joinToString(",")).remove(HELD_FAMILIES).commit())
+        CloudRelay.connect(ctx); retryPendingAlerts(ctx, justQueued = true)
+    }
+
+    /** Parent: an accepted pairing whose child sent no verified record within 10 minutes is undone (the queued M3 is dropped) and the
+     *  new family room is retired at the relay, so a child that confirms late gets 410 and deletes its key instead of waiting. A
+     *  replaced child with a pinned key is the paired one again, with its history and state; otherwise nothing stays pinned and the
+     *  phone is marked unpaired (a replaced 5.2 child stays held: this family takes no unsigned record any more). [force]: the
+     *  parent's own "取消並重新配對", the same at once and, where nothing is restored, marked as a deliberate cancel. True when it did. */
     fun expireUnconfirmedChildPairing(ctx: Context, now: Long = System.currentTimeMillis(), force: Boolean = false): Boolean = synchronized(pollLock) {
         if (!isParentMode(ctx)) return false
         val since = prefs(ctx).getLong(PAIRING_PENDING_MS, 0L)
         if (since == 0L || !force && now - since < Pairing.CONFIRM_WINDOW_MS) return false
-        FamilyEvidence(ctx).use { it.discardPending(getChannelTopic(ctx), "parent") }
-        check(prefs(ctx).edit().remove(PINNED_CHILD_KEY).remove(PAIRING_PENDING_MS).remove(CHILD_RECORD_STATE).also { e -> DeliveryHealth.PARENT_KEYS.forEach { e.remove(it) } }.putBoolean(PAIRING_FAILED, true)
+        val abandoned = getOrCreateFamilyToken(ctx)
+        FamilyEvidence(ctx).use { it.discardPending(getChannelTopicForToken(abandoned), "parent") }
+        val held = heldFamilies(ctx)
+        val previous = held.lastOrNull()?.takeIf { it.has("prefs") }
+        val retired = { ok: Boolean -> addCheckpointLog(ctx, "CP3-PAIR", if (ok) L("已刪除未完成配對的中繼房間", "Deleted the relay room of the unfinished pairing") else L("未能確認刪除未完成配對的中繼房間", "Could not confirm that the relay room of the unfinished pairing was deleted")) }
+        if (previous != null) {
+            val token = previous.getString("token"); val scope = getChannelTopicForToken(token)
+            // Remembered before the switch: a restart that finds the old family current still retires the abandoned room.
+            rememberRendezvous(ctx, abandoned)
+            // A reset queued for the previous child before it was replaced must not reach it now that it stays.
+            FamilyEvidence(ctx).use { it.discardPendingMatching(scope, "parent") { wire -> decryptPayload(token, wire)?.let(Pairing::signedType) == "remote_reset_child" } }
+            val change = previous.getJSONObject("prefs").put(HELD_FAMILIES, if (held.size > 1) JSONArray(held.dropLast(1)).toString() else JSONObject.NULL).put(PAIRING_RESTORED, true)
+            for (key in listOf(PAIRING_PENDING_MS, QUIET_DROPS, REMOTE_RESET_EVENT)) change.put(key, JSONObject.NULL)
+            setFamilyToken(ctx, token, preserveFamilyHistory = true, qrOnly = true, stored = change)
+        } else check(prefs(ctx).edit().remove(PINNED_CHILD_KEY).remove(PAIRING_PENDING_MS).remove(CHILD_RECORD_STATE).also { e -> DeliveryHealth.PARENT_KEYS.forEach { e.remove(it) } }.putBoolean(PAIRING_FAILED, true)
             .putBoolean(PAIRING_CANCELLED, force).commit())
         addCheckpointLog(ctx, "CP3-PAIR", if (force) L("家長已取消未完成的配對", "The parent cancelled the unfinished pairing") else L("子女手機未在 10 分鐘內確認；配對已取消", "The child phone did not confirm within 10 minutes; pairing cancelled"))
         relayGeneration++; CloudRelay.disconnect()
-        CloudRelay.retireRoom(ctx) { ok, _ -> addCheckpointLog(ctx, "CP3-PAIR", if (ok) L("已刪除未完成配對的中繼房間", "Deleted the relay room of the unfinished pairing") else L("未能確認刪除未完成配對的中繼房間", "Could not confirm that the relay room of the unfinished pairing was deleted")) }
+        if (previous != null) {
+            CloudRelay.retirePairingRoom(ctx, abandoned) { ok -> if (ok) forgetRendezvous(ctx, abandoned); retired(ok) }
+            // What the kept child sent meanwhile arrives at once: with the parent service's connection, so it still notifies.
+            CloudRelay.connect(ctx); ParentAlertService.reconnectActiveStream()
+            // Changes made to the trusted list while the new pairing waited went to the abandoned room. This also delivers what is queued.
+            syncTrustedFromParent(ctx)
+        } else CloudRelay.retireRoom(ctx) { ok, _ -> retired(ok) }
         true
     }
 
@@ -2228,6 +2295,8 @@ object GuardEngine {
             // A newly paired child starts without the scores mode: send it now, not after the child's next daily report.
             if(RiskLocal.parentPolicy(ctx)?.enabled==true)try{resendScoresModePolicy(ctx)}catch(_:Exception){}
         }
+        // Any verified record, not only the first: a release that was interrupted is finished by the next one.
+        if(verified!=null)try{releaseHeldFamilies(ctx)}catch(_:Exception){addCheckpointLog(ctx,"CP3-PAIR",L("未能為被取代的子女手機保留解除指令", "Could not keep the release command for the replaced child phone"))}
         val controlId=if(verified!=null)(if(verified.type in ConversationCapture.contentTypes)"" else "control:"+verified.id)
             else if(decrypted.optBoolean("relay_control"))decrypted.optString("event_id") else ""
         val envelope=if(verified!=null)verified.record else if(controlId.isNotEmpty())decrypted.optJSONObject("envelope") ?: return RelayConsumption.REJECTED else decrypted
@@ -4301,6 +4370,9 @@ class MainActivity : Activity() {
     /** Parent overview: the child's verification state. NOT_VERIFIED (a 5.2 pairing) is a permanent, non-blocking banner. */
     private fun renderChildTrust(trust: GuardEngine.ChildTrust, t: ThemeColors) {
         when (trust) {
+            GuardEngine.ChildTrust.VERIFIED -> if (GuardEngine.previousChildRestored(this)) rootContainer.addView(stateNote(Note.WARNING, L("新的配對未有完成。之前的子女手機仍然與此手機配對。\nThe new pairing did not complete. The previous child phone is still paired with this phone.", "The new pairing did not complete. The previous child phone is still paired with this phone."), t, cardTag = "child_pairing_restored").apply {
+                addView(textAction(L("知道了", "Got it")) { GuardEngine.dismissPreviousChildRestored(this@MainActivity); renderUi() })
+            })
             GuardEngine.ChildTrust.NOT_VERIFIED -> rootContainer.addView(noticeCard(t, cardTag = "child_not_verified").apply {
                 addView(iconLine("shield-warning", t.warmHoney, L("此子女手機未核實 · This child phone is not verified", "This child phone is not verified"), t, 15f))
                 addView(label(L("此配對在舊版本以聊天邀請建立，未能證明訊息來自子女手機。提醒照常運作至 2027 年 3 月 31 日；由 2027 年 4 月 1 日起不再接收此配對的記錄，請重新配對。\nPaired with an older version through a chat invitation: messages cannot be proven to come from the child's phone. Alerts keep working until 31 March 2027; from 1 April 2027 this pairing delivers nothing, so pair again.", "Paired with an older version through a chat invitation: messages cannot be proven to come from the child's phone. Alerts keep working until 31 March 2027; from 1 April 2027 this pairing delivers nothing, so pair again."), 13f, t.textSecondary, topPad = 6))
@@ -4319,7 +4391,11 @@ class MainActivity : Activity() {
                 }.apply { tag = "cancel_pairing" })
             }
             GuardEngine.ChildTrust.PAIRING_FAILED -> {
-                rootContainer.addView(stateNote(Note.ERROR, if (GuardEngine.childPairingCancelled(this))
+                val (cancelled, held) = GuardEngine.childPairingCancelled(this) to GuardEngine.replacedChildNotReleased(this)
+                rootContainer.addView(stateNote(Note.ERROR, if (cancelled && held)
+                    L("配對已取消。此手機現時沒有與任何子女手機配對；之前的子女手機尚未解除，會在新的配對完成後解除。請用 QR 碼重新配對。\nPairing cancelled. This phone is now not paired with any child phone. The earlier child phone is not released yet; it is released once a new pairing completes. Pair again with the QR code.", "Pairing cancelled. This phone is now not paired with any child phone. The earlier child phone is not released yet; it is released once a new pairing completes. Pair again with the QR code.")
+                    else if (held) L("上次配對未完成：子女手機未在 10 分鐘內確認。此手機現時沒有與任何子女手機配對；之前的子女手機尚未解除，會在新的配對完成後解除。請用 QR 碼重新配對。\nThe last pairing did not complete: the child phone did not confirm within 10 minutes. This phone is now not paired with any child phone. The earlier child phone is not released yet; it is released once a new pairing completes. Pair again with the QR code.", "The last pairing did not complete: the child phone did not confirm within 10 minutes. This phone is now not paired with any child phone. The earlier child phone is not released yet; it is released once a new pairing completes. Pair again with the QR code.")
+                    else if (cancelled)
                     L("配對已取消。此手機現時沒有與任何子女手機配對，之前的配對亦已結束；請用 QR 碼重新配對。\nPairing cancelled. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code.", "Pairing cancelled. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code.")
                     else L("上次配對未完成：子女手機未在 10 分鐘內確認。此手機現時沒有與任何子女手機配對，之前的配對亦已結束；請用 QR 碼重新配對。\nThe last pairing did not complete: the child phone did not confirm within 10 minutes. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code.", "The last pairing did not complete: the child phone did not confirm within 10 minutes. This phone is now not paired with any child phone, and any earlier pairing has ended. Pair again with the QR code."), t, cardTag = "child_pairing_failed"))
                 rootContainer.addView(textAction(L("重新配對 · Pair again", "Pair again")) { startParentPairing() })

@@ -95,31 +95,151 @@ class QrPairingTest {
 
     private fun routes(): List<*> = GuardEngine::class.java.getDeclaredMethod("relayRouteTokens", android.content.Context::class.java)
         .apply { isAccessible = true }.invoke(GuardEngine, ctx) as List<*>
-    @Test fun replacingAPairedChildReleasesItThroughItsOwnRoom() {
+    /** One accepted pairing: the new family's token and the child phone's side of it. */
+    private class Paired(val token: String, val done: ChildPairing.Result) { val scope = GuardEngine.getChannelTopicForToken(token) }
+    private fun accepted(): Paired {
+        val run = parentUpToDigits()
+        assertTrue(run.link.enterDigits((run.child.state as CS.ShowingDigits).digits)); val family = run.child.confirm(now + 3_000)!!
+        assertTrue(run.link.accept())
+        val m3 = GuardEngine.decryptPayload(family.token, parentRows(family.scope).single().wire)!!
+        return Paired(family.token, run.child.onComplete(m3, now + 4_000)!!)
+    }
+    private fun parentRows(scope: String) = FamilyEvidence(ctx).use { it.due(scope, Long.MAX_VALUE, "parent") }
+    /** What the phone still in [token]'s room reads as a release: signed by this parent, for that room, valid now. */
+    private fun resetsFor(token: String, scope: String = GuardEngine.getChannelTopicForToken(token)) = parentRows(GuardEngine.getChannelTopicForToken(token)).filter {
+        Pairing.readCommandRecord(GuardEngine.decryptPayload(token, it.wire)!!, "remote_reset_child", GuardEngine.relayPublicKey(ctx), scope, System.currentTimeMillis()) != null }
+    /** One signed record of that child phone, as its room delivers it. */
+    private fun report(child: Paired, reason: String = "pairing_verified"): RelayConsumption {
+        val record = JSONObject().put("type", "alert").put("event_id", java.util.UUID.randomUUID().toString()).put("capture_source", "app_or_visible_screen")
+            .put("reason", reason).put("sender", "Pixel 7").put("text", "子女手機已用 QR 碼完成配對。").put("ts_ms", System.currentTimeMillis()).put("time", "x")
+            .put("trusted_csv", "").put("child_self_handle", "")
+        val frame = ChildRecords.wrapForParent(record.toString(), record.getString("event_id"), GuardEngine.relayPublicKey(ctx), child.done.childKey, { FamilySecurity.signChildBytes(it, child.done.childKeyAlias) }, true)
+        return GuardEngine.processIncomingRelayLine(ctx, JSONObject().put("event", "message").put("id", java.util.UUID.randomUUID().toString())
+            .put("message", GuardEngine.encryptPayload(child.token, frame.toString())).toString(), "parent", null)
+    }
+    private fun pairedChild(): Paired = accepted().also {
+        assertEquals(RelayConsumption.CONSUMED, report(it)); assertEquals(GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx))
+        FamilyEvidence(ctx).use { db -> db.discardPending(it.scope, "parent") }
+    }
+
+    @Test fun replacingAPairedChildReleasesItThroughItsOwnRoomOnceTheNewOneIsVerified() {
         parentPhone()
-        val first = parentUpToDigits()
-        assertTrue(first.link.enterDigits((first.child.state as CS.ShowingDigits).digits)); first.child.confirm(now + 3_000)!!
-        assertTrue(first.link.accept())
-        prefs.edit().remove("child_pairing_pending_ms").commit()
-        assertEquals(GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx))
-        val oldToken = GuardEngine.getOrCreateFamilyToken(ctx); val oldScope = GuardEngine.getChannelTopicForToken(oldToken)
-        FamilyEvidence(ctx).use { it.discardPending(oldScope, "parent") }
-        val second = parentUpToDigits()
-        assertTrue(second.link.enterDigits((second.child.state as CS.ShowingDigits).digits)); val family = second.child.confirm(now + 3_000)!!
-        assertTrue("a release never holds up the new pairing", second.link.accept())
-        val reset = FamilyEvidence(ctx).use { it.due(oldScope, Long.MAX_VALUE, "parent") }.single()
-        val record = GuardEngine.decryptPayload(oldToken, reset.wire)!!
-        assertNotNull("a reset signed by the parent for the old room",
-            Pairing.readCommandRecord(record, "remote_reset_child", GuardEngine.relayPublicKey(ctx), oldScope, System.currentTimeMillis()))
-        assertTrue("the new room never gets it", FamilyEvidence(ctx).use { it.due(family.scope, Long.MAX_VALUE, "parent") }
-            .none { GuardEngine.decryptPayload(family.token, it.wire)?.optString("event_id") == record.optString("event_id") })
-        assertEquals(listOf(family.token, oldToken), routes())
-        assertEquals("the old room keeps v1", 1, JSONObject(String(java.util.Base64.getUrlDecoder().decode(GuardEngine.relayAuthorization(ctx, oldToken).removePrefix("IGGuard ")))).getInt("v"))
-        GuardEngine.recordRelayAcceptance(ctx, oldScope, reset)
-        assertEquals("once the relay holds it, the old room is no longer a route", listOf(family.token), routes())
-        assertEquals(GuardEngine.ChildTrust.PAIRING, GuardEngine.childTrust(ctx))
+        val old = pairedChild()
+        val new = accepted()
+        assertTrue("nothing is queued for the old child at Accept", parentRows(old.scope).isEmpty())
+        assertEquals("its room is no route", listOf(new.token), routes()); assertEquals(GuardEngine.ChildTrust.PAIRING, GuardEngine.childTrust(ctx))
+        assertEquals(RelayConsumption.CONSUMED, report(new))
+        val reset = parentRows(old.scope).single()
+        assertEquals("one reset signed by the parent for the old room", listOf(reset.id), resetsFor(old.token).map { it.id })
+        assertTrue("and for no other room", resetsFor(old.token, new.scope).isEmpty())
+        assertTrue("the new room never gets it", parentRows(new.scope).none { Pairing.signedType(GuardEngine.decryptPayload(new.token, it.wire)!!) == "remote_reset_child" })
+        assertEquals(listOf(new.token, old.token), routes())
+        assertEquals("the old room keeps v1", 1, JSONObject(String(java.util.Base64.getUrlDecoder().decode(GuardEngine.relayAuthorization(ctx, old.token).removePrefix("IGGuard ")))).getInt("v"))
+        assertEquals(RelayConsumption.CONSUMED, report(new))
+        assertEquals("later records queue no other", listOf(reset.id), parentRows(old.scope).map { it.id })
+        GuardEngine.recordRelayAcceptance(ctx, old.scope, reset)
+        assertEquals("once the relay holds it, the old room is no longer a route", listOf(new.token), routes())
+        assertEquals("the new child is not taken for the reset one", GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx))
         GuardEngine::class.java.getDeclaredMethod("finishDeliveryCallbacks", android.content.Context::class.java).apply { isAccessible = true }.invoke(GuardEngine, ctx)
         assertFalse("a release still queued is never logged as failed", GuardEngine.getCheckpointLogs(ctx).contains("傳送失敗或配對已變更"))
+    }
+
+    @Test fun anInterruptedReleaseIsFinishedByTheNextVerifiedRecord() {
+        parentPhone()
+        val old = pairedChild(); val new = accepted()
+        val held = prefs.getString("held_families_json", null)!!
+        assertEquals(RelayConsumption.CONSUMED, report(new))
+        // As if the process had died after the reset was queued and before the held family was let go.
+        prefs.edit().putString("held_families_json", held).remove("released_family_tokens").commit()
+        assertFalse(GuardEngine.childPairingPending(ctx)); assertEquals(listOf(new.token), routes())
+        assertEquals(RelayConsumption.CONSUMED, report(new))
+        assertEquals("exactly one reset", 1, parentRows(old.scope).size); assertEquals(1, resetsFor(old.token).size)
+        assertEquals(listOf(new.token, old.token), routes()); assertFalse(prefs.contains("held_families_json"))
+    }
+
+    private val childState = listOf("pinned_child_key", "child_record_state_json", "child_tamper_notice_ms", "parent_last_child_hb_ms", "parent_last_child_hb_text", "parent_child_report_ms",
+        "parent_child_report_text", "parent_hb_missing_alerted", "capture_child_ack_id", "child_undelivered_notice_ms", "child_undelivered_first_bad_ms", "child_undelivered_last_sent_ms")
+    /** A verified child last heard 101 minutes ago, with every value the parent keeps about it. */
+    private fun pairedChildWithState(): Pair<Paired, Map<String, Any?>> {
+        val child = pairedChild(); val quiet = now - 101 * 60_000L
+        prefs.edit().putString("child_record_state_json", """{"ids":{},"capture_ack":7}""").putLong("child_tamper_notice_ms", quiet).putLong("parent_last_child_hb_ms", quiet).putString("parent_last_child_hb_text", "裝置 Pixel 運作中")
+            .putLong("parent_child_report_ms", quiet).putString("parent_child_report_text", "裝置 Pixel 運作中").putBoolean("parent_hb_missing_alerted", false)
+            .putString("capture_policy_id", "policy-1").putString("capture_child_ack_id", "policy-1")
+            .putLong("child_undelivered_notice_ms", 5L).putLong("child_undelivered_first_bad_ms", 6L).putLong("child_undelivered_last_sent_ms", quiet).commit()
+        return child to prefs.all.filterKeys { it in childState }.also { assertEquals(childState.toSet(), it.keys) }
+    }
+    private fun assertRestored(old: Paired, state: Map<String, Any?>, abandoned: Paired, history: Int) {
+        assertEquals(old.token, GuardEngine.getOrCreateFamilyToken(ctx)); assertEquals(state, prefs.all.filterKeys { it in childState })
+        assertEquals(GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx)); assertTrue(GuardEngine.familyQrOnly(ctx))
+        assertTrue(GuardEngine.previousChildRestored(ctx)); assertFalse(GuardEngine.childPairingFailed(ctx)); assertFalse(prefs.contains("held_families_json"))
+        assertEquals("the history is readable again", history, GuardEngine.getParentAlerts(ctx).size)
+        assertTrue("nothing waits for the abandoned room", parentRows(abandoned.scope).isEmpty())
+        assertTrue("no reset waits for the kept child", parentRows(old.scope).none { Pairing.signedType(GuardEngine.decryptPayload(old.token, it.wire)!!) == "remote_reset_child" })
+        assertEquals(listOf(old.token), routes())
+    }
+
+    @Test fun expiryMakesAReplacedVerifiedChildThePairedOneAgain() = undoneReplacement(force = false)
+    @Test fun cancelMakesAReplacedVerifiedChildThePairedOneAgain() = undoneReplacement(force = true)
+    private fun undoneReplacement(force: Boolean) {
+        parentPhone()
+        val (old, state) = pairedChildWithState()
+        val history = GuardEngine.getParentAlerts(ctx).size; assertTrue(history > 0)
+        // A reset the parent queued before the replacement, which never left.
+        GuardEngine.rotateKeyAndNotifyChild(ctx, true); assertEquals(1, resetsFor(old.token).size)
+        val new = accepted()
+        assertEquals(history, GuardEngine.getParentAlerts(ctx).size); assertFalse(GuardEngine.hasChildHeartbeat(ctx))
+        assertTrue(GuardEngine.expireUnconfirmedChildPairing(ctx, if (force) now else now + Pairing.CONFIRM_WINDOW_MS, force))
+        assertRestored(old, state, new, history)
+        assertTrue(GuardEngine.parentFullCaptureConfirmed(ctx))
+        assertEquals("a late record of the abandoned pairing", RelayConsumption.REJECTED, report(new))
+        assertTrue("a kept phone that stays silent is still reported missing", GuardEngine.shouldFireHeartbeatMissingAlert(ctx))
+        assertEquals(RelayConsumption.CONSUMED, report(old, "tamper_attempt")); assertEquals(history + 1, GuardEngine.getParentAlerts(ctx).size)
+        assertTrue("its record releases nobody", resetsFor(old.token).isEmpty()); assertEquals(listOf(old.token), routes())
+        accepted(); assertFalse("the next Accept clears the note", GuardEngine.previousChildRestored(ctx))
+    }
+
+    /** The move of the family history fails half-way (here: a row it cannot read), at Accept and again at the rollback; a restart finishes it. */
+    @Test fun aRestartFinishesAnInterruptedReplacementAndAnInterruptedRestoreCompletely() {
+        parentPhone()
+        val (old, state) = pairedChildWithState(); val history = GuardEngine.getParentAlerts(ctx).size
+        fun block(scope: String) = FamilyEvidence(ctx).use { it.enqueue(scope, "broken:0", "unreadable") }
+        fun unblock(scope: String) = FamilyEvidence(ctx).use { it.acknowledge(scope, "broken:0") }
+        val run = parentUpToDigits()
+        assertTrue(run.link.enterDigits((run.child.state as CS.ShowingDigits).digits)); val family = run.child.confirm(now + 3_000)!!
+        block(old.scope); assertFalse(run.link.accept()); assertTrue(prefs.contains("evidence_transition_json")); unblock(old.scope)
+        assertEquals(family.token, GuardEngine.getOrCreateFamilyToken(ctx))
+        val key = FamilySecurity.canonicalKeyText(FamilySecurity.loadChildSigningKey(ctx, TestKeyStore.privateKeys.keys.single { it.startsWith("ig_guard.child_signing") && it != old.done.childKeyAlias }).publicKey)
+        assertEquals("the new key with the new token", key, GuardEngine.pinnedChildKey(ctx)); assertEquals(GuardEngine.ChildTrust.PAIRING, GuardEngine.childTrust(ctx))
+        assertTrue(GuardEngine.replacedChildNotReleased(ctx)); assertFalse(GuardEngine.hasChildHeartbeat(ctx)); assertTrue(GuardEngine.familyQrOnly(ctx))
+        block(family.scope)
+        try { GuardEngine.expireUnconfirmedChildPairing(ctx, now + Pairing.CONFIRM_WINDOW_MS); fail("the move must fail") } catch (_: IllegalStateException) {}
+        assertTrue(prefs.contains("evidence_transition_json")); unblock(family.scope)
+        assertEquals(old.token, GuardEngine.getOrCreateFamilyToken(ctx))
+        assertEquals(state, prefs.all.filterKeys { it in childState }); assertEquals(GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx))
+        assertTrue(GuardEngine.previousChildRestored(ctx)); assertFalse(prefs.contains("held_families_json")); assertEquals(history, GuardEngine.getParentAlerts(ctx).size)
+        assertTrue("the abandoned room is still remembered for the next start", prefs.getStringSet("pairing_rendezvous_tokens", emptySet()).orEmpty().any { it.endsWith(":" + family.token) })
+        assertEquals(RelayConsumption.CONSUMED, report(old)); assertTrue(resetsFor(old.token).isEmpty())
+    }
+
+    @Test fun aReplacedUnverifiedFamilyIsNotRestoredAndIsReleasedAfterALaterPairing() {
+        parentPhone(); val oldToken = GuardEngine.getOrCreateFamilyToken(ctx); val oldScope = GuardEngine.getChannelTopicForToken(oldToken)
+        GuardEngine.recordChildHeartbeatOnParent(ctx, "裝置 Pixel 運作中", now - 60_000)
+        for (force in listOf(false, true)) {
+            val failed = accepted()
+            assertTrue(GuardEngine.expireUnconfirmedChildPairing(ctx, if (force) now else now + Pairing.CONFIRM_WINDOW_MS, force))
+            assertEquals(failed.token, GuardEngine.getOrCreateFamilyToken(ctx)); assertEquals(GuardEngine.ChildTrust.PAIRING_FAILED, GuardEngine.childTrust(ctx))
+            assertTrue(GuardEngine.familyQrOnly(ctx)); assertTrue("still to be released", GuardEngine.replacedChildNotReleased(ctx))
+            assertFalse(GuardEngine.previousChildRestored(ctx)); assertTrue(parentRows(oldScope).isEmpty())
+        }
+        val new = accepted(); assertTrue(parentRows(oldScope).isEmpty())
+        assertEquals(RelayConsumption.CONSUMED, report(new))
+        assertEquals(1, resetsFor(oldToken).size); assertFalse(GuardEngine.replacedChildNotReleased(ctx)); assertEquals(listOf(new.token, oldToken), routes())
+    }
+
+    @Test fun leavingTheParentRoleForgetsAHeldFamily() {
+        parentPhone(); pairedChild(); accepted()
+        assertTrue(prefs.contains("held_families_json"))
+        assertTrue(GuardEngine.leaveParentRole(ctx)); assertFalse(prefs.contains("held_families_json"))
     }
 
     @Test fun nothingIsPinnedOnCancelWrongDigitsExpiryOrASecondPhone() {
@@ -176,7 +296,7 @@ class QrPairingTest {
         assertEquals(1, JSONObject(String(java.util.Base64.getUrlDecoder().decode(GuardEngine.relayAuthorization(ctx, family.token).removePrefix("IGGuard ")))).getInt("v"))
     }
 
-    /** After a rollback this parent is paired with no child: the 5.2 pairing ended at accept and the QR one never completed. */
+    /** After a rollback that replaced a 5.2 pairing this parent takes records from no child: that family stays QR-only. */
     @Test fun aRolledBackPairingLeavesThisPhoneUnpairedAndTakesNoRecords() {
         parentPhone(); val oldToken = GuardEngine.getOrCreateFamilyToken(ctx)
         GuardEngine.recordChildHeartbeatOnParent(ctx, "裝置 Pixel 運作中", now - 60_000)
@@ -186,7 +306,7 @@ class QrPairingTest {
         val family = run.child.confirm(now + 3_000)!!
         assertTrue(run.link.accept())
         assertTrue(GuardEngine.expireUnconfirmedChildPairing(ctx, now + Pairing.CONFIRM_WINDOW_MS))
-        // What remains: the new token T1 (the 5.2 token is gone, nothing routes to it), no pin, no last report, the failed mark.
+        // What remains: the new token T1 (nothing routes to the 5.2 token), no pin, no last report, the failed mark.
         assertEquals(family.token, GuardEngine.getOrCreateFamilyToken(ctx)); assertNotEquals(oldToken, family.token)
         assertNull(GuardEngine.pinnedChildKey(ctx)); assertFalse(GuardEngine.hasChildHeartbeat(ctx))
         assertEquals(GuardEngine.ChildTrust.PAIRING_FAILED, GuardEngine.childTrust(ctx))

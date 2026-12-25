@@ -788,11 +788,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
      * Child: discards queued data and urgent events for which [carriesText] is true of any of their frames; every other
      * pending record (tamper, unlock, pairing, heartbeat, control) is kept. Same tombstoning as [discardPending].
      */
-    fun discardPendingMatching(scope:String,carriesText:(String)->Boolean):Int {
+    fun discardPendingMatching(scope:String,carriesText:(String)->Boolean):Int = discardPendingMatching(scope,"child",carriesText)
+    /** The same for the parent's queued commands ([role] "parent"). */
+    fun discardPendingMatching(scope:String,role:String,matches:(String)->Boolean):Int {
         val db=writableDatabase;db.beginTransaction()
         try {
-            val events=db.rawQuery("SELECT event_id,wire FROM outbox WHERE scope=? AND role='child' AND relay_kind IN ('data','urgent')",arrayOf(scope)).use { c ->
-                buildSet{while(c.moveToNext())if(carriesText(c.getString(1)))add(c.getString(0))}
+            val events=db.rawQuery("SELECT event_id,wire FROM outbox WHERE scope=? AND role=? AND relay_kind IN (${if(role=="parent")"'control'" else "'data','urgent'"})",arrayOf(scope,role)).use { c ->
+                buildSet{while(c.moveToNext())if(matches(c.getString(1)))add(c.getString(0))}
             }
             for(event in events) {
                 db.execSQL("INSERT OR IGNORE INTO capture_seen(scope,id) VALUES(?,?)",arrayOf(scope,event))
