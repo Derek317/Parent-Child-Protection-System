@@ -220,7 +220,7 @@ class ScoresParentUiTest {
             try {
                 val v = page(c)
                 val seen = UiSupport.everything(c.get().window.decorView).joinToString("\n")
-                for (needle in listOf("PAN-12", "可能高估，也可能漏掉真正的風險", "先和孩子好好談談", "999", "你不會收到訊息內容")) assertTrue(needle, seen.contains(needle))
+                for (needle in listOf("PAN-12", "可能高估，也可能漏掉真正的風險", "先和孩子好好談談", "999", ScoresUi.COVERAGE)) assertTrue(needle, seen.contains(needle))
                 assertFalse(seen.contains(marker))
                 tagged(v, "scores_safety_advice").single().performClick()
                 val sheet = UiSupport.everything(ShadowDialog.getLatestDialog().window!!.decorView).joinToString("\n")

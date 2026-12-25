@@ -370,7 +370,7 @@ internal object RiskLocal {
     fun uploadMethodOn(ctx: Context): Boolean = contentFree(ctx) && readsNothing(ctx)
 
     /** Capture is held off (behaves as the upload method) until the child agrees on the card; survives restarts, cleared by [resetFamily] and by a normal consent in [accept]. */
-    fun captureHeld(ctx: Context): Boolean = prefs(ctx).getBoolean(CAPTURE_HELD, false)
+    fun captureHeld(ctx: Context): Boolean = GuardEngine.captureServicesAvailable && prefs(ctx).getBoolean(CAPTURE_HELD, false)
     fun releaseCaptureHold(ctx: Context) { prefs(ctx).edit().remove(CAPTURE_HELD).commit(); changed(ctx) }
 
     /** Only meaningful once [contentFree] holds, i.e. a receipt is present: no agreed method then means the receipt cannot be read, which must fail closed (read nothing) rather than re-enable capture. */
@@ -578,7 +578,7 @@ internal object RiskLocal {
             manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), android.app.NotificationManager.IMPORTANCE_LOW))
             if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return
             val open = android.app.PendingIntent.getActivity(ctx, 7002, Intent(ctx, MainActivity::class.java), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-            val text = if (held) L("你之前選擇手動上載，Convoy 不會讀取 Instagram 的通知或對話畫面，除非你在 App 內同意。\nYou chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.", "You chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.")
+            val text = if (!GuardEngine.captureServicesAvailable) ScoresChildCopy.CHANGE_OFF_PLAY else if (held) L("你之前選擇手動上載，Convoy 不會讀取 Instagram 的通知或對話畫面，除非你在 App 內同意。\nYou chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.", "You chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.")
                 else L("先前的模式再次適用：如已啟用完整擷取，訊息會再傳送給家長。\nThe earlier mode applies again: if full capture is on, messages are sent to your parent again.", "The earlier mode applies again: if full capture is on, messages are sent to your parent again.")
             val notice = android.app.Notification.Builder(ctx, "child_disclosure").setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
                 .setContentTitle(if (newPairing) L("Convoy · 重新配對後，「只傳分數」模式已結束", "Convoy · Scores-only mode ended with the new pairing") else L("Convoy · 家長已關閉「只傳分數」模式", "Convoy · Your parent turned off scores-only mode"))

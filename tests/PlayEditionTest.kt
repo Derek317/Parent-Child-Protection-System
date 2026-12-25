@@ -284,7 +284,7 @@ class PlayEditionTextTest : UploadTestBase() {
         }
         check("plain")
         activate(ScoresMethod.UPLOAD); check("upload")
-        switchOff(); assertTrue(RiskLocal.captureHeld(ctx)); check("held")
+        switchOff(); assertFalse("nothing to ask: this edition never read Instagram", RiskLocal.captureHeld(ctx)); check("off")
         Lang.choose(ctx, "en")
         assertTrue(shown("overview").any { it.contains("Manual upload · reads nothing from Instagram") })
     }
