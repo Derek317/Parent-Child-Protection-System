@@ -25,6 +25,9 @@ jobs:
     outputs:
       protected: ${{ steps.ref.outputs.protected }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
       - name: Classify the ref
         id: ref
         run: |
@@ -38,6 +41,12 @@ jobs:
             version="${GITHUB_REF#refs/tags/}"
             if [ "${version%%-*}" != "$VER_NAME" ]; then
               echo "::error title=Tag and app version differ::The tag is ${version} but the app's version is ${VER_NAME}. Change VER_NAME in build-apk.yml, or tag the right commit. Nothing was built."
+              exit 1
+            fi
+            # The same file scripts/publish-release.sh publishes: a hotfix updates the notes of the release it repairs.
+            notes="docs/releases/${version%-hotfix.*}.md"
+            if [ ! -s "$notes" ]; then
+              echo "::error title=Release notes are missing::${notes} does not exist at this commit. Add it, then tag again. Nothing was built."
               exit 1
             fi
           fi
@@ -638,6 +647,7 @@ jobs:
     outputs:
       signed_verified: ${{ steps.verify.outputs.signed_verified }}
       model_packaged: ${{ steps.package_model.outputs.model_packaged }}
+      apk_sha256: ${{ steps.package_model.outputs.apk_sha256 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -797,6 +807,9 @@ jobs:
           info = zipfile.ZipFile(apk).getinfo(entry)
           sys.exit(0 if info.compress_type == zipfile.ZIP_STORED and info.file_size == info.compress_size == size else 1)
           PY
+          # Taken here, where only the signing tools run: the release job refuses any other file.
+          sha256="$(sha256sum "$out" | cut -d' ' -f1)"
+          echo "apk_sha256=$sha256" >> "$GITHUB_OUTPUT"
           echo "model_packaged=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload release APK with the model
@@ -807,8 +820,9 @@ jobs:
           path: ${{ runner.temp }}/release-apk/*.apk
           if-no-files-found: error
           compression-level: 0
-          # The release asset is the durable copy; this 1.1 GB artifact only carries it to the release job.
-          retention-days: 1
+          overwrite: true
+          # The release asset is the durable copy; this 1.1 GB artifact only carries it to the release job, also when failed jobs are run again.
+          retention-days: 3
 
   play-bundle:
     needs: [plan, sign]
@@ -817,6 +831,8 @@ jobs:
     timeout-minutes: 60
     env:
       IG_GUARD_EDITION: play
+    outputs:
+      bundle_sha256: ${{ steps.bundle.outputs.bundle_sha256 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -856,25 +872,31 @@ jobs:
         run: *assemble_android
 
       - name: Build the unsigned Play bundle
+        id: bundle
         run: |
           set -euo pipefail
           unset APK_KEYSTORE_PATH
           gradle bundleRelease --no-daemon --dependency-verification strict
           bundle=app/build/outputs/bundle/release/app-release.aab
-          unzip -l "$bundle" | grep -q "model_pack/assets/risk/${IG_GUARD_MODEL_PACK##*/}"
+          # Written to files first: a search that stops reading early must not look like a failed or an empty one.
+          unzip -l "$bundle" > "$RUNNER_TEMP/bundle-files.txt"
+          unzip -p "$bundle" base/manifest/AndroidManifest.xml > "$RUNNER_TEMP/bundle-manifest"
+          grep -qF "model_pack/assets/risk/${IG_GUARD_MODEL_PACK##*/}" "$RUNNER_TEMP/bundle-files.txt"
           unzip -p "$bundle" base/assets/privacy-policy.md | cmp docs/convoy-play-privacy-policy.md -
-          if ! unzip -p "$bundle" base/manifest/AndroidManifest.xml | grep -a -q app.family.convoy.INTERNAL; then
+          if ! grep -a -q -F app.family.convoy.INTERNAL "$RUNNER_TEMP/bundle-manifest"; then
             echo "::error::The Play bundle must use the package name app.family.convoy."
             exit 1
           fi
-          if unzip -p "$bundle" base/manifest/AndroidManifest.xml | grep -a -q -e IgAccessibilityService -e IgNotificationListener; then
+          if grep -a -q -e IgAccessibilityService -e IgNotificationListener "$RUNNER_TEMP/bundle-manifest"; then
             echo "::error::The Play bundle must not declare the capture services."
             exit 1
           fi
+          sha256="$(sha256sum "$bundle" | cut -d' ' -f1)"
+          echo "bundle_sha256=$sha256" >> "$GITHUB_OUTPUT"
           {
             echo "Unsigned Play-edition bundle. Compare its SHA-256, then sign it with the upload key before sending it to Google Play; see docs/play-listing.md."
             echo
-            echo "SHA-256 of app-release.aab: \`$(sha256sum "$bundle" | cut -d' ' -f1)\`"
+            echo "SHA-256 of app-release.aab: \`$sha256\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the unsigned Play bundle
@@ -882,6 +904,7 @@ jobs:
         with:
           name: convoy-play-bundle-unsigned
           path: app/build/outputs/bundle/release/app-release.aab
+          overwrite: true
           retention-days: 7
           if-no-files-found: error
 
@@ -917,4 +940,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APK_VERIFIED: ${{ needs.sign.outputs.signed_verified }}
           MODEL_PACKAGED: ${{ needs.sign.outputs.model_packaged }}
+          APK_SHA256: ${{ needs.sign.outputs.apk_sha256 }}
+          BUNDLE_SHA256: ${{ needs.play-bundle.outputs.bundle_sha256 }}
         run: bash scripts/publish-release.sh

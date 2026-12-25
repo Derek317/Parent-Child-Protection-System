@@ -121,7 +121,7 @@ Try these steps on two phones with the submitted build before sending them.
 1. Closed test: at least 12 testers opted in for 14 days in a row. This applies to personal developer accounts created after 13 November 2023.
 2. Play App Signing: decide whether Google creates the app signing key or an own key is uploaded. This is the developer's decision and action. The Play edition is a separate app (see "Package name"), so it cannot update the GitHub edition whichever key is chosen.
 3. The relay runs on Cloudflare's free plan (100,000 requests a day for all families together). Move to the paid plan and add a rate limit when funding allows, and before usage nears that limit.
-4. Each release on GitHub carries the unsigned Play-edition bundle as `Convoy-<version>-play-unsigned.aab`, next to the APK. The build server holds no Play key, and Google Play does not accept an unsigned bundle. On the developer's own machine:
+4. From 6.2 on, each release on GitHub carries the unsigned Play-edition bundle as `Convoy-<version>-play-unsigned.aab`, next to the APK. The build server holds no Play key, and Google Play does not accept an unsigned bundle. On the developer's own machine:
    1. Download the bundle and `SHA256SUMS` from the release.
    2. Compare the bundle's SHA-256 with `SHA256SUMS` and with the value in the summary of the build run's `play-bundle` job (`sha256sum <file>`, or `Get-FileHash <file>` in PowerShell). Stop if they differ.
    3. Sign it with the upload key: `jarsigner -keystore <upload keystore> Convoy-<version>-play-unsigned.aab <alias>`.

@@ -60,12 +60,15 @@ class SigningOnlyOnProtectedRefs(unittest.TestCase):
         step = next(s for s in steps('plan') if s.get('id') == 'ref')
         return step['run']
 
-    def classify(self, ref, version=VERSION):
+    def classify(self, ref, version=VERSION, notes=None):
         with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'docs/releases').mkdir(parents=True)
+            for name in [ref.rsplit('/', 1)[1].split('-hotfix')[0]] if notes is None else notes:
+                Path(folder, 'docs/releases', name + '.md').write_text('# Notes')
             output = Path(folder, 'output')
             output.touch()
             subprocess.run(['bash', '-c', self.plan_script()], env={'GITHUB_REF': ref, 'VER_NAME': version, 'GITHUB_OUTPUT': output.as_posix(), 'PATH': '/usr/bin:/bin'},
-                           capture_output=True, text=True, check=True)
+                           cwd=folder, capture_output=True, text=True, check=True)
             return dict(line.split('=', 1) for line in output.read_text().splitlines())
 
     def test_plan_accepts_only_main_and_release_tags(self):
@@ -83,6 +86,13 @@ class SigningOnlyOnProtectedRefs(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError) as stopped:
                 self.classify(f'refs/tags/{tag}')
             self.assertIn(f"The tag is {tag} but the app's version is {VERSION}", stopped.exception.stdout)
+        # A tag without its release notes stops here too, before anything is built.
+        for tag, notes in ((VERSION, []), (f'{VERSION}-hotfix.1', [f'{VERSION}-hotfix.1']), (f'{VERSION}-beta.1', [VERSION])):
+            with self.assertRaises(subprocess.CalledProcessError) as stopped:
+                self.classify(f'refs/tags/{tag}', notes=notes)
+            self.assertIn('Release notes are missing', stopped.exception.stdout)
+        self.assertEqual({'protected': 'true'}, self.classify('refs/heads/main', notes=[]))
+        self.assertTrue(steps('plan')[0]['uses'].startswith('actions/checkout@'))
         # The plan job is the first one and every signing, bundling and publishing job needs it.
         self.assertNotIn('needs', JOBS['plan'])
         for job in ('build', 'sign', 'play-bundle', 'release', 'relay-deploy'):
@@ -151,13 +161,27 @@ class ReleaseCarriesTheModel(unittest.TestCase):
     def test_release_publishes_only_the_apk_with_the_model_and_the_play_bundle(self):
         upload = self.step('sign', 'Upload release APK with the model')
         self.assertEqual('ig-guard-release-apk', upload['with']['name'])
-        self.assertEqual(1, upload['with']['retention-days'])
+        self.assertEqual(3, upload['with']['retention-days'])
         self.assertEqual('error', upload['with']['if-no-files-found'])
         downloads = [s for s in steps('release') if s.get('uses', '').startswith('actions/download-artifact@')]
         self.assertEqual({'ig-guard-release-apk': 'release-artifacts', 'convoy-play-bundle-unsigned': 'release-artifacts'}, {s['with']['name']: s['with']['path'] for s in downloads})
         publish = self.step('release', 'Publish the release')
         self.assertEqual('${{ needs.sign.outputs.model_packaged }}', publish['env']['MODEL_PACKAGED'])
         self.assertEqual('${{ needs.sign.outputs.signed_verified }}', publish['env']['APK_VERIFIED'])
+
+    def test_the_release_job_gets_the_checksums_from_the_jobs_that_made_the_files(self):
+        publish = self.step('release', 'Publish the release')
+        self.assertEqual('${{ needs.sign.outputs.apk_sha256 }}', publish['env']['APK_SHA256'])
+        self.assertEqual('${{ needs.play-bundle.outputs.bundle_sha256 }}', publish['env']['BUNDLE_SHA256'])
+        self.assertEqual('${{ steps.package_model.outputs.apk_sha256 }}', JOBS['sign']['outputs']['apk_sha256'])
+        self.assertEqual('${{ steps.bundle.outputs.bundle_sha256 }}', JOBS['play-bundle']['outputs']['bundle_sha256'])
+        self.assertIn('sha256sum "$out"', self.step('sign', 'Package release APK with the model')['run'])
+
+    def test_a_rerun_can_replace_every_artifact(self):
+        uploads = [s for job in JOBS for s in steps(job) if s.get('uses', '').startswith('actions/upload-artifact@')]
+        self.assertEqual(4, len(uploads))
+        for upload in uploads:
+            self.assertIs(True, upload['with'].get('overwrite'), upload['with']['name'])
 
 
 class DeploymentIsolation(unittest.TestCase):
@@ -333,7 +357,10 @@ class PlayBundle(unittest.TestCase):
         self.assertEqual(2, TEXT.count('android:name="${applicationId}.INTERNAL"'))
         build = next(st for st in JOBS['play-bundle']['steps'] if st.get('name') == 'Build the unsigned Play bundle')['run']
         self.assertIn('app.family.convoy', build)
-        self.assertRegex(build, r'sha256sum "\$bundle".*\n\s*\} >> "\$GITHUB_STEP_SUMMARY"')
+        self.assertIn('sha256sum "$bundle"', build)
+        self.assertRegex(build, r'`\$sha256\\`"\n\s*\} >> "\$GITHUB_STEP_SUMMARY"')
+        # The bundle's list and manifest are searched as files: nothing pipes unzip into a grep that can stop early.
+        self.assertNotRegex(build, r'unzip[^\n]*\|\s*grep')
 
 
 class ManifestSurface(unittest.TestCase):

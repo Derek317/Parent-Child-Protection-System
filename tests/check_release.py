@@ -53,11 +53,15 @@ if args[:2]==['release','upload'] and os.environ.get('FAKE_UPLOAD_FAIL')=='1':sy
         env.update(PATH=str(self.bin)+os.pathsep+env['PATH'], RUNNER_TEMP=str(self.root),
                    GITHUB_REPOSITORY='example/family', GITHUB_SHA=self.sha,
                    GITHUB_REF_NAME='4.7', GITHUB_SERVER_URL='https://github.com', GITHUB_RUN_ID='123',
-                   APK_VERIFIED='true', MODEL_PACKAGED='true', FAKE_GH_LOG=str(self.log))
+                   APK_SHA256=self.digest('app-release.apk'), BUNDLE_SHA256=self.digest('app-release.aab'), APK_VERIFIED='true', MODEL_PACKAGED='true', FAKE_GH_LOG=str(self.log))
         env.update(overrides)
         result = subprocess.run(['bash', str(SCRIPT)], cwd=self.root, env=env, text=True, capture_output=True)
         rows = [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
         return result, rows
+
+    @staticmethod
+    def digest(name):
+        return hashlib.sha256(b'test-only artifact ' + name.encode()).hexdigest()
 
     @staticmethod
     def calls(rows, action):
@@ -102,6 +106,15 @@ if args[:2]==['release','upload'] and os.environ.get('FAKE_UPLOAD_FAIL')=='1':sy
                     result, rows = self.publish(GITHUB_REF_NAME=tag, **case)
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn('::error::', result.stdout)
+                    self.assertEqual([], rows)
+
+    def test_only_the_files_the_build_jobs_reported_are_published(self):
+        for name in ('APK_SHA256', 'BUNDLE_SHA256'):
+            for value in ('', self.digest('another file'), self.digest('app-release.apk')[:63]):
+                with self.subTest(name=name, value=value):
+                    result, rows = self.publish(**{name: value})
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertIn('is not the file its build job reported', result.stdout)
                     self.assertEqual([], rows)
 
     def test_beta_release_is_prerelease_and_never_latest(self):
