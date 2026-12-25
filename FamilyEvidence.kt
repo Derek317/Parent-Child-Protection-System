@@ -63,8 +63,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         for(column in privateColumns)put(column,seal(scope,"evidence",id,column,getAsString(column)))
     }
     // Short-lived helpers share a creation/migration gate, not the entire query lifetime.
-    override fun getWritableDatabase():SQLiteDatabase = synchronized(openLock){super.getWritableDatabase()}
-    override fun getReadableDatabase():SQLiteDatabase = synchronized(openLock){super.getReadableDatabase()}
+    // An open database is returned without the gate: a helper inside a transaction must never wait for one that is still opening.
+    @Volatile private var opened:SQLiteDatabase?=null
+    private fun current():SQLiteDatabase? = opened?.takeIf{it.isOpen && !it.isReadOnly}
+    override fun getWritableDatabase():SQLiteDatabase = current() ?: synchronized(openLock){super.getWritableDatabase().also{opened=it}}
+    override fun getReadableDatabase():SQLiteDatabase = current() ?: synchronized(openLock){super.getReadableDatabase().also{opened=it}}
     override fun onConfigure(db:SQLiteDatabase) {
         super.onConfigure(db)
         db.rawQuery("PRAGMA secure_delete=ON",null).use{it.moveToFirst()}
@@ -809,6 +812,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         val event=id.substringBeforeLast(':',id)
         if(kind in setOf("data","urgent") && hasSeen(scope,event) && find(scope,event)==null){db.setTransactionSuccessful();return}
         val now=System.currentTimeMillis()
+        repairClock(scope,now)
         db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires) VALUES(?,?,?)",arrayOf(scope,event,now+PENDING_TTL))
         val expired=db.rawQuery("SELECT 1 FROM outbox_lifetimes WHERE scope=? AND id=? AND (expires<=? OR blocked=1)",arrayOf(scope,event,now.toString())).use{it.moveToFirst()}
         if(expired){db.setTransactionSuccessful();return}
@@ -881,6 +885,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
     }
+    /** No real retry wait is longer than an hour: a later time was set by a clock that has since gone back. Lifetimes stay as they are. */
+    fun repairClock(scope:String,now:Long) { writableDatabase.execSQL("UPDATE outbox SET retry_at=0 WHERE scope=? AND retry_at>?",arrayOf(scope,now+3_660_000L)) }
     fun acknowledge(scope: String,id: String) { writableDatabase.delete("outbox","scope=? AND id=?",arrayOf(scope,id)) }
     fun relayAccepted(scope: String,id: String,now: Long) {
         writableDatabase.execSQL("UPDATE outbox SET accepted=1,retry_at=?+MIN(3600000,30000*(1 << MIN(attempts,7))),attempts=attempts+1 WHERE scope=? AND id=?",arrayOf(now,scope,id))

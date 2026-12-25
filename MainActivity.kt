@@ -191,6 +191,7 @@ object GuardEngine {
     private val outboxRetryTimer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "outbox-retry").apply { isDaemon = true } }
     private var outboxRetryWake: java.util.concurrent.ScheduledFuture<*>? = null
     internal fun cancelOutboxRetryWake() = synchronized(outboxRetryTimer) { outboxRetryWake?.cancel(false); outboxRetryWake = null }
+    @Volatile internal var DELIVERY_ERROR_RETRY_MS = 30_000L
     private fun wakeWhenNextRetryIsDue(app: Context, at: Long, session: Triple<String, String, Int>) = synchronized(outboxRetryTimer) {
         outboxRetryWake?.cancel(false)
         outboxRetryWake = outboxRetryTimer.schedule({ if (captureRelaySession(app) == session) retryPendingAlerts(app) }, maxOf(0L, at - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -1683,7 +1684,7 @@ object GuardEngine {
             if (now - iter.next().value > SCREEN_DEDUPE_MS) iter.remove()
         }
         val prev = recentAlerts[key]
-        if (prev != null && now - prev <= windowMs) {
+        if (prev != null && now - prev in 0..windowMs) {
             return false
         }
         recentAlerts[key] = now
@@ -2021,13 +2022,16 @@ object GuardEngine {
     }
     fun retryPendingAlerts(ctx: Context, force: Boolean = false, justQueued: Boolean = false) {
         if (!AppConsent.hasAccepted(ctx) || getRole(ctx)=="unconfigured") return
-        try{prepareRelayOutbox(ctx)}catch(_:Exception){
+        try{prepareRelayOutbox(ctx)}catch(error:Exception){
             cpLastHttpStatus=L("加密佇列需要復原 · 已保留原有片段，請保留 App 資料", "The encrypted queue needs recovery · existing parts are kept, so keep the app data")
             val origin=captureRelaySession(ctx)
             for((key,callback) in deliveryCallbacks.entries.toList())if(callback.origin==origin && deliveryCallbacks.remove(key,callback))completeAlertCallback(callback.complete,false,cpLastHttpStatus)
+            // A busy or briefly unreadable database is tried again; a queue that cannot be decrypted is not.
+            if(error is android.database.SQLException)wakeWhenNextRetryIsDue(ctx.applicationContext,System.currentTimeMillis()+DELIVERY_ERROR_RETRY_MS,origin)
             return
         }
-        if (force) FamilyEvidence(ctx).use { it.retryNow(getChannelTopic(ctx)) }
+        // A failure here is met again, reported and retried by the worker below.
+        if (force) try { FamilyEvidence(ctx).use { it.retryNow(getChannelTopic(ctx)) } } catch (_: Exception) {}
         val app=ctx.applicationContext
         if (!deliveryInFlight.compareAndSet(false, true)) {
             // Only a caller that has just queued a record leaves a note. The connection's ready hook, timers and screens ask
@@ -2040,7 +2044,9 @@ object GuardEngine {
         }
         val session=captureRelaySession(app)
         thread {
+            var failed=false
             try {
+                for(token in relayRouteTokens(app))FamilyEvidence(app).use{it.repairClock(getChannelTopicForToken(token),System.currentTimeMillis())}
                 deliveryLoop@ while(transferAllowed(app) && captureRelaySession(app)==session) {
                     val next=relayRouteTokens(app).firstNotNullOfOrNull{token->
                         val scope=getChannelTopicForToken(token)
@@ -2067,14 +2073,21 @@ object GuardEngine {
                         if(!result.accepted){if(result.contextFull || result.expired)continue@deliveryLoop else break@deliveryLoop}
                     }
                 }
+            } catch(_:Exception) {
+                failed=true
+                cpLastHttpStatus=L("暫時未能讀取加密佇列 · 記錄保留，約 30 秒後重試", "The encrypted queue cannot be read for now · Records are kept; retrying in about 30 seconds")
             } finally {
                 beforeDeliveryWorkerEndsForTest?.invoke()
                 deliveryInFlight.set(false)
                 if(AppConsent.hasAccepted(app))finishDeliveryCallbacks(app)
                 app.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(app.packageName))
                 // A new capture arriving as the worker exits must not be stranded.
-                if(transferAllowed(app) && captureRelaySession(app)==session && relayRouteTokens(app).any{token->FamilyEvidence(app).use{it.due(getChannelTopicForToken(token),System.currentTimeMillis(),session.first).isNotEmpty()}})retryPendingAlerts(app)
-                if(transferAllowed(app) && captureRelaySession(app)==session)relayRouteTokens(app).mapNotNull{token->FamilyEvidence(app).use{it.nextRetry(getChannelTopicForToken(token),session.first,System.currentTimeMillis())}}.minOrNull()?.let{wakeWhenNextRetryIsDue(app,it,session)}
+                try { if(!failed) {
+                    if(transferAllowed(app) && captureRelaySession(app)==session && relayRouteTokens(app).any{token->FamilyEvidence(app).use{it.due(getChannelTopicForToken(token),System.currentTimeMillis(),session.first).isNotEmpty()}})retryPendingAlerts(app)
+                    if(transferAllowed(app) && captureRelaySession(app)==session)relayRouteTokens(app).mapNotNull{token->FamilyEvidence(app).use{it.nextRetry(getChannelTopicForToken(token),session.first,System.currentTimeMillis())}}.minOrNull()?.let{wakeWhenNextRetryIsDue(app,it,session)}
+                } } catch(_:Exception) { failed=true }
+                // A lasting error is retried slowly, never in a loop.
+                if(failed && transferAllowed(app) && captureRelaySession(app)==session)wakeWhenNextRetryIsDue(app,System.currentTimeMillis()+DELIVERY_ERROR_RETRY_MS,session)
                 // Someone asked while this worker held the slot (for example a pairing that changed the family): run that one
                 // request now. At most one run per request, so a worker that ends with an error cannot keep starting others.
                 deliveryAskedMeanwhile.getAndSet(null)?.let{retryPendingAlerts(it)}
