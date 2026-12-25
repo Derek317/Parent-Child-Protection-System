@@ -16,7 +16,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
 import android.app.Service
-import android.app.job.JobScheduler
 import android.content.BroadcastReceiver
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -597,12 +596,22 @@ object GuardEngine {
         return (System.currentTimeMillis() - lastMs) > 100 * 60_000L
     }
 
-    fun shouldFireHeartbeatMissingAlert(ctx: Context): Boolean {
-        if (!isChildHeartbeatOverdue(ctx)) return false
-        val already = prefs(ctx).getBoolean("parent_hb_missing_alerted", false)
-        if (already) return false
-        prefs(ctx).edit().putBoolean("parent_hb_missing_alerted", true).apply()
-        return true
+    private fun heartbeatMissingAlertDue(ctx: Context) = isChildHeartbeatOverdue(ctx) && !prefs(ctx).getBoolean("parent_hb_missing_alerted", false)
+
+    /** The service and the job may ask at the same moment: only one of them gets true. */
+    fun shouldFireHeartbeatMissingAlert(ctx: Context): Boolean = synchronized(pollLock) {
+        if (!heartbeatMissingAlertDue(ctx)) return false
+        prefs(ctx).edit().putBoolean("parent_hb_missing_alerted", true).commit()
+        true
+    }
+
+    internal fun rearmHeartbeatMissingAlert(ctx: Context) { prefs(ctx).edit().putBoolean("parent_hb_missing_alerted", false).commit() }
+
+    /** Remembers whether this parent phone is marked as unable to reach the relay; true when that changed (one notice per outage, also across processes). */
+    internal fun markParentUnreachable(ctx: Context, unreachable: Boolean): Boolean = synchronized(pollLock) {
+        if (prefs(ctx).getBoolean("parent_unreachable_noticed", false) == unreachable) return false
+        prefs(ctx).edit().putBoolean("parent_unreachable_noticed", unreachable).commit()
+        true
     }
 
     // ================= 3. STRONG PASSWORD + BRUTE-FORCE LOCKOUT + 15-MIN UNLOCK =================
@@ -2477,7 +2486,28 @@ object GuardEngine {
     /** Test hook: the parent's clock for the delivery warning (several hours are simulated in tests). */
     @Volatile internal var deliveryClock: () -> Long = System::currentTimeMillis
     internal fun parentRelayReady(ready: Boolean, now: Long = System.currentTimeMillis()) {
-        if (!ready) parentRelayReadySince = 0L else if (parentRelayReadySince == 0L) parentRelayReadySince = now
+        if (!ready) parentRelayReadySince = 0L else if (parentRelayReadySince == 0L) { parentReadyNano = System.nanoTime(); parentRelayReadySince = now }
+    }
+    // Monotonic times of the last ready and the last handled frame: a date change must not shorten the wait below.
+    @Volatile private var parentReadyNano = 0L
+    @Volatile private var parentFrameNano = 0L
+    private val parentFramesWaiting = java.util.concurrent.atomic.AtomicInteger()
+    internal fun parentFrameArrived() { parentFramesWaiting.incrementAndGet() }
+    internal fun parentFrameHandled() { parentFrameNano = System.nanoTime(); parentFramesWaiting.decrementAndGet() }
+    @Volatile internal var READ_READY_MS = 10_000L
+    @Volatile internal var READ_QUIET_MS = 5_000L
+    /** A stream that never goes quiet must not hold the missing-child alert back for ever; the relay sends status reports before chat records. */
+    @Volatile internal var READ_BUSY_MS = 45_000L
+    /** Parent: a report is missing and this connection is older than that: after a sleep it may be dead and still look ready, so connect anew. */
+    internal fun parentConnectionTooOld(ctx: Context): Boolean {
+        val since = parentRelayReadySince
+        return since != 0L && heartbeatMissingAlertDue(ctx) && since < prefs(ctx).getLong("parent_last_child_hb_ms", 0L) + 100 * 60_000L
+    }
+    /** Parent: the reports waiting at the relay have been read, so a missing one is really missing. */
+    internal fun parentReportsRead(ctx: Context): Boolean {
+        if (parentRelayReadySince == 0L || parentConnectionTooOld(ctx)) return false
+        val now = System.nanoTime(); val ready = (now - parentReadyNano) / 1_000_000
+        return ready >= READ_READY_MS && (parentFramesWaiting.get() == 0 && (now - parentFrameNano) / 1_000_000 >= READ_QUIET_MS || ready >= READ_BUSY_MS)
     }
     /** Parent, on a verified heartbeat: one content-free notice at most once an hour while the child reports records that wait over
      *  an hour (or expired) without a receipt, and only after 15 minutes of continuous relay connection here (receipts could flow). */
@@ -3167,15 +3197,55 @@ class ParentAlertService : Service() {
             CloudRelay.disconnect()
             if(GuardEngine.isParentMode(service))CloudRelay.connect(service.applicationContext){service.fireNativeParentNotification(it)}
         }
-        fun pollRelay(ctx: Context) {
-            if(!GuardEngine.isParentMode(ctx))return
-            ctx.checkHeartbeatMissing()
+        /** Connects and, once the waiting reports have been read, looks for a missing one. False: not read yet, ask again. */
+        private fun pollRelay(ctx: Context): Boolean {
+            if(!GuardEngine.isParentMode(ctx))return false
+            if(GuardEngine.parentConnectionTooOld(ctx))CloudRelay.disconnect()
             if(GuardEngine.expireUnconfirmedChildPairing(ctx))ctx.sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(ctx.packageName))
             CloudRelay.connect(ctx){ctx.fireNativeParentNotification(it)}
             GuardEngine.retryPendingAlerts(ctx)
+            return ctx.checkOnceRead()
         }
-        private fun Context.checkHeartbeatMissing() {
-            if (!GuardEngine.isParentMode(applicationContext)) return
+        @Volatile internal var JOB_WAIT_MS=60_000L
+        /** The background job: stays until the waiting reports have been read, because Android may suspend the app as soon as the job ends. */
+        fun pollRelayAndWait(ctx: Context) {
+            if(!GuardEngine.isParentMode(ctx))return
+            try {
+                val end=System.nanoTime()+JOB_WAIT_MS*1_000_000
+                if(pollRelay(ctx) || !GuardEngine.transferAllowed(ctx))return
+                while(System.nanoTime()<end) {
+                    Thread.sleep(250)
+                    CloudRelay.connect(ctx){ctx.fireNativeParentNotification(it)}
+                    if(ctx.checkOnceRead() || !GuardEngine.isParentMode(ctx))return
+                }
+                ctx.noticeUnreachable()
+            } finally {
+                // Without the service nobody reads a socket left open here: closed, the relay keeps new reports for the next run.
+                if(activeService==null && GuardEngine.isParentMode(ctx))CloudRelay.disconnect()
+            }
+        }
+        private fun Context.checkOnceRead(): Boolean {
+            if(!GuardEngine.parentReportsRead(this))return false
+            clearUnreachable()
+            return checkHeartbeatMissing()
+        }
+        /** Not an alert and nothing about the child: reports are overdue here, but this phone has no connection to fetch them. */
+        private fun Context.noticeUnreachable() {
+            if(GuardEngine.parentRelayReadySince!=0L || !GuardEngine.transferAllowed(this) || !GuardEngine.isChildHeartbeatOverdue(this) || !GuardEngine.markParentUnreachable(this,true))return
+            ownPhoneNotice(2, L("Convoy · 此手機未能連接中繼 / This phone cannot reach the relay", "Convoy · This phone cannot reach the relay"),
+                L("這部手機暫時未能連接 Convoy 中繼，子女手機的回報可能正等待接收。請檢查這部手機的網絡。\nThis phone cannot reach the Convoy relay right now, so reports from the child phone may be waiting. Check this phone's network.", "This phone cannot reach the Convoy relay right now, so reports from the child phone may be waiting. Check this phone's network."))
+        }
+        private fun Context.clearUnreachable() { if(GuardEngine.markParentUnreachable(this,false))getSystemService(NotificationManager::class.java)?.cancel(2) }
+        private fun Context.ownPhoneNotice(id: Int, title: String, text: String) {
+            getSystemService(NotificationManager::class.java)?.notify(id, Notification.Builder(this, "ig_guard_alerts")
+                .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR)
+                .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .build())
+        }
+        /** False: the alert could not be stored yet, ask again. */
+        private fun Context.checkHeartbeatMissing(): Boolean {
+            if (!GuardEngine.isParentMode(applicationContext)) return true
             if (GuardEngine.shouldFireHeartbeatMissingAlert(applicationContext)) {
                 val missingAlert = JSONObject().apply {
                     put("reason", "tamper_attempt")
@@ -3184,11 +3254,15 @@ class ParentAlertService : Service() {
                     put("text", "已超過 100 分鐘未收到子女手機的定時心跳回報！子女可能已熄機、斷網或解除安裝 Convoy。")
                     put("time", GuardEngine.nowDateTimeStr())
                 }
-                if (GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}")) {
+                // The service, the job and the relay now share the database: a busy moment must not use up the only alert.
+                val stored = try { GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}") }
+                    catch (_: android.database.SQLException) { GuardEngine.rearmHeartbeatMissingAlert(applicationContext); return false }
+                if (stored) {
                     fireNativeParentNotification(missingAlert)
                     sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
                 }
             }
+            return true
         }
         internal fun Context.fireNativeParentNotification(alert: JSONObject) {
             if(!ConversationCapture.actionable(alert) && alert.optString("reason")!="test_alert")return
@@ -3223,11 +3297,13 @@ class ParentAlertService : Service() {
         }
     }
     @Volatile private var running=false
+    private var unreadPasses=0
     private val watchdogHandler=Handler(Looper.getMainLooper())
     private val watchdog=object:Runnable {
         override fun run() {
             if(!running || !GuardEngine.isParentMode(this@ParentAlertService))return
-            pollRelay(applicationContext)
+            // One pass a minute: after about 10 minutes without reading, say that this phone is the one that cannot connect.
+            if(pollRelay(applicationContext))unreadPasses=0 else if(++unreadPasses>10)applicationContext.noticeUnreachable()
             watchdogHandler.postDelayed(this,60_000L)
         }
     }
@@ -3251,26 +3327,27 @@ class ParentAlertService : Service() {
             .setOngoing(true)
             .build()
 
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, fgNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(1, fgNotif)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(1, fgNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(1, fgNotif)
+            }
+        } catch (_: RuntimeException) {
+            // Android may refuse a start from the background; the scheduled poll keeps receiving.
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        getSystemService(JobScheduler::class.java)?.cancel(ArchiveMaintenance.PARENT_POLL_ID)
         if(!running){running=true;activeService=this;watchdogHandler.post(watchdog)}
         return START_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         stopForeground(STOP_FOREGROUND_REMOVE)
-        val text = L("提醒可能延遲最多約 15 分鐘，直至再次開啟 App。\nAlerts may arrive up to about 15 minutes late until you open the app again.", "Alerts may arrive up to about 15 minutes late until you open the app again.")
-        getSystemService(NotificationManager::class.java)?.notify(1, Notification.Builder(this, "ig_guard_monitor")
-            .setContentTitle(L("Convoy · 背景接收已暫停 / Background connection paused", "Convoy · Background connection paused")).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
-            .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR)
-            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            .build())
-        ArchiveMaintenance.scheduleParentPoll(this)
+        ownPhoneNotice(1, L("Convoy · 背景接收已暫停 / Background connection paused", "Convoy · Background connection paused"),
+            L("提醒可能會延遲；手機閒置時，有時會延遲數小時，直至再次開啟 App。\nAlerts can be delayed, sometimes by hours while the phone is idle, until you open the app again.", "Alerts can be delayed, sometimes by hours while the phone is idle, until you open the app again."))
+        ArchiveMaintenance.schedule(this)
         stopSelf()
     }
 
@@ -3295,7 +3372,7 @@ class ParentAlertService : Service() {
     override fun onDestroy() {
         running=false;watchdogHandler.removeCallbacks(watchdog)
         if(activeService===this)activeService=null
-        if(GuardEngine.isParentMode(this))CloudRelay.disconnect()
+        if(GuardEngine.isParentMode(this))CloudRelay.disconnect() else clearUnreachable()
         super.onDestroy()
     }
 
@@ -5866,10 +5943,10 @@ class MainActivity : Activity() {
                     addView(label(L("畫面擷取：${GuardEngine.cpLastCaptureStatus}", "Screen capture: ${GuardEngine.cpLastCaptureStatus}"),13f,t.textSecondary,bottomPad=16))
                     addView(label(L("待確認片段：${GuardEngine.pendingDeliveryCount(this@MainActivity)}\n啟用安全配對後，新待傳片段最多保留 72 小時，或提前於家長手機確認接收後移除；確認接收不代表已閱讀。到期內容不再重試。", "Parts waiting for confirmation: ${GuardEngine.pendingDeliveryCount(this@MainActivity)}\nWith secure pairing on, new queued parts are kept for up to 72 hours, or removed earlier once the parent phone confirms receipt. Confirmed receipt does not mean it was read. Expired content is not retried."), 13f, t.textSecondary, bottomPad = 16))
                     addView(actionButton(L("立即重試傳送", "Retry sending now"), t.btnSecondaryBg, t.btnSecondaryText) { CloudRelay.retryNow(this@MainActivity); GuardEngine.retryPendingAlerts(this@MainActivity, force = true); dialog.dismiss() })
-                    addView(actionButton(L("檢查系統背景電池限制", "Check the system background battery limits"), t.btnSecondaryBg, t.btnSecondaryText) {
-                        launchSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    })
                 }
+                addView(actionButton(L("檢查系統背景電池限制", "Check the system background battery limits"), t.btnSecondaryBg, t.btnSecondaryText) {
+                    launchSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                })
                 addView(label(GuardEngine.getCheckpointLogs(this@MainActivity), 12f, t.textSecondary, bottomPad = 18))
                 addView(actionButton(L("清除診斷記錄", "Clear diagnostic records"), t.btnSecondaryBg, t.btnSecondaryText) { GuardEngine.clearCheckpointLogs(this@MainActivity); dialog.dismiss() })
             }

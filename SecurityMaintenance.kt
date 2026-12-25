@@ -37,6 +37,7 @@ object ArchiveMaintenance {
         val app=ctx.applicationContext
         val scheduler=app.getSystemService(JobScheduler::class.java) ?: return
         if(!GuardEngine.isParentMode(app))scheduler.cancel(PARENT_POLL_ID)
+        else if(scheduler.getPendingJob(PARENT_POLL_ID)==null)scheduleParentPoll(app)   // also while the service runs: only the job survives a restart
         if(!GuardEngine.isChildMode(app))scheduler.cancel(HEARTBEAT_ID)
         else if(scheduler.getPendingJob(HEARTBEAT_ID)==null) {
             val tick=JobInfo.Builder(HEARTBEAT_ID,ComponentName(app,ArchiveMaintenanceJob::class.java))
@@ -80,7 +81,7 @@ class ArchiveMaintenanceJob : JobService() {
         val worker=Thread({
             val retry=try {
                 if(params.jobId==ArchiveMaintenance.HEARTBEAT_ID)ArchiveMaintenance.backgroundTick(applicationContext)
-                else if(params.jobId==ArchiveMaintenance.PARENT_POLL_ID)ParentAlertService.pollRelay(applicationContext)
+                else if(params.jobId==ArchiveMaintenance.PARENT_POLL_ID)ParentAlertService.pollRelayAndWait(applicationContext)
                 else { ArchiveMaintenance.pruneAll(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
                 false
             } catch(_:Exception){true}

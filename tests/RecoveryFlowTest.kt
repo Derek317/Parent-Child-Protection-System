@@ -72,11 +72,22 @@ class RecoveryFlowTest {
         GuardEngine.setRole(ctx,"parent")
         val now=System.currentTimeMillis()
         GuardEngine.recordChildHeartbeatOnParent(ctx,"old heartbeat",now-101*60_000L)
+        val relay=FakeRelay();relay.server.start();CloudRelay.endpoint=relay.url
+        GuardEngine.READ_READY_MS=300L;GuardEngine.READ_QUIET_MS=200L
         val c=Robolectric.buildService(ParentAlertService::class.java).create()
-        c.get().onStartCommand(null,0,1)
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertTrue(GuardEngine.getParentAlerts(ctx).any{it.optString("reason")=="tamper_attempt"})
-        c.destroy()
+        val looper=org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun missing()=GuardEngine.getParentAlerts(ctx).count{it.optString("reason")=="tamper_attempt"}
+        try {
+            c.get().onStartCommand(null,0,1)
+            looper.idle()
+            assertEquals("not before the relay was read",0,missing())
+            val end=System.nanoTime()+TimeUnit.SECONDS.toNanos(30)
+            while(missing()==0 && System.nanoTime()<end){Thread.sleep(200);looper.idleFor(60,TimeUnit.SECONDS)}
+            assertEquals(1,missing())
+        } finally {
+            c.destroy();CloudRelay.disconnect();CloudRelay.endpoint=BuildConfig.RELAY_BASE_URL;relay.server.shutdown()
+            GuardEngine.READ_READY_MS=10_000L;GuardEngine.READ_QUIET_MS=5_000L
+        }
     }
     @Test fun structuredIncomingSenderCannotBeReplacedByBodyPrefix() {
         GuardEngine.setRole(ctx,"child")
