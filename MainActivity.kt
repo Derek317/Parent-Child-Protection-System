@@ -460,14 +460,23 @@ object GuardEngine {
     }
 
     private const val NOTICE_PAUSE_REPORTED = "notice_pause_reported"
+    private const val NOTICE_PAUSE_SINCE = "notice_pause_since_ms"
+    private const val NOTICE_PAUSE_GRACE_MS = 10 * 60_000L
     /**
      * Child: a missing monitoring notice pauses this phone, and a heartbeat alone raises no alert at the parent. So the parent gets
      * one alert without content when the pause starts, and a heartbeat at once on either change, which sets or clears its warning.
+     * Android's question may still be open right after pairing, so without an answer ([answered]) a pause counts only after ten minutes.
      */
-    fun reportNoticePause(ctx: Context) = synchronized(pollLock) {
+    fun reportNoticePause(ctx: Context, answered: Boolean = false) = synchronized(pollLock) {
         if (!isChildMode(ctx) || !collectionAllowed(ctx)) return@synchronized
         val paused = capturePausedByNotice(ctx)
+        if (!paused && prefs(ctx).contains(NOTICE_PAUSE_SINCE)) prefs(ctx).edit().remove(NOTICE_PAUSE_SINCE).apply()
         if (paused == prefs(ctx).getBoolean(NOTICE_PAUSE_REPORTED, false)) return@synchronized
+        if (paused && !answered) {
+            val now = System.currentTimeMillis(); val since = prefs(ctx).getLong(NOTICE_PAUSE_SINCE, 0L)
+            if (since == 0L || now < since) { prefs(ctx).edit().putLong(NOTICE_PAUSE_SINCE, now).apply(); return@synchronized }
+            if (now - since < NOTICE_PAUSE_GRACE_MS) return@synchronized
+        }
         if (paused) sendAlertFromChild(ctx, "tamper_attempt", "Monitoring Notice", NOTICE_PAUSE_ALERT, bypassDedupe = true)
         checkAndSendChildHeartbeatIfDue(ctx, force = true)
         prefs(ctx).edit().putBoolean(NOTICE_PAUSE_REPORTED, paused).commit()
@@ -1333,7 +1342,7 @@ object GuardEngine {
             val editor = prefs(ctx).edit().putString("parent_command_public_key", invite.parentPublicKey)
                 .remove("capture_policy_id").remove("capture_local_ack_id").remove("capture_child_ack_id")
                 .remove("synced_15m_code").remove("synced_15m_exp").remove("synced_15m_rt").remove("synced_15m_start_rt").remove("synced_15m_boot")
-                .putBoolean("sent_setup_ok", false).remove(NOTICE_PAUSE_REPORTED).remove(DeliveryHealth.EXPIRED_AT_MS).remove(DeliveryHealth.HEARTBEAT_IDS)
+                .putBoolean("sent_setup_ok", false).remove(NOTICE_PAUSE_REPORTED).remove(NOTICE_PAUSE_SINCE).remove(DeliveryHealth.EXPIRED_AT_MS).remove(DeliveryHealth.HEARTBEAT_IDS)
             // A QR pairing (design 2.5 C6): from now on every record to the parent is signed with this key.
             if (childKeyAlias != null) { forgetChildKey(ctx); editor.putString(CHILD_KEY_ALIAS, childKeyAlias).putBoolean(CHILD_QR_PAIRED, true) }
             check(editor.commit())
@@ -3761,6 +3770,7 @@ class MainActivity : Activity() {
         syncRoleServices(); checkInitialPairingConfirmation(); renderUi(); fillChildPairing()
         pairingScanner?.takeIf { it.isAttachedToWindow }?.start()
         if (GuardEngine.isChildMode(this)) {
+            try { GuardEngine.reportNoticePause(this) } catch (_: Exception) { /* Allowed in Android's settings: the background job reports it. */ }
             GuardEngine.retryPendingAlerts(this,force=true)
             if (GuardEngine.isNotificationListenerEnabledStatic(this) && !GuardEngine.cpNotifConnected)
                 try { NotificationListenerService.requestRebind(ComponentName(this, IgNotificationListener::class.java)) } catch (_: Exception) {}
@@ -6213,6 +6223,8 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 101) {
             GuardEngine.refreshMonitoringDisclosure(this)
+            // An empty result means the question was interrupted, not answered.
+            try { GuardEngine.reportNoticePause(this, answered = grantResults.isNotEmpty()) } catch (_: Exception) { /* The background job reports it. */ }
             renderUi()
         }
         if (requestCode == CAMERA_REQUEST) {

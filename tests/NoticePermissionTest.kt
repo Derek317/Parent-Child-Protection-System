@@ -64,14 +64,29 @@ class NoticePermissionTest : UploadTestBase() {
             assertEquals(1, outbox().count { it.optString("reason") == "pairing_verified" })
         }
     }
+    /** The ten minutes in which the child may still answer Android's question have passed. */
+    private fun afterTheGrace() { ArchiveMaintenance.backgroundTick(ctx); prefs.edit().putLong("notice_pause_since_ms", System.currentTimeMillis() - 11 * 60_000L).commit() }
+    private fun answer(a: MainActivity, granted: Boolean) { allow(granted)
+        a.onRequestPermissionsResult(101, arrayOf(post), intArrayOf(if (granted) android.content.pm.PackageManager.PERMISSION_GRANTED else android.content.pm.PackageManager.PERMISSION_DENIED)) }
+    @Test fun theParentIsNotAlertedWhileAndroidsQuestionIsStillOpen() = screen { a ->
+        assertEquals(listOf(post), asked(a)); repeat(2) { ArchiveMaintenance.backgroundTick(ctx) }
+        a.onRequestPermissionsResult(101, emptyArray(), IntArray(0)); idle()   // interrupted, not answered
+        assertTrue(pauseAlerts().isEmpty()); assertTrue(outbox().none { it.optString("text").endsWith(GuardEngine.NOTICE_OFF_MARK) })
+        answer(a, true); ArchiveMaintenance.backgroundTick(ctx); assertTrue("allowed: never an alert", pauseAlerts().isEmpty())
+    }
+    @Test fun anAnswerIsReportedAtOnce() = screen { a ->
+        answer(a, false); assertEquals(1, pauseAlerts().size); assertEquals(1, outbox().count { it.optString("text").endsWith(GuardEngine.NOTICE_OFF_MARK) })
+        answer(a, true); assertFalse("the clearing report is sent without the background job", outbox().last { it.optString("text").contains("Convoy 運作中") }.getString("text").endsWith(GuardEngine.NOTICE_OFF_MARK))
+        assertEquals(1, pauseAlerts().size)
+    }
     @Test fun theParentGetsOneAlertPerPauseAndAHeartbeatOnEachChange() {
-        repeat(3) { ArchiveMaintenance.backgroundTick(ctx) }
+        afterTheGrace(); assertTrue(pauseAlerts().isEmpty()); repeat(3) { ArchiveMaintenance.backgroundTick(ctx) }
         val alert = pauseAlerts().single(); assertEquals("tamper_attempt", alert.getString("reason"))
         fun marked() = outbox().filter { it.optString("text").contains("Convoy 運作中") }.map { it.getString("text").endsWith(GuardEngine.NOTICE_OFF_MARK) }
         assertEquals(listOf(true), marked())
         allow(true); repeat(2) { ArchiveMaintenance.backgroundTick(ctx) }
         assertEquals(1, pauseAlerts().size); assertEquals(listOf(true, false), marked())
-        allow(false); ArchiveMaintenance.backgroundTick(ctx); assertEquals(2, pauseAlerts().size)
+        allow(false); afterTheGrace(); ArchiveMaintenance.backgroundTick(ctx); assertEquals(2, pauseAlerts().size)
     }
     @Test fun aPhoneThatStoppedCollectionStaysSilent() {
         GuardEngine.withdrawCollection(ctx); val before = outbox().size

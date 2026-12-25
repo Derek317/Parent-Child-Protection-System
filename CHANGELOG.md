@@ -10,7 +10,7 @@
 - **Child phones without Convoy's notification permission:** Convoy still works only while its monitoring notice can show. A child phone on Android 13 or later is now asked for that permission right after pairing, and once when Convoy is opened after an update. Until it is allowed, the child overview says that Convoy is paused, the "protection is on" message is not sent, and the parent gets one alert and a warning on the overview.
 - **Two-way capture and scores-only mode:** a two-way confirmation given during scores-only mode ends with that mode, and the child is asked to confirm again with the normal notice. Confirmations made before this version do not record which notice was shown, so after a later switch-off some families have to confirm once more.
 - **Pairing again:** if scores-only mode or manual upload was agreed, the child is told that it ended with the new pairing, and after manual upload capture stays off until the child agrees. The parent phone sends its current setting to a newly paired child at once.
-- **Phone date:** sending continues normally after the phone's date is corrected.
+- **Phone date:** new records are sent normally once the phone's date is correct again.
 - **Keywords and risk labels** are matched the same way in Chinese, English and mixed-language messages.
 - **Sending:** a short database error no longer ends sending; it is tried again after about 30 seconds. Several parts of the app can open the record database at the same time. `RelayOutboxTest > concurrentFirstOpenCannotRaceDatabaseCreation`, listed in earlier notes as failing only on one Windows PC, showed this fault and now passes there.
 
