@@ -58,7 +58,13 @@ class RelayOutboxTest {
         val start=java.util.concurrent.CountDownLatch(1)
         val workers=java.util.concurrent.Executors.newFixedThreadPool(12)
         try {
-            val tasks=(0 until 12).map{index->workers.submit<Boolean>{start.await();FamilyEvidence(ctx).use{it.enqueue("f","event-$index:0","cipher");true}}}
+            val tasks=(0 until 12).map{index->workers.submit<Boolean>{start.await();FamilyEvidence(ctx).use{db->
+                db.writableDatabase // the race under test: creating and opening the file together
+                // Android waits up to 2.5 seconds for another connection's write; Robolectric's SQLite refuses at once, so wait here.
+                val until=System.nanoTime()+2_500_000_000L
+                while(true)try{db.enqueue("f","event-$index:0","cipher");break}
+                catch(e:android.database.sqlite.SQLiteDatabaseLockedException){if(System.nanoTime()>until)throw e;Thread.sleep(5)}
+                true}}}
             start.countDown()
             for(task in tasks)assertTrue(task.get(10,java.util.concurrent.TimeUnit.SECONDS))
             FamilyEvidence(ctx).use{assertEquals(12,it.pendingCount("f"))}
