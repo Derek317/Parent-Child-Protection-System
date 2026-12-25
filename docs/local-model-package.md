@@ -8,7 +8,7 @@ Publishing makes the model downloadable by anyone, and a downloaded copy cannot 
 
 The result is one file you install like any app. On the child's phone the app copies the model out of itself on first start (about 1.1 GB free is needed for the copy, on top of the installed app), so nothing has to be copied or picked by hand. Importing the model file with the file picker (parent's password needed) remains only as a recovery path, for example on a build without the model.
 
-**Google Play.** The APK with the model is over 1 GB. It can be installed directly, but it cannot be uploaded to Google Play as a plain APK: Play limits apps published as APKs to 100 MB, and a model this size would need an Android App Bundle with an asset pack (Play allows up to 1.5 GB per asset pack), which is not built. Limits as stated in Google's Play Console Help, "Optimize your app's size and stay within Google Play app size limits" (support.google.com/googleplay/android-developer/answer/9859372), checked 20 November 2026.
+**Google Play.** The APK with the model is over 1 GB. It can be installed directly, but it cannot be uploaded to Google Play as a plain APK: Play limits apps published as APKs to 100 MB, and a model this size would need an Android App Bundle with an asset pack (Play allows up to 1.5 GB per asset pack). That bundle is built separately, for the Google Play edition, by the release workflow; this script does not make it. Limits as stated in Google's Play Console Help, "Optimize your app's size and stay within Google Play app size limits" (support.google.com/googleplay/android-developer/answer/9859372), checked 20 November 2026.
 
 ## What you need (once)
 

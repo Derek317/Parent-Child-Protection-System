@@ -1,6 +1,6 @@
 # Convoy Data Deletion Instructions
 
-Updated: **30 November 2026 (Hong Kong)**. These steps describe **Convoy 6.1**, bundled Terms revision **2026-11-30-v11**. See the [release notes and known limits](releases/6.0.3.md). Safe Guard handles privacy requests at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com).
+Updated: **25 December 2026 (Hong Kong)**. These steps describe **Convoy 6.2**, bundled Terms revision **2026-11-30-v11**. See the [release notes and known limits](releases/6.2.md). Safe Guard handles privacy requests at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com).
 
 ## Declining initial terms is separate from deletion
 
@@ -10,12 +10,12 @@ Accepting saves an AES-GCM-encrypted local receipt in separate `ig_guard_consent
 
 ## Stop capture and pending local transfer
 
-On the **child phone**, open **擷取範圍與停止** (it first sends the parent one content-free notice, waiting up to about 6 seconds; nothing is sent afterwards) from the protection overview. Choose either:
+On the **child phone**, open **擷取範圍與停止** (it first sends the parent one content-free notice, waiting up to about 6 seconds; no messages and no scores are sent afterwards) from the protection overview. Choose either:
 
 - **停止擷取及傳送，並捨棄待傳內容**: persistently stop new capture and local pending transfer, and discard queued content for this family on this phone.
 - **停止擷取及傳送，暫存待傳內容**: persistently stop both while holding pending content within its existing 72-hour deadline.
 
-Stop clears the local expanded-scope acknowledgment. To restart, explicitly choose **清除舊待傳記錄並重新開始傳入警報**. This discards old pending content, including anything previously held, and restarts incoming alerts. It does not resend that queue or restore expanded capture; expansion needs fresh child acknowledgment.
+A stopped phone still connects to the relay, only to fetch signed commands from the parent, such as a release from the family. Stop clears the local expanded-scope acknowledgment. To restart, explicitly choose **清除舊待傳記錄並重新開始傳入警報**. This discards old pending content, including anything previously held, and restarts incoming alerts. It does not resend that queue or restore expanded capture; expansion needs fresh child acknowledgment.
 
 The same screen has separate choices for sent outgoing messages and ordinary trusted-contact context within acknowledged expanded capture. Saving choices discards old-scope pending content; widening a choice requires renewed acknowledgment. Turning off ordinary trusted context does not suppress a qualifying safety alert from that contact. Composer drafts remain excluded.
 
