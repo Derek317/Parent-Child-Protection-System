@@ -55,6 +55,25 @@ class ChildRecordGateTest {
             JSONObject().put("account_label", "alice").put("score", 42.0).put("review_reason", JSONObject.NULL).put("scored_at_ms", sentAt - 1000)))
     }
 
+    /** Found on a real device: the pairing record is dated a moment after the first report and arrived with it, which hid the warning. */
+    @Test fun aLaterTestOrPairingRecordDoesNotHideThePausedReportInEitherOrder() {
+        val now = System.currentTimeMillis()
+        val paused = heartbeat(now - 5_000, "tamper_attempt").put("text", "report" + GuardEngine.NOTICE_OFF_MARK)
+        val paired = heartbeat(now - 4_900, "pairing_verified").put("sender", "QR").put("text", "paired")
+        for (order in listOf(listOf(paused, paired), listOf(paired, paused))) {
+            reset()
+            order.forEach { assertEquals(RelayConsumption.CONSUMED, deliver(signed(it))) }
+            assertTrue(GuardEngine.isChildPausedByNotice(ctx)); assertEquals(now - 4_900, lastSeen())
+        }
+        assertEquals(RelayConsumption.CONSUMED, deliver(signed(heartbeat(now - 1_000))))
+        assertFalse("the next report without the mark clears it", GuardEngine.isChildPausedByNotice(ctx))
+    }
+    @Test fun aContactTimeStoredUnderAFalseDateDoesNotHoldBackLaterReports() {
+        prefs.edit().putLong("parent_last_child_hb_ms", System.currentTimeMillis() + 30 * 86_400_000L).commit()
+        val sent = System.currentTimeMillis() - 1_000
+        assertEquals(RelayConsumption.CONSUMED, deliver(signed(heartbeat(sent)))); assertEquals(sent, lastSeen())
+    }
+
     @Test fun aForged52HeartbeatIsRefusedNeverCountsAndRaisesOneNoticePerHour() {
         prefs.edit().putLong("parent_last_child_hb_ms", System.currentTimeMillis() - 101 * 60_000L).putBoolean("parent_hb_missing_alerted", false).commit()
         val before = lastSeen()

@@ -500,7 +500,7 @@ object GuardEngine {
         sendAlertFromChild(
             ctx,
             reason = reason,
-            sender = "子女手機定時回報",
+            sender = HEARTBEAT_SENDER,
             text = statusSummary,
             bypassDedupe = true,
             extra = health,
@@ -531,12 +531,19 @@ object GuardEngine {
         if (queuedAt > expiredAt) check(prefs(ctx).edit().remove(DeliveryHealth.EXPIRED_AT_MS).commit())
     }
 
-    fun recordChildHeartbeatOnParent(ctx: Context, summary: String, sentAt: Long) {
+    private const val HEARTBEAT_SENDER = "子女手機定時回報"
+    private const val CHILD_REPORT_TEXT = "parent_child_report_text"
+    private const val CHILD_REPORT_MS = "parent_child_report_ms"
+    /** [report]: the child's own status report. Only that carries the pause marks, kept with its own time: a test or pairing record dated a moment later must not hide them. */
+    fun recordChildHeartbeatOnParent(ctx: Context, summary: String, sentAt: Long, report: Boolean = true) {
         val now = System.currentTimeMillis()
         // A child clock ahead still counts, clamped to now below; only more than 24 h ahead is refused (as readChildRecord does).
         if (sentAt <= 0 || sentAt > now + RiskLimits.REPORT_FUTURE_MS) return
         val timestamp = minOf(sentAt, now)
-        if (timestamp <= prefs(ctx).getLong("parent_last_child_hb_ms", 0L)) return
+        // A stored time ahead of now was written while this phone's date was wrong: it must not hold back every report until then.
+        fun last(key: String) = prefs(ctx).getLong(key, 0L).takeIf { it <= now } ?: 0L
+        if (report && timestamp > last(CHILD_REPORT_MS)) prefs(ctx).edit().putLong(CHILD_REPORT_MS, timestamp).putString(CHILD_REPORT_TEXT, summary).apply()
+        if (timestamp <= last("parent_last_child_hb_ms")) return
         prefs(ctx).edit().putLong("parent_last_child_hb_ms", timestamp)
             .putString("parent_last_child_hb_text", "${nowDateTimeStr()} — $summary")
             .apply { if (now - timestamp <= 100 * 60_000L) putBoolean("parent_hb_missing_alerted", false) }.apply()
@@ -556,11 +563,14 @@ object GuardEngine {
         return txt?.removeSuffix(CAPTURE_HELD_MARK)?.removeSuffix(NOTICE_OFF_MARK)?.removeSuffix(NOTICE_OFF_UPLOAD_MARK) ?: L("等待子女手機首次回報（每 30–95 分鐘自動回報一次，時間隨機）", "Waiting for the child phone to report for the first time (it reports automatically every 30–95 minutes, at random times)")
     }
 
+    /** The child's latest status report; before this version it was kept only in the last-contact text. */
+    private fun childReport(ctx: Context): String? = prefs(ctx).getString(CHILD_REPORT_TEXT, null) ?: prefs(ctx).getString("parent_last_child_hb_text", null)
+
     /** The child's latest report carried the exact marker at its end; anywhere else it counts for nothing. */
-    fun isChildCaptureHeld(ctx: Context): Boolean = prefs(ctx).getString("parent_last_child_hb_text", null)?.endsWith(CAPTURE_HELD_MARK) == true
+    fun isChildCaptureHeld(ctx: Context): Boolean = childReport(ctx)?.endsWith(CAPTURE_HELD_MARK) == true
 
     /** The child's latest report ends with a notice mark (before the held mark, if any): that phone is paused until its notifications are allowed. */
-    fun isChildPausedByNotice(ctx: Context): Boolean = prefs(ctx).getString("parent_last_child_hb_text", null)?.removeSuffix(CAPTURE_HELD_MARK)
+    fun isChildPausedByNotice(ctx: Context): Boolean = childReport(ctx)?.removeSuffix(CAPTURE_HELD_MARK)
         ?.let { it.endsWith(NOTICE_OFF_MARK) || it.endsWith(NOTICE_OFF_UPLOAD_MARK) } == true
 
     fun hasChildHeartbeat(ctx: Context): Boolean = prefs(ctx).getLong("parent_last_child_hb_ms", 0L) > 0L
@@ -929,7 +939,7 @@ object GuardEngine {
         for(key in listOf("parent_signing_private","pending_rotation_json","evidence_transition_json","control_state_json","last_control_ts_ms",
             "capture_policy_id","capture_local_ack_id","capture_child_ack_id","capture_sequence","parent_master_password","parent_share_verifier",
             "parent_password_verifier","parent_command_public_key","trusted_csv","flagged_offenders_csv","child_self_handle","child_self_handle_ts_ms","sent_setup_ok",
-            "parent_last_child_hb_ms","parent_last_child_hb_text","parent_hb_missing_alerted","weekly_stats_json","parent_alerts_json",
+            "parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,"parent_hb_missing_alerted","weekly_stats_json","parent_alerts_json",
             "synced_15m_code","synced_15m_exp","unlock_until_ms","synced_15m_rt","synced_15m_start_rt","synced_15m_boot",
             "unlock_until_rt","unlock_start_rt","unlock_boot","pw_lockout_rt","pw_lockout_start_rt","pw_lockout_boot")+parentChildKeys)editor.remove(key)
         check(editor.remove("fresh_family_recovery_json").commit())
@@ -1239,7 +1249,7 @@ object GuardEngine {
                     pauseTamperUntilMs = 0L
                     synchronized(this) { recentAlerts.clear(); seenNotifMsgTimestamps.clear() }
                     editor.remove("weekly_stats_json").remove("parent_alerts_json").remove("seen_msg_ids")
-                        .remove("parent_last_child_hb_ms").remove("parent_last_child_hb_text").remove("parent_hb_missing_alerted")
+                        .remove("parent_last_child_hb_ms").remove("parent_last_child_hb_text").remove(CHILD_REPORT_MS).remove(CHILD_REPORT_TEXT).remove("parent_hb_missing_alerted")
                 }
             }
             // Token and family-scoped history change in the same state transaction.
@@ -1438,7 +1448,7 @@ object GuardEngine {
             val released = (releasedFamilyTokens(ctx) + listOfNotNull(replaced)).distinct().joinToString(",")
             setFamilyToken(ctx, result.token, preserveFamilyHistory = true, qrOnly = true)
             val editor = prefs(ctx).edit().putString(PINNED_CHILD_KEY, key).putLong(PAIRING_PENDING_MS, now).remove("pending_rotation_json").putString(RELEASED_FAMILY_TOKENS, released)
-            for (stale in listOf(PAIRING_FAILED, PAIRING_CANCELLED, CHILD_REMOTE_RESET, REMOTE_RESET_EVENT, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, "parent_last_child_hb_ms", "parent_last_child_hb_text", "parent_hb_missing_alerted", "capture_child_ack_id") + DeliveryHealth.PARENT_KEYS) editor.remove(stale)
+            for (stale in listOf(PAIRING_FAILED, PAIRING_CANCELLED, CHILD_REMOTE_RESET, REMOTE_RESET_EVENT, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT, "parent_hb_missing_alerted", "capture_child_ack_id") + DeliveryHealth.PARENT_KEYS) editor.remove(stale)
             check(editor.commit())
             relayGeneration++; CloudRelay.disconnect()
             val session = captureRelaySession(ctx)
@@ -2038,7 +2048,7 @@ object GuardEngine {
      */
     private fun markChildRemotelyReset(ctx:Context) {
         val editor=prefs(ctx).edit().putBoolean(CHILD_REMOTE_RESET,true)
-        for(key in listOf(PINNED_CHILD_KEY,PAIRING_PENDING_MS,CHILD_RECORD_STATE,REMOTE_RESET_EVENT,"parent_last_child_hb_ms","parent_last_child_hb_text","parent_hb_missing_alerted")+DeliveryHealth.PARENT_KEYS)editor.remove(key)
+        for(key in listOf(PINNED_CHILD_KEY,PAIRING_PENDING_MS,CHILD_RECORD_STATE,REMOTE_RESET_EVENT,"parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,"parent_hb_missing_alerted")+DeliveryHealth.PARENT_KEYS)editor.remove(key)
         check(editor.commit())
         addCheckpointLog(ctx,"CP3-RESET",L("子女手機已遠端重設；已停止信任其金鑰，須用 QR 碼重新配對", "The child phone was reset remotely; its key is no longer trusted, so pair again with a QR code"))
     }
@@ -2341,7 +2351,7 @@ object GuardEngine {
                     val reason = inner.optString("reason")
                     // A sign of life: a verified record, or any record of a child without a pinned key (5.2 pairing, not verified).
                     if (reason in setOf("heartbeat_ok", "pairing_verified", "tamper_attempt", "test_alert") && (verified != null || pinned == null)) {
-                        recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs)
+                        recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs, report = inner.optString("sender") == HEARTBEAT_SENDER)
                     }
                     // Records-not-delivered warning: only from a VERIFIED heartbeat (never Legacy), whose fields are inside the signed text.
                     if (verified != null && reason in setOf("heartbeat_ok", "tamper_attempt")) noteDeliveryHealth(ctx, inner, onNewAlertForParent, deliveryClock())
