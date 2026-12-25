@@ -65,7 +65,7 @@
 
 ### 2C. 模型
 
-模型名為「Beacon」（Qwen3 1.7B 加上經訓練的附加部分，約1.1 GB），由 llama.cpp 在子女手機的處理器上運行。原始碼儲存庫不含模型檔。在儲存庫 GitHub Releases 頁面發佈的 App 已內附模型，模型檔亦作為發佈附件公開，任何人都可以下載。經 Google Play 安裝的版本亦隨安裝提供同一個模型檔。其他版本的 App 沒有模型，未有模型前不能使用 AI 風險分析。子女手機首次啟動時，App 會把模型複製到其私人儲存空間（除已安裝的 App 外，另需約1.1 GB 可用空間）。手動匯入只作補救用途。檔案大小及 SHA-256 不符即被拒絕。記憶體少於約5 GB 或處理器不支援的手機，會顯示此模式不適用；實際上，售賣時標示6 GB 或以上記憶體的手機一般符合。
+模型名為「Beacon」（Qwen3 1.7B 加上經訓練的附加部分，約1.1 GB），由 llama.cpp 在子女手機的處理器上運行。原始碼儲存庫不含模型檔。本項目自行發佈的 App 已內附模型，模型檔亦已公開，任何人都可以下載。經 Google Play 安裝的版本亦隨安裝提供同一個模型檔。其他版本的 App 沒有模型，未有模型前不能使用 AI 風險分析。子女手機首次啟動時，App 會把模型複製到其私人儲存空間（除已安裝的 App 外，另需約1.1 GB 可用空間）。手動匯入只作補救用途。檔案大小及 SHA-256 不符即被拒絕。記憶體少於約5 GB 或處理器不支援的手機，會顯示此模式不適用；實際上，售賣時標示6 GB 或以上記憶體的手機一般符合。
 
 模型以虛構對話、開發者提供並經同意收集的少量真實誘騙對話（10 段用於訓練；另 10 段用於驗證、10 段用於測試，均未用於訓練）、PAN-12 研究語料庫（為研究而收集、經 Zenodo 按申請提供予研究人員的聊天）的對話，以及開發者自己的普通聊天訓練及測試。開發者自己的聊天是普通對話，並非誘騙對話。這些真實資料不以檔案形式存於 App 或儲存庫內，對話亦不是以檔案形式存於模型中；但訓練後的模型有時可能重現訓練文字的片段（包括對話中其他人所寫的文字）。開發者做過一次有限度的測試，沒有發現模型重現所檢查的訓練對話；測試只用一種設定和一種提示長度，沒有包括 PAN-12 對話，也無法檢驗他人能否推斷某段對話曾用於訓練，故不能證明模型絕不會重現訓練文字。由於模型公開讓任何人下載，這個風險更大：取得檔案的人可以嘗試引出這些片段，而已下載的副本無法收回。使用開發者自己的聊天（當中包括其他人所寫的訊息）及 PAN-12 訓練的合法依據及所需同意，仍是有待香港私隱律師確定的問題。
 
@@ -101,7 +101,7 @@
 
 ### 4. 首次選擇及停止
 
-離線顯示與 GitHub 相同的本文；三框預設不勾選，須全選並接受。加密本機收據載日期、應用程式版本、條款修訂及本文 SHA-256。其後啟動／更新不自動重顯；設定可唯讀重閱。實質新增範圍另行取得同意。
+離線顯示與儲存庫相同的本文；三框預設不勾選，須全選並接受。加密本機收據載日期、應用程式版本、條款修訂及本文 SHA-256。其後啟動／更新不自動重顯；設定可唯讀重閱。實質新增範圍另行取得同意。
 
 接受前停用收集／中繼。拒絕／返回會回 Android 主畫面，不產生接受收據；佇列暫存待處理，原期限不延長，既有雲端／父母副本不刪除。接受不會取消子女已設定的停止狀態。日常更新保留原同意記錄，不代表同意新修訂。
 
@@ -113,7 +113,7 @@
 
 ### 6. 服務及查詢
 
-獨立於 Meta，未獲 Meta 批准。擷取、標籤及傳送可不完整、不準確或延遲，無保護保證。在 GitHub Releases 發佈的 App 內附模型（見2C）；模型只在僅分數模式下於子女手機運行（見2C），並不代表已驗證偵測成效。另行進行的合成資料可行性實驗亦不代表已驗證偵測成效。青少年及其他資料涉及者可電郵上述地址申請查閱、更正或刪除，或須核實身分／權限；初次勿附私訊、密碼或金鑰。
+獨立於 Meta，未獲 Meta 批准。擷取、標籤及傳送可不完整、不準確或延遲，無保護保證。本項目自行發佈的 App 內附模型（見2C）；模型只在僅分數模式下於子女手機運行（見2C），並不代表已驗證偵測成效。另行進行的合成資料可行性實驗亦不代表已驗證偵測成效。青少年及其他資料涉及者可電郵上述地址申請查閱、更正或刪除，或須核實身分／權限；初次勿附私訊、密碼或金鑰。
 
 ### 7. 三項確認
 
@@ -182,7 +182,7 @@ This warning tells you about a risk. It does not by itself remove anyone else's 
 
 ### 2C. The model
 
-The model is "Beacon" (Qwen3 1.7B with a trained add-on, about 1.1 GB), run by llama.cpp on the child phone's processor. The source repository does not contain the model file. The app released on the repository's GitHub Releases page includes the model, and the model file is also published there as a release asset, so anyone can download it. The edition installed from Google Play also receives the same model file with the install. Other builds of the app have no model; on them AI risk analysis cannot be used until a model is present. On first start on the child's phone the app copies the model into its private storage, which needs about 1.1 GB of free space on top of the installed app. Manual import is a recovery path only. The app refuses any file whose size and SHA-256 do not match. Phones reporting less than about 5 GB of memory, or with an unsupported processor, show the mode as unavailable; in practice phones sold with 6 GB or more qualify.
+The model is "Beacon" (Qwen3 1.7B with a trained add-on, about 1.1 GB), run by llama.cpp on the child phone's processor. The source repository does not contain the model file. The app that the project releases itself includes the model, and the model file is also published, so anyone can download it. The edition installed from Google Play also receives the same model file with the install. Other builds of the app have no model; on them AI risk analysis cannot be used until a model is present. On first start on the child's phone the app copies the model into its private storage, which needs about 1.1 GB of free space on top of the installed app. Manual import is a recovery path only. The app refuses any file whose size and SHA-256 do not match. Phones reporting less than about 5 GB of memory, or with an unsupported processor, show the mode as unavailable; in practice phones sold with 6 GB or more qualify.
 
 The model was trained and tested on invented conversations, a small number of real grooming conversations supplied by the developer and collected with consent (10 used in training; another 10 used for validation and 10 for testing were kept out of training), conversations from the PAN-12 research corpus (chats collected for research and released to researchers on request through Zenodo), and the developer's own ordinary chats. The developer's own chats are ordinary conversations, not grooming. None of that real material is stored as files in the app or the repository, and the conversations are not stored as files inside the model. A trained model can sometimes reproduce fragments of its training text, including text written by other people in those conversations. A limited test by the developer found no reproduction of the training conversations it checked; it used one setting and one prompt length, did not include the PAN-12 conversations, cannot show whether someone could tell that a particular conversation was used in training, and cannot prove that the model never reproduces training text. Because the model is published for anyone to download, this risk is greater: anyone with the file can try to draw such fragments out, and a downloaded copy cannot be recalled. The lawful basis and consent for using the developer's own chats (which include messages written by other people) and PAN-12 in training is an open question for a Hong Kong privacy lawyer.
 
@@ -204,7 +204,7 @@ The model can be wrong in both directions. It cannot reliably tell sexual conver
 
 ### 2E. The Google Play edition
 
-The edition distributed on Google Play has manual upload only. It contains no Notification access and no Accessibility service, does not read Instagram notifications or screens, and cannot switch on automatic capture or two-way capture. In that edition the forwarding of message text in section 2, "Automatic capture" and "Capture hold" in section 2B, and the parts of section 4 about stopping capture and revoking capture permissions do not apply. The parent never receives message text, only what section 2A lists: scores, account labels, risk labels, times, status notices without text, and heartbeats. Real-time keyword and unapproved-contact alerts do not exist in that edition. The model arrives with the install (see 2C). A paired child phone always shows the monitoring notification. All other sections apply in the same way. The edition released on GitHub Releases has every function these Terms describe.
+The edition distributed on Google Play has manual upload only. It contains no Notification access and no Accessibility service, does not read Instagram notifications or screens, and cannot switch on automatic capture or two-way capture. In that edition the forwarding of message text in section 2, "Automatic capture" and "Capture hold" in section 2B, and the parts of section 4 about stopping capture and revoking capture permissions do not apply. The parent never receives message text, only what section 2A lists: scores, account labels, risk labels, times, status notices without text, and heartbeats. Real-time keyword and unapproved-contact alerts do not exist in that edition. The model arrives with the install (see 2C). A paired child phone always shows the monitoring notification. All other sections apply in the same way. The edition that the project releases itself has every function these Terms describe.
 
 ### 3. Encryption and retention
 
@@ -218,7 +218,7 @@ The relay expires buffered packets seven days after first acceptance, or removes
 
 ### 4. Initial choice and stopping
 
-These exact GitHub terms appear offline. Three boxes start unticked; all are required to accept. An encrypted local receipt saves date, app version, revision and text SHA-256. Launches/updates do not automatically repeat the page; Settings offers read-only review. Materially new scope needs separate consent.
+These exact terms, the same as in the repository, appear offline. Three boxes start unticked; all are required to accept. An encrypted local receipt saves date, app version, revision and text SHA-256. Launches/updates do not automatically repeat the page; Settings offers read-only review. Materially new scope needs separate consent.
 
 Collection/relay stay off until acceptance. Decline/Back returns to Android Home without an acceptance receipt; queues stay pending within their original deadlines, and earlier cloud/parent copies remain. Acceptance does not cancel a child's persistent stop choice. Ordinary updates preserve the original receipt rather than recording agreement to revised Terms.
 
@@ -230,7 +230,7 @@ Hong Kong Cap. 486, section 52 exempts personal data held by an individual and c
 
 ### 6. Service and requests
 
-Independent of Meta; no Meta approval. Capture, labels and delivery can be incomplete, inaccurate or delayed; no guaranteed protection. The app released on GitHub Releases includes the model (see 2C); the model runs on the child's phone only in the scores-only mode (see 2C), and this does not establish detection efficacy. Separate synthetic-data feasibility experiments also do not establish detection efficacy. Teens/others may email above for access/correction/deletion; identity/authority verification may be needed. Initially omit messages/passwords/keys.
+Independent of Meta; no Meta approval. Capture, labels and delivery can be incomplete, inaccurate or delayed; no guaranteed protection. The app that the project releases itself includes the model (see 2C); the model runs on the child's phone only in the scores-only mode (see 2C), and this does not establish detection efficacy. Separate synthetic-data feasibility experiments also do not establish detection efficacy. Teens/others may email above for access/correction/deletion; identity/authority verification may be needed. Initially omit messages/passwords/keys.
 
 ### 7. Three confirmations
 
