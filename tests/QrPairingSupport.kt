@@ -62,3 +62,10 @@ internal object QrPairing {
         return r
     }
 }
+
+/** The archive moves on a thread of its own and reports back on the main thread. */
+internal fun awaitArchiveMove() {
+    val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()); val end = System.currentTimeMillis() + 30_000
+    do { looper.idle(); Thread.sleep(5) } while (GuardEngine.archiveMoving && System.currentTimeMillis() < end)
+    looper.idle(); assertFalse("the archive move did not end", GuardEngine.archiveMoving)
+}

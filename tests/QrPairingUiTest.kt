@@ -451,7 +451,7 @@ class QrPairingUiTest {
             accept().performClick(); idle(); complete(false)
             assertNull(GuardEngine.pinnedChildKey(ctx)); assertEquals(before, GuardEngine.captureRelaySession(ctx))
             // (a) Accept with a successful fresh authentication: the session changes and the parent stays unlocked.
-            accept().performClick(); idle(); complete(true)
+            accept().performClick(); idle(); complete(true); awaitArchiveMove()
             assertNotNull(GuardEngine.pinnedChildKey(ctx)); assertNotEquals(before, GuardEngine.captureRelaySession(ctx))
             assertTrue("unlocked after Accept", unlocked())
             // The Accept action's own renderUi closed the sheet (the session changed) and the overview carries the status.
@@ -493,7 +493,7 @@ class QrPairingUiTest {
             assertTrue(child.onReply(rooms.rooms[0].records().single(), System.currentTimeMillis()))
             assertTrue(link.enterDigits((child.state as CS.ShowingDigits).digits))
             all(dialog.window!!.decorView).filterIsInstance<Button>().single { it.tag == "pairing_accept" }.performClick(); idle()
-            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); idle()
+            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); awaitArchiveMove()
             assertTrue(rotated); assertNotNull(GuardEngine.pinnedChildKey(ctx))
             assertNotEquals("the rotation changed the session after the pairing", link.acceptedSession, GuardEngine.captureRelaySession(ctx))
             assertFalse("the later change locks the parent", unlocked())
@@ -515,7 +515,7 @@ class QrPairingUiTest {
             shadowOf(ctx.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).setIsDeviceSecure(true)
             cancel.performClick(); idle()
             assertNotNull("nothing happens before the fresh authentication", GuardEngine.pinnedChildKey(ctx))
-            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); idle()
+            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); awaitArchiveMove()
             assertNull(GuardEngine.pinnedChildKey(ctx)); assertFalse(GuardEngine.childPairingPending(ctx)); assertTrue(GuardEngine.childPairingCancelled(ctx))
             assertTrue("the QR sheet opens", sheet(a).isShowing)
             sheet(a).dismiss(); call(a, "navigateTo", "overview"); idle()

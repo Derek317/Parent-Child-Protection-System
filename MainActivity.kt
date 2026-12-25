@@ -204,9 +204,30 @@ object GuardEngine {
     private val deliveryCallbacks = java.util.concurrent.ConcurrentHashMap<Pair<String,String>, DeliveryCallback>()
     private var relayGeneration = 0
 
-    fun captureRelaySession(ctx: Context): Triple<String, String, Int> = synchronized(pollLock) {
-        Triple(getRole(ctx), getOrCreateFamilyToken(ctx), relayGeneration)
+    fun captureRelaySession(ctx: Context): Triple<String, String, Int> =
+        if (archiveMoving && onMainThread()) Triple(getRole(ctx), "", -1) // matches no session: the screen neither waits nor acts
+        else synchronized(pollLock) { Triple(getRole(ctx), getOrCreateFamilyToken(ctx), relayGeneration) }
+
+    /** Parent: another thread is encrypting the whole archive for a new family key and holds [pollLock]; the screen shows that and stays off the lock.
+     *  shortcut: a screen already drawing when the relay confirms a key update can still wait once; upgrade if that is ever noticed. */
+    @Volatile internal var archiveMoving = false; private set
+    private fun onMainThread() = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+    private inline fun <T> movingArchive(ctx: Context, work: () -> T): T {
+        val mine = isParentMode(ctx) && !onMainThread() && !archiveMoving
+        if (mine) archiveMoving = true
+        try { return work() } finally { if (mine) archiveMoving = false }
     }
+    /** From the main thread: [work], which moves the archive, on a thread of its own; then [done] on the main thread with what it returned (null: it failed). */
+    internal fun <T : Any> moveArchive(work: () -> T?, done: (T?) -> Unit) {
+        if (archiveMoving) return
+        archiveMoving = true
+        thread {
+            val result = try { work() } catch (_: Exception) { null }
+            Handler(android.os.Looper.getMainLooper()).post { archiveMoving = false; done(result) }
+        }
+    }
+    /** A move that a killed process left unfinished; the next access completes it. */
+    fun archiveMovePending(ctx: Context): Boolean = isParentMode(ctx) && prefs(ctx).contains("evidence_transition_json")
 
     fun collectionAllowed(ctx: Context): Boolean = AppConsent.hasAccepted(ctx) && !prefs(ctx).getBoolean("collection_withdrawn", false)
     fun monitoringNoticeAllowed(ctx: Context): Boolean {
@@ -1345,11 +1366,11 @@ object GuardEngine {
         val transition=JSONObject(raw)
         val old=transition.getString("old_token");val next=transition.getString("new_token")
         require(FamilySecurity.validToken(old) && FamilySecurity.validToken(next) && old!=next)
-        FamilyEvidence(ctx).use { db ->
+        movingArchive(ctx) { FamilyEvidence(ctx).use { db ->
             db.rotate(getChannelTopicForToken(old),getChannelTopicForToken(next)) { wire ->
                 encryptPayload(next,(decryptPayload(old,wire) ?: error("Queued ciphertext requires recovery")).toString())
             }
-        }
+        } }
         check(prefs(ctx).edit().apply{transition.optJSONObject("prefs")?.let{applyPrefs(this,it)}}.putString("family_uuid_token",next).remove("evidence_transition_json").commit())
         relayGeneration++
     }
@@ -1390,9 +1411,9 @@ object GuardEngine {
                     if (preserveFamilyHistory) {
                         val journal=JSONObject().put("old_token",old).put("new_token",clean).put("prefs",stored)
                         check(prefs(ctx).edit().putString("evidence_transition_json",journal.toString()).commit())
-                        db.rotate(getChannelTopicForToken(old), getChannelTopicForToken(clean)) { wire ->
+                        movingArchive(ctx) { db.rotate(getChannelTopicForToken(old), getChannelTopicForToken(clean)) { wire ->
                             encryptPayload(clean, (decryptPayload(old, wire) ?: error("Invalid queued ciphertext")).toString())
-                        }
+                        } }
                     } else db.discardPending(getChannelTopicForToken(old))
                 }
                 val manager = ctx.getSystemService(NotificationManager::class.java)
@@ -1665,6 +1686,9 @@ object GuardEngine {
      *  replaced child with a pinned key is the paired one again, with its history and state; otherwise nothing stays pinned and the
      *  phone is marked unpaired (a replaced 5.2 child stays held: this family takes no unsigned record any more). [force]: the
      *  parent's own "取消並重新配對", the same at once and, where nothing is restored, marked as a deliberate cancel. True when it did. */
+    /** [expireUnconfirmedChildPairing] is due and would bring the previous child phone's archive back. */
+    fun expiryMovesArchive(ctx: Context): Boolean = isParentMode(ctx) && prefs(ctx).getLong(PAIRING_PENDING_MS, 0L).let { it != 0L && System.currentTimeMillis() - it >= Pairing.CONFIRM_WINDOW_MS } &&
+        heldFamilies(ctx).lastOrNull()?.has("prefs") == true
     fun expireUnconfirmedChildPairing(ctx: Context, now: Long = System.currentTimeMillis(), force: Boolean = false): Boolean = synchronized(pollLock) {
         if (!isParentMode(ctx)) return false
         val since = prefs(ctx).getLong(PAIRING_PENDING_MS, 0L)
@@ -2317,7 +2341,7 @@ object GuardEngine {
         addCheckpointLog(ctx,"CP3-RESET",L("子女手機已遠端重設；已停止信任其金鑰，須用 QR 碼重新配對", "The child phone was reset remotely; its key is no longer trusted, so pair again with a QR code"))
     }
     fun retryPendingAlerts(ctx: Context, force: Boolean = false, justQueued: Boolean = false) {
-        if (!AppConsent.hasAccepted(ctx) || getRole(ctx)=="unconfigured") return
+        if (!AppConsent.hasAccepted(ctx) || getRole(ctx)=="unconfigured" || archiveMoving && onMainThread()) return
         try{prepareRelayOutbox(ctx)}catch(error:Exception){
             cpLastHttpStatus=L("加密佇列需要復原 · 已保留原有片段，請保留 App 資料", "The encrypted queue needs recovery · existing parts are kept, so keep the app data")
             val origin=captureRelaySession(ctx)
@@ -3409,7 +3433,12 @@ class ParentAlertService : Service() {
         private fun pollRelay(ctx: Context): Boolean {
             if(!GuardEngine.isParentMode(ctx))return false
             if(GuardEngine.parentConnectionTooOld(ctx))CloudRelay.disconnect()
-            if(GuardEngine.expireUnconfirmedChildPairing(ctx))ctx.sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(ctx.packageName))
+            val refresh={ctx.sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(ctx.packageName))}
+            if(Looper.myLooper()==Looper.getMainLooper()) {
+                if(GuardEngine.archiveMoving)return false // the service's own pass: again in a minute
+                if(GuardEngine.expiryMovesArchive(ctx)){GuardEngine.moveArchive({GuardEngine.expireUnconfirmedChildPairing(ctx)}){refresh()};return false}
+            }
+            if(GuardEngine.expireUnconfirmedChildPairing(ctx))refresh()
             CloudRelay.connect(ctx){ctx.fireNativeParentNotification(it)}
             GuardEngine.retryPendingAlerts(ctx)
             return ctx.checkOnceRead()
@@ -3531,7 +3560,7 @@ class ParentAlertService : Service() {
         )
         val fgNotif = Notification.Builder(this, "ig_guard_monitor")
             .setContentTitle(L("Convoy · 家長守護連線中", "Convoy · Parent connection active"))
-            .setContentText(if (GuardEngine.pinnedChildKey(this) != null) L("已核實配對 · 加密即時守護", "Verified pairing · live encrypted connection") else L("核對圖案：${GuardEngine.getSafetyEmojis(this)} · 加密即時守護", "Check pictures: ${GuardEngine.getSafetyEmojis(this)} · live encrypted connection"))
+            .setContentText(if (GuardEngine.archiveMoving || GuardEngine.pinnedChildKey(this) != null) L("已核實配對 · 加密即時守護", "Verified pairing · live encrypted connection") else L("核對圖案：${GuardEngine.getSafetyEmojis(this)} · 加密即時守護", "Check pictures: ${GuardEngine.getSafetyEmojis(this)} · live encrypted connection"))
             .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR)
             .setContentIntent(openIntent)
             .setOngoing(true)
@@ -3604,12 +3633,13 @@ class MainActivity : Activity() {
     private var parentAuthSignal: android.os.CancellationSignal? = null
     private var deferredParentIntent: Intent? = null
     private val parentAuthRequest = 9031
-    private fun parentUnlocked(): Boolean = !GuardEngine.isParentMode(this) || parentAccess.isUnlocked(GuardEngine.captureRelaySession(this))
+    private fun parentUnlocked(): Boolean = !GuardEngine.isParentMode(this) || !GuardEngine.archiveMoving && parentAccess.isUnlocked(GuardEngine.captureRelaySession(this))
 
     private fun renderParentLock() {
         if(isDestroyed)return
         themeReveal?.end() // the reveal's snapshot of the old parent screen sits on the decor overlay, above this lock
         val t=currentTheme()
+        if(GuardEngine.archiveMoving){renderMovingArchive(t);return}
         val box=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(48),dp(24),dp(24));tag="parent_privacy_lock"
             isSaveFromParentEnabled=false;setBackgroundColor(color(t.bgCanvas))
@@ -3621,6 +3651,18 @@ class MainActivity : Activity() {
             try{startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){Toast.makeText(this@MainActivity,L("請在 Android 設定啟用螢幕鎖。", "Turn on a screen lock in Android settings."),Toast.LENGTH_LONG).show()}
         }})
         setContentView(box)
+    }
+    private var movingShown = false
+    private var expiryMoveTried = false
+    private companion object { var archiveMoveTried = false } // once per process: a move that fails ends at the storage message, not in a loop
+    private fun renderMovingArchive(t: ThemeColors) {
+        if (movingShown) return
+        movingShown = true
+        setContentView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(48), dp(24), dp(24)); tag = "moving_archive"; setBackgroundColor(color(t.bgCanvas))
+            addView(label(L("正在搬移你的記錄…", "Moving your records…"), 27f, t.textPrimary, true, bottomPad = 14))
+            addView(label(L("已保存的記錄正改用新的家庭金鑰加密。記錄較多時可能需要數分鐘。你可以離開此畫面；如中途中斷，下次開啟 Convoy 時會繼續。", "Your saved records are being encrypted with the new family key. With many records this can take a few minutes. You may leave this screen; if it is interrupted, it continues the next time you open Convoy."), 15f, t.textSecondary))
+        })
     }
     /** Secrets and destructive actions need a device authentication performed right now, not just an open session. */
     private fun requireFreshParentAuth(action: () -> Unit) {
@@ -3745,6 +3787,8 @@ class MainActivity : Activity() {
     private val statusTicker = object : Runnable {
         override fun run() {
             if (!activityVisible) return
+            if (GuardEngine.archiveMoving) { dismissUiDialogs(); renderParentLock(); uiHandler.postDelayed(this, 500L); return }
+            if (movingShown) { syncRoleServices(); renderUi() }
             updateStatus()
             maybeShowSafetyAdvice()
             maybeShowCaptureNotice()
@@ -3920,7 +3964,7 @@ class MainActivity : Activity() {
             refreshPending=true
             uiHandler.postDelayed({
                 refreshPending=false
-                if (!activityVisible) return@postDelayed
+                if (!activityVisible || GuardEngine.archiveMoving) return@postDelayed // the status ticker draws again when the move is over
                 val changed = renderedSession != GuardEngine.captureRelaySession(this@MainActivity)
                 if (changed) syncRoleServices()
                 updateStatus()
@@ -3930,10 +3974,18 @@ class MainActivity : Activity() {
             },200)
         }
     }
+    private fun awaitArchiveMove() { Handler(Looper.getMainLooper()).postDelayed({ if (!isDestroyed) { if (GuardEngine.archiveMoving) awaitArchiveMove() else recreate() } }, 500L) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Lang.load(this)
         modelPickAuthorized = savedInstanceState?.getBoolean("model_pick_authorized", false) == true
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // A move of the archive that is running, or that a killed process left: finished on another thread before anything here asks for the family.
+        if (GuardEngine.archiveMovePending(this) && !archiveMoveTried || GuardEngine.archiveMoving) {
+            archiveMoveTried = true
+            val app = applicationContext; GuardEngine.moveArchive({ GuardEngine.getOrCreateFamilyToken(app) }) {}
+            renderMovingArchive(currentTheme()); awaitArchiveMove(); return
+        }
         // App start on a child phone: install the model included in the app, if there is one and it is missing. Not on a recreation.
         if (savedInstanceState == null) try { BundledModel.maybeAutoInstall(this) } catch (_: RuntimeException) {}
         // App start in every role: child keys left by a pairing that never finished (best effort, never throws).
@@ -4140,6 +4192,7 @@ class MainActivity : Activity() {
         if (GuardEngine.isChildMode(this) && GuardEngine.isNotificationListenerEnabledStatic(this)) {
             try { NotificationListenerService.requestRebind(ComponentName(this, IgNotificationListener::class.java)) } catch (_: Exception) {}
         }
+        if (GuardEngine.archiveMoving) { renderUi(); uiHandler.removeCallbacks(statusTicker); uiHandler.postDelayed(statusTicker, 500L); return }
         syncRoleServices(); checkInitialPairingConfirmation(); renderUi(); fillChildPairing()
         pairingScanner?.takeIf { it.isAttachedToWindow }?.start()
         if (GuardEngine.isChildMode(this)) {
@@ -4260,9 +4313,16 @@ class MainActivity : Activity() {
             addView(verify)
         }
     }
+    /** [work] behind the "moving your records" screen, then [done]; a screen that is gone by then only leaves the work finished. */
+    private fun moveArchive(done: (Boolean) -> Unit = {}, work: () -> Boolean) {
+        GuardEngine.moveArchive(work) { ok -> if (!isDestroyed) { done(ok == true); if (activityVisible) syncRoleServices(); renderUi() } }
+    }
     private fun renderUi(animate: Boolean = false) {
         if (!storageReady || consentVisible || !AppConsent.hasAccepted(this)) return
+        if (!GuardEngine.archiveMoving && !expiryMoveTried && GuardEngine.expiryMovesArchive(this)) { expiryMoveTried = true; moveArchive({ if (it) expiryMoveTried = false }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext) } }
         try {
+            if(GuardEngine.archiveMoving && GuardEngine.isParentMode(this)){dismissUiDialogs();renderParentLock();return}
+            movingShown=false
             if(!parentUnlocked()){renderParentLock();return}
             if(::screenShell.isInitialized && screenShell.parent==null)setContentView(screenShell)
             renderProtectedUi(animate)
@@ -4757,9 +4817,11 @@ class MainActivity : Activity() {
                 // The 10-minute rollback at once (unpin, drop M3, retire the new room), then a new QR.
                 rootContainer.addView(actionButton(L("取消並重新配對 · Cancel and pair again", "Cancel and pair again"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
                     requireFreshParentAuth {
-                        if (!GuardEngine.expireUnconfirmedChildPairing(this, force = true)) return@requireFreshParentAuth
-                        // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
-                        parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
+                        moveArchive({ ok -> if (ok && activityVisible) {
+                            // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
+                            parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
+                        } }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext, force = true) }
+                        renderUi()
                     }
                 }.apply { tag = "cancel_pairing" })
             }
@@ -4888,12 +4950,13 @@ class MainActivity : Activity() {
                 body.addView(actionButton(L("接受 · Accept", "Accept"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
                     // The parent confirms with a fresh device authentication, as for every other sensitive parent action.
                     requireFreshParentAuth {
-                        val ok = link.accept()
+                        link.accept(inBackground = true) { ok -> if (!isDestroyed) {
                         // Owner's decision: the relay session change caused by this Accept, which the fresh authentication just
                         // approved, does not lock the parent UI (the pattern of showCompromiseRecovery). Exactly the session that
                         // completeParentPairing created is granted, never a fresh one: any later change still locks.
-                        if (ok) link.acceptedSession?.let { parentAccess.authenticated(it) }
+                        if (ok && activityVisible) link.acceptedSession?.let { parentAccess.authenticated(it) }
                         Toast.makeText(this, if (ok) L("已接受，等待子女手機確認。", "Accepted. Waiting for the child phone to confirm.") else L("未能完成配對，原有配對沒有改變。", "Could not complete the pairing; the existing pairing is unchanged."), Toast.LENGTH_LONG).show()
+                        if (activityVisible) syncRoleServices(); renderUi() } }
                         renderUi()
                     }
                 }.apply { isEnabled = ready; tag = "pairing_accept" })

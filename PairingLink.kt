@@ -100,24 +100,34 @@ internal class ParentPairingLink(
     }
 
     /** Only after the typed digits matched and the parent's fresh authentication: stores the pairing (GuardEngine.completeParentPairing). */
-    fun accept(): Boolean {
-        if (GuardEngine.newPasswordNeeded(ctx)) { cancel(); return false }
+    fun accept(inBackground: Boolean = false, done: (Boolean) -> Unit = {}): Boolean {
+        if (inBackground && GuardEngine.archiveMoving) { done(false); return false }
+        if (GuardEngine.newPasswordNeeded(ctx)) { cancel(); done(false); return false }
         val result = machine.accept(GuardEngine.parentPasswordVerifier(ctx), clock())
-        if (result == null) { if (ended) finish() else onChange(); return false }
-        val token = start!!.rendezvous.token
+        if (result == null) { if (ended) finish() else onChange(); done(false); return false }
+        storing = true
+        main.removeCallbacks(ticker); socket?.close(); socket = null
+        if (inBackground) { GuardEngine.moveArchive({ store(result) }) { done(finishAccept(it)) }; return true }
+        return finishAccept(store(result)).also(done)
+    }
+    private var storing = false
+    /** Encrypts the whole archive for the new family: long with many records, so the screen runs it off the main thread. */
+    private fun store(result: ParentPairing.Result): GuardEngine.StoredPairing? {
         val stored = try { GuardEngine.completeParentPairing(ctx, result, clock()) } catch (_: Exception) { null }
-        acceptedSession = stored?.session
-        outcome = if (stored != null) Outcome.ACCEPTED else Outcome.NOT_STORED
         if (stored == null) {
             // An interrupted change is finished at the next start: the new room goes only when this phone certainly kept its family.
             val current = try { GuardEngine.getOrCreateFamilyToken(ctx) } catch (_: Exception) { result.token }
             if (current != result.token) retireAbandoned(result.token)
         }
-        socket?.close(); socket = null
+        return stored
+    }
+    private fun finishAccept(stored: GuardEngine.StoredPairing?): Boolean {
+        val token = start!!.rendezvous.token
+        acceptedSession = stored?.session
+        outcome = if (stored != null) Outcome.ACCEPTED else Outcome.NOT_STORED
         // Stored or not, the rendezvous room has no further use: the child left it when it accepted M2, which it did before it could
         // show the digits the parent just typed, and M3 travels in the new family room.
         retire(token)
-        main.removeCallbacks(ticker)
         onChange()
         return stored != null
     }
@@ -130,7 +140,7 @@ internal class ParentPairingLink(
         if (relay == Relay.CONNECTING && (ended || now - begunAt >= CONNECT_WAIT_MS)) { relay = Relay.UNREACHABLE; machine.cancel() }
         if (ended) finish() else onChange()
     }
-    fun cancel() { if (!ended) { machine.cancel(); finish() } }
+    fun cancel() { if (!ended && !storing) { machine.cancel(); finish() } }
 
     private fun finish() {
         socket?.close(); socket = null
