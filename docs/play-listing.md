@@ -31,7 +31,7 @@ What the teen controls
 - "What my parent sees" shows the teen exactly what the parent receives.
 - "Sent log" lists what the phone has sent, by type and time: the latest 200 entries, for 30 days.
 - The teen can pause or withdraw at any time. The parent is told.
-- During a temporary unlock nothing is analysed or sent.
+- During a temporary unlock nothing is analysed and no score is sent; check-ins without content continue.
 - When the parent is told about a risky chat, the teen is told too, with a help page.
 
 Languages: English and Traditional Chinese.
