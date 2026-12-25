@@ -26,7 +26,9 @@ internal data class ScoresPageModel(
     /** The child has not answered the current policy for more than a moment: offer to send it again. */
     val offerResend: Boolean = false,
     /** The collection method of the parent's current policy. */
-    val method: String = ScoresMethod.CAPTURE
+    val method: String = ScoresMethod.CAPTURE,
+    /** When the current policy was sent. */
+    val policySentAt: Long? = null
 )
 
 /**
@@ -89,7 +91,7 @@ internal object ScoresUi {
         val attention = sorted.count { it.score != null && whole(it.score) >= NEEDS_ATTENTION_FROM }
         val review = sorted.count { it.score == null }
         fun model(page: ScoresPage, noReport: Boolean = false, also: String? = null, resend: Boolean = false) =
-            ScoresPageModel(page, sorted, attention, review, state, noReport, state != null && state.stale && page != ScoresPage.OFF, also, resend, policy?.method ?: ScoresMethod.CAPTURE)
+            ScoresPageModel(page, sorted, attention, review, state, noReport, state != null && state.stale && page != ScoresPage.OFF, also, resend, policy?.method ?: ScoresMethod.CAPTURE, policy?.sentAt)
         if (policy == null || !policy.enabled) return model(ScoresPage.OFF)
         // A report about an older policy says nothing about the current one: the child has not answered yet.
         if (state == null || state.policyId != policy.policyId) return model(ScoresPage.WAITING, noReport = true, resend = now - policy.sentAt > RESEND_AFTER_MS)
@@ -145,9 +147,9 @@ internal object ScoresUi {
     fun latestAnalysis(m: ScoresPageModel): Long? = m.rows.maxOfOrNull { it.scoredAt }
     fun latestAnalysisLine(ms: Long) = L("最近一次有新分數的分析：${day(ms)}\nLatest analysis with a new score: ${day(ms)}", "Latest analysis with a new score: ${day(ms)}")
     val OLD_ANALYSIS_HINT get() = L("已超過 $FRESH_DAYS 天沒有新的分數。在手動上載方式下，這可能只是子女最近沒有匯入新的 Instagram 資料；可以在方便時輕鬆地問一問。\nNo new scores for more than $FRESH_DAYS days. With manual upload this may simply mean your child has not imported a new Instagram file lately; you could ask lightly when it suits you.", "No new scores for more than $FRESH_DAYS days. With manual upload this may simply mean your child has not imported a new Instagram file lately; you could ask lightly when it suits you.")
-    /** Only under manual upload, where a gap most likely means no import: under capture a quiet week is normal. */
+    /** Only under manual upload, where a gap most likely means no import: under capture a quiet week is normal. Without any score yet, counted from the policy. */
     fun oldAnalysisHint(m: ScoresPageModel, now: Long = System.currentTimeMillis()): String? =
-        latestAnalysis(m)?.takeIf { m.method == ScoresMethod.UPLOAD && now - it > FRESH_DAYS * 86_400_000L }?.let { OLD_ANALYSIS_HINT }
+        (latestAnalysis(m) ?: m.policySentAt?.takeIf { m.page == ScoresPage.EMPTY })?.takeIf { m.method == ScoresMethod.UPLOAD && now - it > FRESH_DAYS * 86_400_000L }?.let { OLD_ANALYSIS_HINT }
 
     // ---------------- asking for a fresh export (manual upload; derived only from the parent's own request time and score times) ----------------
     val IMPORT_REQUEST get() = L("請子女更新 Instagram 資料 / Ask for a fresh Instagram export", "Ask for a fresh Instagram export")

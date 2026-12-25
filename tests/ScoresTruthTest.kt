@@ -75,6 +75,18 @@ class ScoresTruthTest : UploadTestBase() {
         assertEquals("the agreement stands", "accepted", RiskLocal.consentState(ctx))
     }
 
+    // ---------- the queue ----------
+    @Test fun discardingTheQueueAndRestartingLeaveNoOldScoreReportToSend() {
+        fun scoreRows() = reports().sumOf { it.getJSONArray("conversations").length() }
+        fun queueAScore() { resetChild(); activate(ScoresMethod.UPLOAD); assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(export())).result); RiskBatch.run(ctx, { FakeScorer() }, { false }); assertTrue(scoreRows() > 0) }
+        queueAScore(); GuardEngine.withdrawCollection(ctx)
+        for (table in listOf("risk_store", "risk_results", "risk_threads", "outbox")) assertEquals(table, 0, count(table))
+        // Held at the stop, dropped at the restart: the button says that old queued records are cleared.
+        queueAScore(); GuardEngine.withdrawCollection(ctx, discardPending = false); assertTrue(scoreRows() > 0)
+        GuardEngine.resumeCollection(ctx); assertEquals(0, scoreRows())
+        assertEquals("the parent still learns the current state", "accepted", reports().last().getJSONObject("state").getString("consent"))
+    }
+
     // ---------- a new pairing ----------
     @Test fun aChildThatIsPairedAgainSendsItsStateAtOnce() {
         prefs.edit().clear().commit()
@@ -152,9 +164,9 @@ class ScoresTruthTest : UploadTestBase() {
         val upload = ScoresUi.classify(ScoresModePolicy("p1", true, now - 30 * day, ScoresMethod.UPLOAD), state, emptyList(), active = true)
         assertEquals(ScoresPage.EMPTY, upload.page)
         val copy = ScoresUi.copy(upload); assertTrue(copy.title.contains("尚未分析任何 Instagram 資料")); assertTrue(copy.next.contains("請子女匯入"))
-        assertEquals("the overview says the same", copy.title, ScoresUi.overviewSummary(upload));
+        assertEquals("the overview says the same", copy.title, ScoresUi.overviewSummary(upload)); assertEquals("30 days without a score", ScoresUi.OLD_ANALYSIS_HINT, ScoresUi.oldAnalysisHint(upload, now)); assertNull(ScoresUi.oldAnalysisHint(upload.copy(policySentAt = now - 8 * day), now));
         val capture = ScoresUi.classify(ScoresModePolicy("p1", true, now - 30 * day, ScoresMethod.CAPTURE), state, emptyList(), active = true)
-        assertTrue(ScoresUi.copy(capture).title.contains("分析進行中"))
+        assertTrue(ScoresUi.copy(capture).title.contains("分析進行中")); assertNull(ScoresUi.oldAnalysisHint(capture, now))
         assertTrue(ScoresUi.UPLOAD_COVERAGE.contains("無法知道檔案是否完整"))
         val done = ScoresChildCopy.exportResult(ImportSummary(ImportResult.OK, 2, 0, 9)).second
         assertTrue(done, done.contains("delete the downloaded file")); assertTrue(ScoresChildCopy.EXPORT_GUIDE_STEPS.last().contains("delete the downloaded file"))

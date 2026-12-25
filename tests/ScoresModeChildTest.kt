@@ -676,19 +676,6 @@ class ScoresModeChildTest {
             wipe(); assertChatTextGone(); assertScoreReportKept(name)
         }
     }
-    @Test fun stoppingWithDiscardAndRestartingDeleteQueuedScoreReportsToo() {
-        reset(); activate(); capture(obs(text(1))); runBatch()
-        assertTrue(reports().any { it.getJSONArray("conversations").length() > 0 })
-        GuardEngine.withdrawCollection(ctx)
-        assertChatTextGone(); assertTrue("nothing is left to send after a restart", outbox().isEmpty())
-        // Held at the stop, dropped at the restart: the button says that old queued records are cleared.
-        reset(); activate(); capture(obs(text(1))); runBatch()
-        GuardEngine.withdrawCollection(ctx, discardPending = false)
-        assertTrue(reports().any { it.getJSONArray("conversations").length() > 0 })
-        GuardEngine.resumeCollection(ctx)
-        assertTrue(reports().none { it.getJSONArray("conversations").length() > 0 })
-        assertEquals("the parent still learns the current state", "accepted", reports().last().getJSONObject("state").getString("consent"))
-    }
     @Test fun whenTheFamilyEndsQueuedScoreReportsAreDeletedToo() {
         val ends = listOf<Pair<String, () -> Unit>>("role change" to { GuardEngine.setRole(ctx, "unconfigured") },
             "new family" to { GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString()) }, "reset" to { RiskLocal.resetFamily(ctx) })

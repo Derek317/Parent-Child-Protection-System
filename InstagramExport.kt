@@ -419,7 +419,7 @@ internal object InstagramImport {
             true } }
             if (!stillAllowed) return ImportSummary(ImportResult.NOT_ALLOWED)
             try { RiskScoringSchedule.sync(app) } catch (_: RuntimeException) {}
-            // Chats, but none with recent messages: the file is too old, not empty (bug-review B-2).
+            // Chats, but none with recent messages: the file is too old, not empty.
             if (conversations + unclear.size == 0 && (parsed.conversations.any { it.old } || parsed.unclear.isNotEmpty())) return ImportSummary(ImportResult.TOO_OLD, 0, parsed.groups, stored)
             if (conversations + unclear.size > 0) try { RiskScoringSchedule.afterImport(app) } catch (_: RuntimeException) {}
             ImportSummary(ImportResult.OK, conversations, parsed.groups, stored, unclear.size)
