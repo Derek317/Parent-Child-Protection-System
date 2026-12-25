@@ -5524,14 +5524,15 @@ class MainActivity : Activity() {
 
     private fun renderScoresSwitch(t: ThemeColors) {
         rootContainer.addView(Space(this), LinearLayout.LayoutParams(1, dp(18)))
-        val (policy, state, rows) = try {
+        val policy = GuardEngine.scoresModePolicy(this)   // outside the try: a failed read must not show a mode that is on as Off
+        val (state, rows) = try {
             val scope = GuardEngine.getChannelTopic(this)
-            FamilyEvidence(this).use { Triple(GuardEngine.scoresModePolicy(this), it.scoresModeState(scope), it.riskScores(scope)) }
-        } catch (_: Exception) { Triple(null, null, emptyList()) }
+            FamilyEvidence(this).use { Pair(it.scoresModeState(scope), it.riskScores(scope)) }
+        } catch (_: Exception) { Pair(null, null) }
         val on = policy?.enabled == true
         val can = ScoresUi.canEnable(state)
         val usable = on || can
-        val status = if (on) ScoresUi.switchStatus(policy, state, rows) else if (can) L("未開啟 · 子女手機的模型檔已核對，可以開啟", "Off · the child phone's model file has been checked and can be turned on") else L("未開啟 · 暫時不能開啟", "Off · cannot be turned on for now")
+        val status = if (on) rows?.let { ScoresUi.switchStatus(policy, state, it) } ?: L("已開啟 · 暫時未能讀取分數", "On · the scores cannot be read for now") else if (can) L("未開啟 · 子女手機的模型檔已核對，可以開啟", "Off · the child phone's model file has been checked and can be turned on") else L("未開啟 · 暫時不能開啟", "Off · cannot be turned on for now")
         val why = if (!on && !can) ScoresUi.enableBlockedWhy(state) else ""
         val line = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(74); setPadding(dp(14), dp(14), dp(14), dp(14)); tag = "scores_mode_switch"

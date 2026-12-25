@@ -772,7 +772,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 val key=c.getString(0);val result=JSONObject(open(scope,"risk_scores",key,"result",c.getString(2)))
                 add(RiskScoreRow(open(scope,"risk_scores",key,"label",c.getString(1)),if(result.isNull("score"))null else result.getDouble("score"),
                     if(result.isNull("review_reason"))null else result.getString("review_reason"),c.getLong(3),
-                    if(c.isNull(4))emptySet() else JSONArray(open(scope,"risk_scores",key,"tags",c.getString(4))).let{t->(0 until t.length()).map{t.getString(it)}.toSet()}))
+                    // Older versions left the labels sealed for the previous family at a key change: that row then has no labels. Label and result stay strict.
+                    if(c.isNull(4))emptySet() else try{JSONArray(open(scope,"risk_scores",key,"tags",c.getString(4))).let{t->(0 until t.length()).map{t.getString(it)}.toSet()}}catch(_:Exception){emptySet()}))
             }
         }
     }
@@ -951,7 +952,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 val key=c.string("label_index")
                 val label=open(old,"risk_scores",key,"label",c.string("label"))
                 val result=open(old,"risk_scores",key,"result",c.string("result"))
-                protectScore(new,label,result).apply{put("scope",new)}
+                val tags=if(c.isNull(c.getColumnIndexOrThrow("tags")))null else try{open(old,"risk_scores",key,"tags",c.string("tags"))}catch(_:Exception){null}
+                protectScore(new,label,result).apply{put("scope",new)
+                    if(tags==null)putNull("tags") else put("tags",seal(new,"risk_scores",getAsString("label_index"),"tags",tags))}
             }
             transformRows(db,"risk_tombstones",old) { c ->
                 val key=c.string("label_index")
