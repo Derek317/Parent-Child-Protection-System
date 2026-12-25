@@ -3903,22 +3903,29 @@ class MainActivity : Activity() {
     }
     private fun handleSharedFile(incoming: Intent) {
         setIntent(Intent(Intent.ACTION_MAIN))
-        @Suppress("DEPRECATION") val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        // Another app fills this extra: anything but a readable Uri is ignored.
+        @Suppress("DEPRECATION") val uri = try { incoming.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? Uri } catch (_: RuntimeException) { null } ?: return
         if (uri.scheme != "content") return
         if (!InstagramImport.allowed(this)) {
             Toast.makeText(this, L("只有子女手機選擇「手動上載」後，才能匯入檔案。 · Files can only be imported on the child phone after it chose manual upload.", "Files can only be imported on the child phone after it chose manual upload."), Toast.LENGTH_LONG).show()
             return
         }
         val t = currentTheme()
-        showSheet(L("匯入這個檔案？ · Import this file?", "Import this file?")) { dialog ->
-            addView(label(sharedFileName(uri), 14f, t.textPrimary, bottomPad = 12))
-            addView(actionButton(L("匯入 · Import", "Import"), t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
+        // The other app answers when it likes, so it is asked off the screen's thread; the sheet works without an answer.
+        val query = android.os.CancellationSignal()
+        showTrackedSheet(L("匯入這個檔案？ · Import this file?", "Import this file?"), query::cancel) { dialog ->
+            val name = label(SHARED_FILE, 14f, t.textPrimary, bottomPad = 12).apply { tag = "share_import_name"; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+            addView(name)
+            thread(name = "Shared file name") { sharedFileName(uri, query)?.let { uiHandler.post { if (dialog.isShowing) name.text = "$SHARED_FILE\n$it" } } }
+            addView(actionButton(L("匯入 · Import", "Import"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
             addView(actionButton(L("取消 · Cancel", "Cancel"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "share_import_cancel" })
         }
     }
-    private fun sharedFileName(uri: Uri): String = try {
-        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-    } catch (_: Exception) { null } ?: uri.lastPathSegment.orEmpty()
+    private val SHARED_FILE get() = L("另一個 App 分享的檔案 · A file shared by another app", "A file shared by another app")
+    /** The other app's own words: one short line, so that they cannot pass for a message from Convoy. */
+    private fun sharedFileName(uri: Uri, signal: android.os.CancellationSignal): String? = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null, signal)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (_: Exception) { null }?.take(1_000)?.replace(Regex("[\\p{C}\\p{Z}\\s]+"), " ")?.trim()?.let { cutText(it, 100) }?.takeIf { it.isNotEmpty() }
     /** Design 2.8: an invitation link or text never pairs this phone; the person is told to use the QR code instead. */
     private fun showInviteRefused() {
         val t = currentTheme()
@@ -5458,10 +5465,14 @@ class MainActivity : Activity() {
     }
     /** Manual upload only, after the child agreed: the import action, a note while it runs, and what the last one did (nothing stored on any failure). */
     private fun renderExportImport(card: LinearLayout, t: ThemeColors) {
-        if (InstagramImport.running) { card.addView(label(ScoresChildCopy.EXPORT_RUNNING, 14f, t.textPrimary, true, bottomPad = 8).apply { tag = "scores_export_running" }); return }
+        if (InstagramImport.running) {
+            card.addView(label(ScoresChildCopy.EXPORT_RUNNING, 14f, t.textPrimary, true, bottomPad = 8).apply { tag = "scores_export_running" })
+            card.addView(actionButton(ScoresChildCopy.EXPORT_CANCEL, t.btnSecondaryBg, t.btnSecondaryText) { InstagramImport.cancel(); renderUi() }.apply { tag = "scores_export_cancel" })
+            return
+        }
         InstagramImport.last?.let { r ->
             val (title, body) = ScoresChildCopy.exportResult(r)
-            val good = r.result == ImportResult.OK && r.conversations > 0
+            val good = r.result == ImportResult.OK && r.conversations + r.unclear > 0
             card.addView(iconLine(if (good) "check-circle" else "shield-warning", if (good) t.accentSeafoam else t.warmCoral, title, t, 15f, "scores_export_result"))
             card.addView(label(body, 13f, t.textSecondary, bottomPad = 6))
             card.addView(actionButton(ScoresChildCopy.OK_DISMISS, t.btnSecondaryBg, t.btnSecondaryText) { InstagramImport.dismiss(); renderUi() }.apply { tag = "scores_export_dismiss" })

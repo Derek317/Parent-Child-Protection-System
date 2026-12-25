@@ -88,6 +88,10 @@ internal object RiskFit {
     }
 }
 
+/** At most [max] UTF-16 units of [text], never ending in half a character. */
+internal fun cutText(text: String, max: Int): String =
+    if (text.length <= max) text else text.take(if (max > 0 && text[max - 1].isHighSurrogate()) max - 1 else max)
+
 internal data class RiskWindowScore(val alert: Double, val flagged: Boolean, val answer: String, val reportScore: Double?)
 
 internal object RiskScoring {

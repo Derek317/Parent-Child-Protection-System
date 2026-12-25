@@ -635,12 +635,14 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         for(table in listOf("risk_threads","risk_authors"))db.delete(table,"scope=? AND thread_index=?",arrayOf(scope,from))
     }
     /**
-     * Child, import (caller's transaction): [threadKey] got messages from an overlapping import, so its next score replaces its
-     * earlier results if it is not lower than them (see [saveRiskResult]). Until then the earlier score stands. The mark is a negative
-     * scored_seq (no schema change): -1 here, so the thread is due (it is anyway, it has new messages); due-ness reads its absolute value.
+     * Child, import (caller's transaction): a chat whose two people the file does not tell apart. No text is kept and nothing is
+     * scored; the parent gets a "needs review" row under [label], dated by its newest message [at], so a repeated import adds nothing.
      */
-    fun rescoreRiskThread(scope:String,threadKey:String) {
-        writableDatabase.execSQL("UPDATE risk_threads SET scored_seq=-1 WHERE scope=? AND thread_index=?",arrayOf(scope,index(scope,"conversation",threadKey)))
+    fun noteRiskUnclear(scope:String,threadKey:String,label:String,at:Long) {
+        val db=writableDatabase;val thread=index(scope,"conversation",threadKey)
+        if(db.rawQuery("SELECT 1 FROM risk_results WHERE scope=? AND thread_index=? AND scored_at>=?",arrayOf(scope,thread,at.toString())).use{it.moveToFirst()})return
+        db.insertOrThrow("risk_results",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("reason","insufficient_context");put("scored_at",at)})
+        db.insertWithOnConflict("risk_threads",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("label",seal(scope,"risk_threads",thread,"label",label))},SQLiteDatabase.CONFLICT_IGNORE)
     }
     /** Child: marks a thread set aside as a group chat (or refreshes the marker); keeps no text. */
     fun noteRiskUnknown(scope:String,threadKey:String,now:Long) {

@@ -26,7 +26,7 @@ class ImportRequestChildTest : UploadTestBase() {
     @Before fun pinParent() {
         authority = FamilySecurity.newSigningIdentity()
         prefs.edit().putString("parent_command_public_key", authority.publicKey).commit()
-        InstagramImport.dismiss(); InstagramImport.running = false
+        InstagramImport.cancel(); InstagramImport.dismiss()
     }
     @After fun clearAfter() { InstagramImport.dismiss() }
 
@@ -164,7 +164,7 @@ class ImportRequestChildTest : UploadTestBase() {
         RiskLocal.wipeData(ctx); assertFalse(kept())
         assertEquals(RelayConsumption.CONSUMED, deliver(command())); assertTrue(shown())
         val at2 = RiskLocal.importRequestAt(ctx)
-        assertEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream(export()), "message_1.json").result); manager.cancelAll()
+        assertEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream(export())).result); manager.cancelAll()
         assertFalse(shown()); assertEquals("the time stays after an import", at2, RiskLocal.importRequestAt(ctx))
         assertEquals(RelayConsumption.CONSUMED, deliver(command()))
         assertFalse("no card after an import", shown()); assertNull("no notification after an import", notice()); assertEquals(at2, RiskLocal.importRequestAt(ctx))
@@ -178,9 +178,9 @@ class ImportRequestChildTest : UploadTestBase() {
         assertTrue(RiskLocal.receiveImportRequest(ctx)); RiskLocal.wipeData(ctx); assertFalse("wipe", kept()); assertFalse("wipe", shown())
         assertTrue(RiskLocal.receiveImportRequest(ctx))
         assertEquals(ImportResult.TOO_OLD, InstagramImport.run(ctx, java.io.ByteArrayInputStream(
-            String(export()).replace(Regex("\"timestamp_ms\":\\d+"), "\"timestamp_ms\":${System.currentTimeMillis() - 20 * 24 * hour}").toByteArray()), "message_1.json").result)
+            String(export()).replace(Regex("\"timestamp_ms\":\\d+"), "\"timestamp_ms\":${System.currentTimeMillis() - 20 * 24 * hour}").toByteArray())).result)
         assertTrue("an import that stored nothing does not close it", shown())
-        assertEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream(export()), "message_1.json").result)
+        assertEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream(export())).result)
         assertFalse("import closes the card", shown()); assertTrue("import keeps the time", kept())
         RiskLocal.wipeData(ctx); assertFalse("wipe after import", kept())
         assertTrue(RiskLocal.receiveImportRequest(ctx)); RiskLocal.dismissImportRequest(ctx)

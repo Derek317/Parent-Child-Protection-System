@@ -17,7 +17,7 @@ import org.robolectric.shadows.ShadowToast
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class CollectionGuideTest : UploadTestBase() {
-    @Before fun clearImport() { InstagramImport.dismiss(); InstagramImport.running = false }
+    @Before fun clearImport() { InstagramImport.cancel(); InstagramImport.dismiss() }
     @After fun clearAfter() { InstagramImport.dismiss(); shadowOf(ctx).checkActivities(false) }
 
     private fun launch(): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java).setup().also { UiSupport.nav(it.get(), "overview") }
@@ -91,7 +91,7 @@ class CollectionGuideTest : UploadTestBase() {
             assertEquals(ScoresChildCopy.DOWNLOADS_URI, sent.getParcelableExtra<android.net.Uri>(android.provider.DocumentsContract.EXTRA_INITIAL_URI))
         } finally { c.pause().stop().destroy() }
         // The type filter is a convenience: a file that is not an Instagram export is refused by its content, whatever its name.
-        assertNotEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream("not an export".toByteArray()), "message_1.json").result)
+        assertNotEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream("not an export".toByteArray())).result)
         assertEquals(0, count("risk_store"))
     }
     @Test fun theOptionalCloudExportOpensOnlyAfterTheNoticeIsConfirmed() {
@@ -127,7 +127,7 @@ class CollectionGuideTest : UploadTestBase() {
             .put("messages", org.json.JSONArray().put(org.json.JSONObject().put("sender_name", "Bea Friend").put("timestamp_ms", at).put("content", "invented test words")))
             .toString().toByteArray()
     }
-    private fun import(bytes: ByteArray) = InstagramImport.run(ctx, java.io.ByteArrayInputStream(bytes), "message_1.json")
+    private fun import(bytes: ByteArray) = InstagramImport.run(ctx, java.io.ByteArrayInputStream(bytes))
 
     @Test fun aSuccessfulImportSchedulesAOneShotRunThatNeedsChargingButNotIdle() {
         activate(ScoresMethod.UPLOAD)
