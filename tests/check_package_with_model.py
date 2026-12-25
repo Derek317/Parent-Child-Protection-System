@@ -393,7 +393,7 @@ class Hardening(Dirs):
         apk = self.dir / 'in.apk'; fake_apk(apk)
         from unittest import mock
         err = io.StringIO()
-        with mock.patch.dict(os.environ, {'IG_GUARD_KEYSTORE_PASSWORD': 'pw'}), mock.patch('sys.stderr', err):
+        with mock.patch.dict(os.environ, {'IG_GUARD_KEYSTORE_PASSWORD': 'pw', 'IG_GUARD_KEY_PASSWORD': 'pw'}), mock.patch('sys.stderr', err):
             code = pkg.main(['--apk', str(apk), '--model', str(self.model), '--out', str(out), '--keystore', str(ks), '--build-tools', str(tools), *extra])
         return code, err.getvalue()
 
