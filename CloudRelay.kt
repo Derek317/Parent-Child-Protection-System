@@ -332,8 +332,8 @@ object CloudRelay {
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
                 val eligible=route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
-                    // Another part of the app holds the store for a moment: ask again shortly instead of dropping the connection.
-                    catch(error:Exception){if(error is android.database.sqlite.SQLiteDatabaseLockedException && lockedTries++<2){flush?.cancel(false);flush=executor.schedule({sendNext()},1,TimeUnit.SECONDS);return}
+                    // Another part of the app holds the store for some seconds: ask again each second instead of dropping the connection. Opening may fail without any wait.
+                    catch(error:Exception){if(error is android.database.sqlite.SQLiteDatabaseLockedException && lockedTries++<10){flush?.cancel(false);flush=executor.schedule({sendNext()},1,TimeUnit.SECONDS);return}
                         fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
                 lockedTries=0
                 if(!eligible) {

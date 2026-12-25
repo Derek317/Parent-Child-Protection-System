@@ -146,13 +146,14 @@ class RelayConnectionTest {
         online(); Thread.sleep(600); assertEquals(1, room.published.size)
     }
 
+    @Config(sdk = [34]) // on 28 SQLite waits longer than this lock
     @Test fun aStoreThatIsLockedForSecondsDoesNotDropTheConnection() {
         child(); val room = startRelay(); val wire = queued("alert")
         CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }; Thread.sleep(500)
         GuardEngine.cancelOutboxRetryWake(); synchronized(relay) { room.published.clear() }
         val held = CountDownLatch(1); val path = ctx.getDatabasePath("family_evidence.db").path
-        // One thread takes and releases the lock: a transaction belongs to its thread.
-        val release = Thread { SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { it.beginTransaction(); held.countDown(); Thread.sleep(4_000); it.endTransaction() } }.apply { start() }
+        // Longer than SQLite's own wait of about 7 s. One thread takes and releases the lock: a transaction belongs to its thread.
+        val release = Thread { SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { it.beginTransaction(); held.countDown(); Thread.sleep(9_000); it.endTransaction() } }.apply { start() }
         assertTrue(held.await(5, TimeUnit.SECONDS))
         val result = CloudRelay.publishBlocking(ctx, token, "alert:0", wire, "urgent"); release.join()
         assertTrue(result.message, result.accepted); assertEquals("one connection", 1, relay.server.requestCount)
