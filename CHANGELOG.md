@@ -7,6 +7,12 @@
 - A wrong-password lockout now starts again in full (10 minutes) after a reboot. The 6.0.4 known limit, that lockout time in the last minutes before a reboot is not counted, no longer applies.
 - Importing an Instagram export accepts only `content://` files.
 - The Google Play edition has its own privacy policy, [convoy-play-privacy-policy.md](docs/convoy-play-privacy-policy.md), and the Play listing points to it. The phone model is added to the Data safety table.
+- **Child phones without Convoy's notification permission:** Convoy still works only while its monitoring notice can show. A child phone on Android 13 or later is now asked for that permission right after pairing, and once when Convoy is opened after an update. Until it is allowed, the child overview says that Convoy is paused, the "protection is on" message is not sent, and the parent gets one alert and a warning on the overview.
+- **Two-way capture and scores-only mode:** a two-way confirmation given during scores-only mode ends with that mode, and the child is asked to confirm again with the normal notice. Confirmations made before this version do not record which notice was shown, so after a later switch-off some families have to confirm once more.
+- **Pairing again:** if scores-only mode or manual upload was agreed, the child is told that it ended with the new pairing, and after manual upload capture stays off until the child agrees. The parent phone sends its current setting to a newly paired child at once.
+- **Phone date:** sending continues normally after the phone's date is corrected.
+- **Keywords and risk labels** are matched the same way in Chinese, English and mixed-language messages.
+- **Sending:** a short database error no longer ends sending; it is tried again after about 30 seconds. Several parts of the app can open the record database at the same time. `RelayOutboxTest > concurrentFirstOpenCannotRaceDatabaseCreation`, listed in earlier notes as failing only on one Windows PC, showed this fault and now passes there.
 
 ## 6.1-hotfix.2 — documented 30 November 2026 (Hong Kong)
 
