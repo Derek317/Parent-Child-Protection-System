@@ -1190,7 +1190,8 @@ class ScoresModeChildTest {
         assertTrue(RiskLocal.accept(ctx))
         assertNoPrivateText()
         val alerts = outbox().filter { it.optString("type") == "alert" && !it.optBoolean("relay_control") }
-        assertTrue("the tamper alert and the heartbeat (a tamper alert while a listener that should run is off) survive", alerts.count { it.getString("reason") in setOf("tamper_attempt", "heartbeat_ok") } >= 2)
+        val heartbeat = if (BuildConfig.CAPTURE_SERVICES) "tamper_attempt" else "heartbeat_ok"   // with capture, the listener is off here
+        assertTrue("the tamper alert and the heartbeat survive", alerts.map { it.getString("reason") }.containsAll(listOf("tamper_attempt", heartbeat)) && alerts.count { it.getString("reason") in setOf("tamper_attempt", heartbeat) } >= 2)
         assertTrue(outbox().none { it.optString("type") == "captured_message" })
         assertTrue(alerts.none { it.getString("reason") == "sexual_or_grooming_content" || it.getString("reason") == "stranger_message" })
     }
