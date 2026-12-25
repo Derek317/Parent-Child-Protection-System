@@ -43,7 +43,7 @@ internal object QrPairing {
      * machine with [identity]. Returns the stored result. One app context per test, so the parent is the bare machine here.
      */
     fun pairChild(ctx: Context, identity: FamilySecurity.SigningIdentity = FamilySecurity.newSigningIdentity(),
-                  verifier: String = FamilySecurity.passwordVerifier(PASSWORD), password: String? = null, now: Long = System.currentTimeMillis()): ChildPairing.Result {
+                  verifier: String = FamilySecurity.passwordVerifier(PASSWORD), password: String? = null, now: Long = System.currentTimeMillis(), resumeAgreed: Boolean = false): ChildPairing.Result {
         val parent = bareParent(identity)
         val start = parent.start(identity.publicKey, now)
         val rooms = FakeRooms()
@@ -58,7 +58,7 @@ internal object QrPairing {
         val done = parent.accept(verifier, now + 3_000)!!
         rooms.rooms[1].deliver(done.complete)
         val r = result!!
-        assertTrue(GuardEngine.completeChildPairing(ctx, r, password))
+        assertTrue(GuardEngine.completeChildPairing(ctx, r, password, resumeAgreed = resumeAgreed))
         return r
     }
 }

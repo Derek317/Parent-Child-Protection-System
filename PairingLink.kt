@@ -108,7 +108,11 @@ internal class ParentPairingLink(
         val stored = try { GuardEngine.completeParentPairing(ctx, result, clock()) } catch (_: Exception) { null }
         acceptedSession = stored?.session
         outcome = if (stored != null) Outcome.ACCEPTED else Outcome.NOT_STORED
-        if (stored == null && GuardEngine.getOrCreateFamilyToken(ctx) != result.token) retireAbandoned(result.token)
+        if (stored == null) {
+            // An interrupted change is finished at the next start: the new room goes only when this phone certainly kept its family.
+            val current = try { GuardEngine.getOrCreateFamilyToken(ctx) } catch (_: Exception) { result.token }
+            if (current != result.token) retireAbandoned(result.token)
+        }
         socket?.close(); socket = null
         // Stored or not, the rendezvous room has no further use: the child left it when it accepted M2, which it did before it could
         // show the digits the parent just typed, and M3 travels in the new family room.

@@ -484,6 +484,17 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     }
     fun otherArchiveCount(scope: String): Int = readableDatabase.rawQuery(
         "SELECT (SELECT COUNT(*) FROM evidence WHERE scope<>?)+(SELECT COUNT(DISTINCT scope||':'||id) FROM fragments WHERE scope<>?)+(SELECT COUNT(*) FROM risk_store WHERE scope<>?)+(SELECT COUNT(*) FROM risk_scores WHERE scope<>?)",arrayOf(scope,scope,scope,scope)).use{it.moveToFirst();it.getInt(0)}
+    /** The parent's own choice when leaving: every family record on this phone, what still waits to be sent, and the names kept with cleared scores.
+     *  The "already seen" ids stay: they hold no content and stop old records from being taken again. */
+    fun deleteEverything() {
+        val db=writableDatabase;db.beginTransaction()
+        try {
+            deleteOtherArchives("")
+            for(table in listOf("outbox","sent_log","risk_tombstones"))db.delete(table,null,null)
+            db.setTransactionSuccessful()
+        }
+        finally { db.endTransaction() }
+    }
     fun deleteOtherArchives(scope: String) {
         val db=writableDatabase;db.beginTransaction()
         try {

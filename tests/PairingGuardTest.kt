@@ -66,7 +66,7 @@ class PairingGuardTest {
         val publicKey=GuardEngine.relayPublicKey(ctx)
         assertFalse(GuardEngine.applyPairing(ctx,foreignInvite()))
         assertEquals("parent",GuardEngine.getRole(ctx));assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))
-        assertEquals("ParentPrivate928!",prefs.getString("parent_master_password",null))
+        assertTrue(GuardEngine.verifyParentPassword(ctx,"ParentPrivate928!"))
         assertEquals(publicKey,GuardEngine.relayPublicKey(ctx))
     }
     @Test fun pairingLinkOnParentPhoneShowsPlainMessageAndNoConfirmation() {
@@ -79,7 +79,7 @@ class PairingGuardTest {
             val sheet=ShadowDialog.getLatestDialog()
             assertTrue(sheet==null || all(sheet.window!!.decorView).filterIsInstance<Button>().none{it.text.toString().contains("確認配對")})
             assertEquals("parent",GuardEngine.getRole(ctx));assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))
-            assertEquals("ParentPrivate928!",prefs.getString("parent_master_password",null))
+            assertTrue(GuardEngine.verifyParentPassword(ctx,"ParentPrivate928!"))
         } finally {c.pause().stop().destroy()}
     }
     @Test fun unconfiguredPhoneStillHoldingParentSecretsDoesNotSilentlyDeleteThem() {
@@ -87,7 +87,7 @@ class PairingGuardTest {
         val publicKey=GuardEngine.relayPublicKey(ctx)
         GuardEngine.setRole(ctx,"unconfigured")
         assertFalse(GuardEngine.applyPairing(ctx,foreignInvite()))
-        assertEquals("ParentPrivate928!",prefs.getString("parent_master_password",null))
+        assertTrue(GuardEngine.verifyParentPassword(ctx,"ParentPrivate928!"))
         assertEquals(publicKey,prefs.getString("parent_signing_public",null))
     }
     @Test fun cleanUnconfiguredPhoneCanStillPair() {

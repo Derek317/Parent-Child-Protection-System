@@ -157,12 +157,19 @@ class ChildRecordGateTest {
         assertEquals(2, notices()); assertEquals(0L, lastSeen())
     }
 
-    @Test fun a52PairingKeepsWorkingNotVerifiedUntilAQrPairingThenUnsignedIsRefused() {
+    @Test fun aPairingFromBeforeQrPairingHasEndedAndAQrPairingReplacesIt() {
         prefs.edit().remove("pinned_child_key").commit()
         assertEquals(GuardEngine.ChildTrust.NO_CHILD, GuardEngine.childTrust(ctx))
-        assertEquals(RelayConsumption.CONSUMED, deliver(heartbeat()))
-        assertTrue("an unverified heartbeat still counts for the warning", lastSeen() > 0)
+        val before = System.currentTimeMillis() - 60_000
+        prefs.edit().putLong("parent_last_child_hb_ms", before).commit()
         assertEquals(GuardEngine.ChildTrust.NOT_VERIFIED, GuardEngine.childTrust(ctx))
+        val told = mutableListOf<JSONObject>()
+        for (i in 1..3) assertEquals("an unsigned record is not taken", RelayConsumption.REJECTED, deliver(heartbeat()) { told += it })
+        assertEquals("and is no sign of life", before, lastSeen())
+        assertEquals("said once a day, without content", listOf(GuardEngine.ENDED_PAIRING_TEXT), told.map { it.getString("text") })
+        assertTrue(told.single().getString("text").contains("更新 Convoy") && told.single().getString("text").contains("QR"))
+        prefs.edit().putLong("ended_pairing_notice_ms", System.currentTimeMillis() - 25 * 60 * 60_000L).commit()
+        deliver(heartbeat()) { told += it }; assertEquals(2, told.size)
         // A signed record without a pinned key is dropped quietly.
         assertEquals(RelayConsumption.REJECTED, deliver(signed(heartbeat())))
         // Pair again through the QR flow (parent engine, bare child machine).
@@ -279,25 +286,10 @@ class ChildRecordGateTest {
         assertFalse(prefs.contains("child_self_handle")); assertFalse(prefs.contains("child_self_handle_ts_ms"))
     }
 
-    @Test fun aPre60PairingIsRefusedFromAprilFirst2027() {
+    @Test fun anUnsignedControlRecordIsNotTakenWithoutAPinnedKey() {
         prefs.edit().remove("pinned_child_key").commit()
-        val sync = { JSONObject().put("type", "sync_child_handle").put("child_self_handle", "h").put("ts_ms", System.currentTimeMillis()).put("time", "x") }
-        try {
-            GuardEngine.wallClock = { GuardEngine.LEGACY_PAIRING_END_MS - 1 }
-            assertEquals(RelayConsumption.CONSUMED, deliver(legacyControl(sync())))
-            GuardEngine.wallClock = { GuardEngine.LEGACY_PAIRING_END_MS }
-            assertEquals(RelayConsumption.REJECTED, deliver(legacyControl(sync())))
-        } finally { GuardEngine.wallClock = { System.currentTimeMillis() } }
-    }
-
-    /** A 5.2 pairing (no pinned key) sends an unsigned handle sync with ts_ms: the same rule applies to it. */
-    @Test fun aLegacyHandleSyncFollowsTheSameOrder() {
-        prefs.edit().remove("pinned_child_key").commit()
-        val now = System.currentTimeMillis()
-        assertEquals(RelayConsumption.CONSUMED, deliver(legacyControl(JSONObject().put("type", "sync_child_handle").put("child_self_handle", "newer").put("ts_ms", now).put("time", "x"))))
-        assertEquals("newer", GuardEngine.getChildSelfHandle(ctx))
-        assertEquals(RelayConsumption.CONSUMED, deliver(legacyControl(JSONObject().put("type", "sync_child_handle").put("child_self_handle", "older").put("ts_ms", now - 60_000).put("time", "x"))))
-        assertEquals("newer", GuardEngine.getChildSelfHandle(ctx))
+        assertEquals(RelayConsumption.REJECTED, deliver(legacyControl(JSONObject().put("type", "sync_child_handle").put("child_self_handle", "h").put("ts_ms", System.currentTimeMillis()).put("time", "x"))))
+        assertEquals("", GuardEngine.getChildSelfHandle(ctx))
     }
 
     private fun relayTakesEverythingQueued() { for (frame in FamilyEvidence(ctx).use { it.due(scope, Long.MAX_VALUE, "parent") }) GuardEngine.recordRelayAcceptance(ctx, scope, frame) }
@@ -332,8 +324,7 @@ class ChildRecordGateTest {
     }
 
     @Test fun aRemoteResetOfA52PairingChangesNothingOnTheParent() {
-        prefs.edit().remove("pinned_child_key").commit()
-        assertEquals(RelayConsumption.CONSUMED, deliver(heartbeat()))
+        prefs.edit().remove("pinned_child_key").putLong("parent_last_child_hb_ms", System.currentTimeMillis()).commit()
         GuardEngine.rotateKeyAndNotifyChild(ctx, true); relayTakesEverythingQueued()
         assertFalse(GuardEngine.childRemotelyReset(ctx)); assertEquals(GuardEngine.ChildTrust.NOT_VERIFIED, GuardEngine.childTrust(ctx))
     }

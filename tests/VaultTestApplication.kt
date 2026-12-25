@@ -24,7 +24,7 @@ class VaultTestApplication : Application() {
         java.util.Locale.setDefault(java.util.Locale("zh", "HK"))
         // A leftover animation makes Robolectric's looper draw frames for ever in a later test's setup(); the app skips its animations when they are off.
         android.animation.ValueAnimator::class.java.getMethod("setDurationScale", Float::class.javaPrimitiveType).invoke(null, 0f)
-        TestKeyStore.failReads = false
+        TestKeyStore.failReads = false; TestKeyStore.failDeletes = false
         TestKeyStore.failEcGeneration = false
         TestKeyStore.failEcImport = false
         Security.removeProvider("AndroidKeyStore")
@@ -51,6 +51,7 @@ class TestKeyStore : KeyStoreSpi() {
         val privateKeys = ConcurrentHashMap<String, PrivateKey>()
         val certificates = ConcurrentHashMap<String, Certificate>()
         var failReads = false
+        var failDeletes = false
         var failEcGeneration = false
         var failEcImport = false
         var failEcSigning = false
@@ -64,7 +65,7 @@ class TestKeyStore : KeyStoreSpi() {
     override fun engineStore(stream: OutputStream?, password: CharArray?) = throw UnsupportedOperationException()
     override fun engineGetKey(alias: String, password: CharArray?): Key? = privateKeys[alias] ?: keys[alias]
     override fun engineContainsAlias(alias: String): Boolean = keys.containsKey(alias) || privateKeys.containsKey(alias)
-    override fun engineDeleteEntry(alias: String) { keys.remove(alias); privateKeys.remove(alias); certificates.remove(alias) }
+    override fun engineDeleteEntry(alias: String) { if (failDeletes) throw java.security.KeyStoreException("Synthetic refused deletion"); keys.remove(alias); privateKeys.remove(alias); certificates.remove(alias) }
     override fun engineAliases(): java.util.Enumeration<String> = Collections.enumeration(keys.keys + privateKeys.keys)
     override fun engineSize(): Int = keys.size + privateKeys.size
     override fun engineIsKeyEntry(alias: String): Boolean = engineContainsAlias(alias)

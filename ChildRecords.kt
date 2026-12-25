@@ -36,8 +36,6 @@ object ChildRecords {
         /** [record] is what the existing branches read as `inner`. [newControlState] is the state to persist for this child, or
          * null when this type keeps no state here (keep the previous string). */
         data class Verified(val record: JSONObject, val type: String, val id: String, val timeMs: Long, val newControlState: String?) : GateResult()
-        /** No pinned key and no child_signed: a pairing from before signed records. Process as today; show the child "not verified". */
-        data class Legacy(val frame: JSONObject) : GateResult()
         /** Refuse; raise the content-free notice if [tamperNoticeDue]. Never a sign of life. */
         data class Tamper(val kind: TamperKind) : GateResult()
         /** Genuine signature, record outside the rules (or unverifiable without a pinned key): drop and count locally, no notice. */
@@ -70,8 +68,8 @@ object ChildRecords {
      * Throws IllegalStateException if a pinned key or the parent key is not a P-256 key text: a local fault, never the child's.
      */
     fun gate(frame: JSONObject, pinnedChildKey: String?, parentPublicKey: String, now: Long, controlState: String?): GateResult {
-        if (pinnedChildKey == null) return if (frame.has("child_signed")) GateResult.QuietDrop(DropReason.NO_PINNED_KEY) else GateResult.Legacy(frame)
-        // A pinned key never falls back to the unsigned 5.2 format: that would be a downgrade.
+        if (pinnedChildKey == null) return GateResult.QuietDrop(DropReason.NO_PINNED_KEY)
+        // Never a fallback to the unsigned format of before QR pairing: that would be a downgrade.
         if (frame.opt("child_signed") !is String || frame.opt("child_sig") !is String) return GateResult.Tamper(TamperKind.UNSIGNED)
         val child = when (val r = FamilySecurity.checkChildRecord(frame, pinnedChildKey, parentPublicKey, now)) {
             FamilySecurity.ChildRecordResult.InvalidKey -> throw IllegalStateException("Pinned child key or parent key is not a P-256 key")

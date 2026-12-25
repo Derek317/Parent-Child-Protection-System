@@ -229,7 +229,7 @@ class QrPairingUiTest {
         try {
             call(a, "navigateTo", "child_setup"); call(a, "showChildPairingSheet"); val dialog = sheet(a)
             // A refused QR makes startChildPairing's link without a key or a relay room: it gives us the production result handler.
-            call(a, "startChildPairing", "not-a-qr")
+            call(a, "startChildPairing", "not-a-qr", false)
             val onResult = ChildPairingLink::class.java.getDeclaredField("onResult").apply { isAccessible = true }.get(field(a, "childPairing").get(a)) as (ChildPairing.Result) -> Unit
             val parent = FamilySecurity.newSigningIdentity(); val bare = QrPairing.bareParent(parent)
             val start = bare.start(parent.publicKey, System.currentTimeMillis())
@@ -391,7 +391,7 @@ class QrPairingUiTest {
                 call(a, "navigateTo", "overview")
                 val shell = field(a, "screenShell").get(a) as View
                 assertNotNull(shell.findViewWithTag<View>("child_not_verified"))
-                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對以核實") })
+                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對 · Pair again") })
                 shell.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY)); shell.layout(0, 0, 390, 844)
                 val bitmap = Bitmap.createBitmap(390, 844, Bitmap.Config.ARGB_8888); shell.draw(Canvas(bitmap))
                 File("build/test-screenshots/qr-parent-banner-not-verified-${suffix(bright)}.png").apply { parentFile?.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

@@ -184,17 +184,10 @@ class ChildRecordsTest {
         assertEquals(GateResult.Tamper(TamperKind.REWRAPPED), gate(old.put("event_id", UUID.randomUUID().toString())))
     }
 
-    @Test fun legacyOnlyWithoutPinnedKeyAndWithoutChildSigned() {
+    @Test fun nothingIsTakenWithoutAPinnedKeySignedOrNot() {
         val plain = alert()
-        val legacy = gate(plain, pinned = null)
-        assertTrue(legacy is GateResult.Legacy && legacy.frame === plain)
-        assertEquals(GateResult.QuietDrop(DropReason.NO_PINNED_KEY), gate(wrap(alert()), pinned = null))
-        assertEquals(GateResult.QuietDrop(DropReason.NO_PINNED_KEY), gate(JSONObject(plain.toString()).put("child_signed", 5), pinned = null))
-        assertTrue(gate(JSONObject(plain.toString()).put("child_sig", "x"), pinned = null) is GateResult.Legacy)
-        // A parent with a pinned key never returns Legacy, whatever arrives.
-        val frames = listOf(plain, JSONObject(), JSONObject(plain.toString()).put("child_sig", "x"), JSONObject(plain.toString()).put("child_signed", "{}"),
-            wrap(alert()), wrap(alert(ts = 0)), wrap(alert(), by = FamilySecurity.newSigningIdentity()), wrap(control("capture_ack")), wrap(scores()))
-        for (f in frames) assertFalse(f.toString().take(100), gate(f) is GateResult.Legacy)
+        for (f in listOf(plain, wrap(alert()), JSONObject(plain.toString()).put("child_signed", 5), JSONObject(plain.toString()).put("child_sig", "x"), JSONObject()))
+            assertEquals(GateResult.QuietDrop(DropReason.NO_PINNED_KEY), gate(f, pinned = null))
     }
 
     @Test fun controlRecordsReplayAndOrderingPerChild() {
