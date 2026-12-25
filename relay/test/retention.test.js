@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { family, header, runtime, connection, publish, consume, sql } from './helpers.js';
+import { family, header, headerV2, removal, childIdentity, runtime, connection, publish, consume, remove, sql } from './helpers.js';
 
 const day = 86_400_000;
+// A family in normal use: its room has outlived the trial of a new one.
+const settle = async (mf, f) => { const { trial, ...rest } = await owner(mf, f); await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify(rest)); };
 const owner = async (mf, f) => JSON.parse((await sql(mf, f.room, "SELECT value FROM metadata WHERE key='owner'"))[0].value);
 
 test('HTTP retirement requires a fresh signed parent proof and purges before acknowledgment', async () => {
@@ -13,12 +15,15 @@ test('HTTP retirement requires a fresh signed parent proof and purges before ack
   try {
     const f = family(), auth = header(f), p = await connection(mf, f, 'parent', auth); p.close();
     const c = await connection(mf, f, 'child'); await publish(c, 'pending');
-    const remove = authorization => mf.dispatchFetch(`https://relay.example/v1/rooms/${f.room}`, { method: 'DELETE', headers: { Authorization: authorization } });
-    assert.equal((await remove(header(f, 'child'))).status, 401);
-    assert.equal((await remove(auth)).status, 401);
-    assert.equal((await remove(header({ ...f, capability_hash: 'a'.repeat(64) }))).status, 401);
+    assert.equal((await remove(mf, f, header(f, 'child'))).status, 401);
+    assert.equal((await remove(mf, f, auth)).status, 401);
+    // Not even a login proof the relay has never seen.
+    assert.equal((await remove(mf, f, header(f))).status, 401);
+    assert.equal((await remove(mf, f, headerV2(f, 'parent', childIdentity()))).status, 401);
+    assert.equal((await connection(mf, f, 'parent', removal(f))).response.status, 401);
+    assert.equal((await remove(mf, f, removal({ ...f, capability_hash: 'a'.repeat(64) }))).status, 401);
     assert.equal((await sql(mf, f.room, 'SELECT COUNT(*) AS n FROM parent_inbox'))[0].n, 1);
-    assert.equal((await remove(header(f))).status, 204);
+    assert.equal((await remove(mf, f)).status, 204);
     assert.equal((await sql(mf, f.room, 'SELECT COUNT(*) AS n FROM parent_inbox'))[0].n, 0);
     assert.equal((await connection(mf, f, 'child')).response.status, 410);
   } finally { await mf.dispose(); }
@@ -28,8 +33,7 @@ test('valid parent retirement also revokes an empty room before its first regist
   const mf = runtime();
   try {
     const f = family();
-    const response = await mf.dispatchFetch(`https://relay.example/v1/rooms/${f.room}`, { method: 'DELETE', headers: { Authorization: header(f) } });
-    assert.equal(response.status, 204);
+    assert.equal((await remove(mf, f)).status, 204);
     assert.equal((await connection(mf, f, 'child')).response.status, 410);
   } finally { await mf.dispose(); }
 });
@@ -53,13 +57,11 @@ test('only authenticated parent can retire; purge closes peers and prevents old 
   try {
     const f = family(), p = await connection(mf, f), c = await connection(mf, f, 'child');
     await publish(p, 'control', undefined, 'control');
-    c.send({ type: 'retire' });
-    assert.equal((await c.next(m => m.type === 'error')).code, 'forbidden');
-    p.send({ type: 'retire', extra: true });
-    assert.equal((await p.next(m => m.type === 'error')).code, 'invalid_packet');
+    // No message on an open connection deletes a room, whoever sends it.
+    for (const phone of [c, p]) { phone.send({ type: 'retire' }); assert.equal((await phone.next(m => m.type === 'error')).code, 'invalid_packet'); }
+    assert.equal((await sql(mf, f.room, 'SELECT COUNT(*) AS n FROM child_inbox'))[0].n, 1);
     const closed = Promise.all([p, c].map(client => new Promise(resolve => client.socket.addEventListener('close', resolve, { once: true }))));
-    p.send({ type: 'retire' });
-    await p.next(m => m.type === 'retired'); await closed;
+    assert.equal((await remove(mf, f)).status, 204); await closed;
     for (const table of ['parent_inbox', 'child_inbox']) assert.equal((await sql(mf, f.room, `SELECT COUNT(*) AS n FROM ${table}`))[0].n, 0);
     assert.equal((await sql(mf, f.room, "SELECT COUNT(*) AS n FROM metadata WHERE key='owner'"))[0].n, 0);
     assert.equal((await connection(mf, f, 'child')).response.status, 410);
@@ -71,7 +73,7 @@ test('idle registration expiry purges data and retires the room for good', async
   const mf = runtime();
   try {
     const f = family(), p = await connection(mf, f); p.close();
-    const c = await connection(mf, f, 'child'); await publish(c, 'pending'); c.close();
+    const c = await connection(mf, f, 'child'); await publish(c, 'pending'); c.close(); await settle(mf, f);
     const metadata = await owner(mf, f);
     assert.ok(metadata.last_active >= Date.now() - 5000);
     metadata.last_active = Date.now() - 90 * day - 1;
@@ -90,15 +92,14 @@ test('idle registration expiry purges data and retires the room for good', async
 test('a parent DELETE answers 204 for a never-registered, an already-retired and an expired room', async () => {
   const mf = runtime();
   try {
-    const remove = f => mf.dispatchFetch(`https://relay.example/v1/rooms/${f.room}`, { method: 'DELETE', headers: { Authorization: header(f) } });
     const fresh = family();
-    assert.equal((await remove(fresh)).status, 204);                       // never registered
-    assert.equal((await remove(fresh)).status, 204);                       // already retired
-    const idle = family('01234567-89ab-cdef-0123-456789abcdef'), p = await connection(mf, idle); p.close();
+    assert.equal((await remove(mf, fresh)).status, 204);                       // never registered
+    assert.equal((await remove(mf, fresh)).status, 204);                       // already retired
+    const idle = family('01234567-89ab-cdef-0123-456789abcdef'), p = await connection(mf, idle); p.close(); await settle(mf, idle);
     const metadata = await owner(mf, idle);
     metadata.last_active = Date.now() - 90 * day - 1;
     await sql(mf, idle.room, "UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify(metadata));
-    assert.equal((await remove(idle)).status, 204);                        // registration expired
+    assert.equal((await remove(mf, idle)).status, 204);                        // registration expired
     assert.deepEqual((await sql(mf, idle.room, 'SELECT key FROM metadata')).map(r => r.key), ['retired']);
   } finally { await mf.dispose(); }
 });
@@ -109,7 +110,7 @@ test('retirement survives restart and in-flight publish cannot recreate the room
   try {
     const f = family(), p = await connection(mf, f), c = await connection(mf, f, 'child');
     for (let i = 0; i < 20; i++) c.send({ type: 'publish', id: `race:${i}`, wire: JSON.stringify({ e2ee: btoa('0'.repeat(40)) }), kind: 'data' });
-    p.send({ type: 'retire' }); await p.next(m => m.type === 'retired');
+    assert.equal((await remove(mf, f)).status, 204);
     await mf.dispose(); mf = runtime(directory);
     assert.equal((await connection(mf, f)).response.status, 410);
     assert.equal((await connection(mf, f, 'child')).response.status, 410);
@@ -135,7 +136,7 @@ test('legacy registration gets an idle grace period while existing packets keep 
   try {
     const f = family(), p = await connection(mf, f); p.close();
     const c = await connection(mf, f, 'child'); await publish(c, 'legacy'); c.close();
-    const legacy = await owner(mf, f); delete legacy.last_active;
+    const legacy = await owner(mf, f); delete legacy.last_active; delete legacy.trial;
     await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify(legacy));
     await sql(mf, f.room, 'DELETE FROM packet_lifetimes');
     const originalDeadline = Date.now() + 6 * day;
@@ -181,15 +182,14 @@ test('consumption never renews a packet deadline and repeated retirement changes
     await sql(mf, f.room, 'UPDATE child_inbox SET expires=1');
     await sql(mf, f.room, 'UPDATE packet_lifetimes SET expires=1');
     assert.equal((await publish(p, 'consumed-control', undefined, 'control')).code, 'expired');
-    const remove = authorization => mf.dispatchFetch(`https://relay.example/v1/rooms/${f.room}`, { method: 'DELETE', headers: { Authorization: authorization } });
-    assert.equal((await remove(header(f))).status, 204);
+    assert.equal((await remove(mf, f)).status, 204);
     const marker = await sql(mf, f.room, 'SELECT key,value FROM metadata');
     assert.deepEqual(marker.map(r => r.key), ['retired']);
-    assert.equal((await remove(header(f, 'child'))).status, 401);
-    const forged = JSON.parse(Buffer.from(header(f).slice(8), 'base64url'));
+    assert.equal((await remove(mf, f, header(f, 'child'))).status, 401);
+    const forged = JSON.parse(Buffer.from(removal(f).slice(8), 'base64url'));
     forged.signature = 'a'.repeat(forged.signature.length);
-    assert.equal((await remove('IGGuard ' + Buffer.from(JSON.stringify(forged)).toString('base64url'))).status, 401);
-    assert.equal((await remove(header(f))).status, 204);
+    assert.equal((await remove(mf, f, 'IGGuard ' + Buffer.from(JSON.stringify(forged)).toString('base64url'))).status, 401);
+    assert.equal((await remove(mf, f)).status, 204);
     assert.deepEqual(await sql(mf, f.room, 'SELECT key,value FROM metadata'), marker);
   } finally { await mf.dispose(); }
 });
@@ -198,7 +198,7 @@ test('legacy owners without lifecycle metadata still authenticate child access a
   const mf = runtime();
   try {
     const f = family(), p = await connection(mf, f); p.close();
-    const legacy = await owner(mf, f); delete legacy.last_active; delete legacy.epoch;
+    const legacy = await owner(mf, f); delete legacy.last_active; delete legacy.epoch; delete legacy.trial;
     await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify(legacy));
     const badChild = { ...f, capability: 'a'.repeat(43) };
     assert.equal((await connection(mf, badChild, 'child')).response.status, 401);
@@ -206,7 +206,7 @@ test('legacy owners without lifecycle metadata still authenticate child access a
     assert.ok((await owner(mf, f)).last_active >= Date.now() - 5000);
     assert.equal((await publish(c, 'legacy-owner')).type, 'accepted');
     const parent = await connection(mf, f); await parent.next(m => m.type === 'message');
-    parent.send({ type: 'retire' }); await parent.next(m => m.type === 'retired');
+    assert.equal((await remove(mf, f)).status, 204);
     assert.equal((await connection(mf, f, 'child')).response.status, 410);
   } finally { await mf.dispose(); }
 });

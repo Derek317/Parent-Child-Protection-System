@@ -55,7 +55,7 @@ object CloudRelay {
             val room=FamilyRelay.room(GuardEngine.relayPublicKey(ctx),scope)
             val socket=FamilyRelay.socketUrl(endpoint,room,BuildConfig.DEBUG)
             val url=socket.replaceFirst("wss://","https://").replaceFirst("ws://","http://")
-            request=Request.Builder().url(url).delete().header("Authorization",GuardEngine.relayAuthorization(ctx,token ?: origin.second)).build()
+            request=Request.Builder().url(url).delete().header("Authorization",GuardEngine.relayRemoval(ctx,token ?: origin.second)).build()
         } catch(_:Exception){onResult(null,L("未能準備中繼刪除請求；目前配對保留。", "Could not prepare the relay delete request; the current pairing is kept."));return}
         retirer.execute {
             if(GuardEngine.captureRelaySession(ctx)!=origin){onResult(null,L("配對已變更，刪除請求已停止。", "The pairing changed, so the delete request was stopped."));return@execute}

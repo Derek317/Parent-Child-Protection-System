@@ -726,6 +726,11 @@ object GuardEngine {
             else FamilyRelay.childAuthorization(relayPublicKey(ctx),scope,token)
         }
     }
+    /** The parent's proof that deletes [token]'s room at the relay; a login proof does not. */
+    fun relayRemoval(ctx:Context,token:String):String = synchronized(pollLock) {
+        loadRelayClock(ctx)
+        FamilyRelay.parentAuthorization(parentIdentity(ctx),getChannelTopicForToken(token),token,purpose=FamilyRelay.REMOVAL)
+    }
     fun loadRelayClock(ctx:Context) { FamilyRelay.clockOffsetMs=prefs(ctx).getLong(RELAY_CLOCK_OFFSET,0L) }
     fun noteRelayClock(ctx:Context,serverMs:Long,now:Long=System.currentTimeMillis()):Boolean {
         if(kotlin.math.abs(serverMs-now-FamilyRelay.clockOffsetMs)<=120_000L)return false

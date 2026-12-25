@@ -1,8 +1,16 @@
-import { parseAuthorization, verifyParentAuthorization, verifyChildAuthorization, capabilityHash, sameHash, digest } from './protocol.js';
+import { parseAuthorization, verifyParentAuthorization, verifyParentRemoval, verifyChildAuthorization, capabilityHash, sameHash, digest } from './protocol.js';
 import { DurableObject } from 'cloudflare:workers';
 
 const TTL = 7 * 24 * 60 * 60 * 1000;
 const REGISTRATION_TTL = 90 * 24 * 60 * 60 * 1000;
+// A phone resends a record for at most 7 days after queuing it (FamilyEvidence.kt), so its last copy comes before this deadline. The
+// packet's content-free line stays 3 days longer for a phone whose clock was set back: 10 days in all.
+const LIFETIME_GRACE = 3 * 24 * 60 * 60 * 1000;
+// A new room is on trial until a child has joined and it has been in use for a day. An idle trial room is removed without a trace:
+// its parent phone opens it again at its next login. Rooms registered before this field existed are never on trial.
+const TRIAL = 24 * 60 * 60 * 1000;
+const UNJOINED_IDLE = 2 * 24 * 60 * 60 * 1000;
+const TRIAL_IDLE = 14 * 24 * 60 * 60 * 1000;
 const MAX_QUEUE = 512;
 const WINDOW = 8;
 // Per-room buffered ordinary-data writes per UTC day. A real family buffers a few hundred frames a day at most.
@@ -11,13 +19,24 @@ const WINDOW = 8;
 const DAY = 86_400_000;
 const DAILY_DATA_BUDGET = 2000;
 // New packet ids per sending role (parent, child) per UTC day, forwarded or buffered: each leaves a packet_lifetimes row for
-// TTL + REGISTRATION_TTL. Per role, so one phone can never spend the other's. A phone's data is refused once its new ids that
-// day reach 10 000; its alerts, receipts and controls are refused only at 30 000. A real family sends a few hundred a day.
-const DAILY_NEW_IDS = 30_000;
-const DAILY_NEW_DATA_IDS = 10_000;
+// TTL + LIFETIME_GRACE. Per role, so one phone can never spend the other's. A phone's data is refused once its new ids that
+// day reach 5 000; its alerts, receipts and controls are refused only at 8 000. A real family sends a few hundred a day.
+const DAILY_NEW_IDS = 8_000;
+const DAILY_NEW_DATA_IDS = 5_000;
+// Until a child joins, a room only ever holds pairing records and a few parent commands.
+const UNJOINED_NEW_IDS = 200;
+// Frames that move no new record (repeats, replays, refused or unreadable frames), per role. A phone sends at most ten frames a
+// second, and a full 512-record mailbox that is resent on the phone's own schedule makes about 3 600 repeats in its worst hour.
+const HOUR = 3_600_000;
+const FRAMES_PER_SECOND = 200;
+const IDLE_FRAMES_PER_HOUR = 6_000;
+// Logins that write: a proof is remembered this long, and at most this many are remembered per role.
+const LOGIN_WINDOW = 10 * 60_000;
+const LOGINS_PER_WINDOW = 128;
 const ranks = { control: '0', receipt: '1', urgent: '2', data: '3' };
 const encoder = new TextEncoder();
 class AccessDenied extends Error {}
+class TooManyLogins extends Error {}
 const table = role => role === 'parent' ? 'parent_inbox' : 'child_inbox';
 const peerRole = role => role === 'parent' ? 'child' : 'parent';
 const prefix = role => role === 'parent' ? 'p' : 'c';
@@ -25,6 +44,7 @@ const json = (status, code, delay = 60_000) => Response.json({ error: { code, re
   status, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(Math.ceil(delay / 1000)) },
 });
 const send = (socket, message) => socket.send(JSON.stringify(message));
+const verifyParent = (request, auth, room) => (request.method === 'DELETE' ? verifyParentRemoval : verifyParentAuthorization)(auth, room);
 
 export default {
   async fetch(request, env) {
@@ -39,7 +59,7 @@ export default {
     try {
       const auth = parseAuthorization(request.headers.get('Authorization'));
       if (auth.room !== match[1] || (request.method === 'DELETE' && auth.role !== 'parent')) return json(401, 'unauthorized');
-      if (auth.role === 'parent') await verifyParentAuthorization(auth, match[1]);
+      if (auth.role === 'parent') await verifyParent(request, auth, match[1]);
       else if (auth.v === 2) await verifyChildAuthorization(auth, match[1]);
       else if (typeof auth.capability !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(auth.capability)) return json(401, 'unauthorized');
     } catch (error) { return json(401, error?.message === 'stale_time' ? 'stale_time' : 'unauthorized'); }
@@ -92,20 +112,46 @@ export class FamilyRoom extends DurableObject {
   }
 
   // A deleted or expired room is never usable again: this content-free marker is the only thing kept, and it has no expiry.
-  retired() {
-    return this.hasSchema() && this.sql.exec("SELECT 1 FROM metadata WHERE key='retired'").toArray().length > 0;
+  // A room deleted while still on trial keeps its marker for TRIAL_IDLE only; its value is then `trial:<until>`.
+  marker() {
+    return this.hasSchema() ? this.sql.exec("SELECT value FROM metadata WHERE key='retired'").toArray()[0]?.value : undefined;
   }
 
-  retire(socket) {
+  retired() {
+    return this.marker() !== undefined;
+  }
+
+  retire() {
+    const trial = this.metadata()?.trial;
     this.ctx.storage.transactionSync(() => {
       for (const inbox of ['parent_inbox', 'child_inbox', 'packet_lifetimes']) this.sql.exec(`DELETE FROM ${inbox}`);
       this.sql.exec('DELETE FROM metadata');
-      this.sql.exec("INSERT INTO metadata(key,value) VALUES('retired','1')");
+      this.sql.exec("INSERT INTO metadata(key,value) VALUES('retired',?)", trial ? `trial:${Date.now() + TRIAL_IDLE}` : '1');
     });
-    if (socket?.readyState === 1) send(socket, { type: 'retired' });
     for (const peer of this.ctx.getWebSockets()) {
       try { peer.close(1000, 'Room retired'); } catch { /* Already closed. */ }
     }
+  }
+
+  /** When everything about this room may go without a marker, or null for a room that is not on trial. */
+  trialEnd() {
+    const marker = this.marker();
+    if (marker !== undefined) return marker.startsWith('trial:') ? Number(marker.slice(6)) : null;
+    const owner = this.metadata();
+    if (!owner?.trial) return null;
+    if (owner.trial.joined) return owner.last_active + TRIAL_IDLE;
+    // Commands may wait here for a child that is offline for days; they keep the room until their own deadline.
+    const waiting = this.sql.exec('SELECT MAX(expires) AS expiry FROM child_inbox').one().expiry ?? 0;
+    return Math.max(owner.last_active + UNJOINED_IDLE, waiting);
+  }
+
+  /** A phone that is still connected keeps its room, however quiet it is. */
+  async dropIdleTrial() {
+    const end = this.trialEnd();
+    if (end === null || !(end <= Date.now())) return; // an unreadable date never deletes
+    if (this.ctx.getWebSockets().some(s => s.readyState === 1)) { this.touch(); return; }
+    await this.ctx.storage.deleteAll();
+    this.schemaReady = false;
   }
 
   cleanupRegistration() {
@@ -123,8 +169,33 @@ export class FamilyRoom extends DurableObject {
   }
 
   touch() {
-    const owner = this.metadata();
-    if (owner && Date.now() - owner.last_active >= 60_000) this.sql.exec("UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify({ ...owner, last_active: Date.now() }));
+    const owner = this.metadata(), now = Date.now();
+    if (!owner || now - owner.last_active < 60_000) return;
+    this.sql.exec("UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify({ ...owner, last_active: now, trial: this.trialNow(owner) }));
+  }
+
+  trialNow({ trial }) {
+    return trial?.joined && Date.now() - trial.since >= TRIAL ? undefined : trial;
+  }
+
+  /** Remembers a login proof so that it works once. No await between this check and the commit. */
+  spendNonce(list, auth) {
+    const now = Date.now(), live = (list ?? []).filter(n => n[1] >= now);
+    if (live.some(n => n[0] === auth.nonce)) throw new AccessDenied();
+    if (live.length >= LOGINS_PER_WINDOW) throw new TooManyLogins();
+    return [...live, [auth.nonce, Math.max(auth.ts_ms + 120_000, now + LOGIN_WINDOW)]];
+  }
+
+  // The hourly count of frames that moved nothing belongs to the role, not to one connection: it is carried over a reconnect.
+  frameCounts() {
+    return this.hasSchema() ? JSON.parse(this.sql.exec("SELECT value FROM metadata WHERE key='frames'").toArray()[0]?.value ?? '{}') : {};
+  }
+
+  keepFrameCount(state) {
+    // Small counts are not worth a write; a room that is gone keeps nothing.
+    if (!(state?.idleCount >= 500) || this.metadata()?.epoch !== state.epoch) return;
+    this.sql.exec("INSERT OR REPLACE INTO metadata(key,value) VALUES('frames',?)",
+      JSON.stringify({ ...this.frameCounts(), [state.role]: { at: state.idleAt, count: state.idleCount } }));
   }
 
   async fetch(request) {
@@ -134,11 +205,13 @@ export class FamilyRoom extends DurableObject {
       auth = parseAuthorization(request.headers.get('Authorization'));
       if (auth.room !== room) return json(401, 'unauthorized');
       if (request.method === 'DELETE' && auth.role !== 'parent') return json(401, 'unauthorized');
-      if(auth.role === 'parent')await verifyParentAuthorization(auth, room);
+      if (auth.role === 'parent') await verifyParent(request, auth, room);
       // Before any room state is read: a child proof that does not verify touches nothing.
       else if (auth.v === 2) await verifyChildAuthorization(auth, room);
     } catch (error) { return json(401, error?.message === 'stale_time' ? 'stale_time' : 'unauthorized'); }
+    let earlier;
     try {
+      await this.dropIdleTrial();
       this.cleanupRegistration();
       if (this.retired()) {
         // A valid signing proof is required even for an idempotent purge acknowledgment.
@@ -153,15 +226,14 @@ export class FamilyRoom extends DurableObject {
           this.ensureSchema();
           const owner = this.metadata();
           if (owner && (owner.public_key !== auth.public_key || owner.scope !== auth.scope || !sameHash(owner.capability_hash, auth.capability_hash))) throw new AccessDenied();
-          const nonces = (owner?.nonces ?? []).filter(n => n[1] >= Date.now());
-          if (nonces.some(n => n[0] === auth.nonce) || nonces.length >= 128) throw new AccessDenied();
-          nonces.push([auth.nonce, auth.ts_ms + 120_000]);
+          const nonces = this.spendNonce(owner?.nonces, auth);
+          const trial = owner ? this.trialNow(owner) : { since: Date.now(), joined: false };
           // A v1 parent keeps the child lock; only a v2 parent proof sets or replaces child_key.
           const childKey = auth.v === 2 ? auth.child_key : owner?.child_key;
           this.sql.exec("INSERT OR REPLACE INTO metadata(key,value) VALUES('owner',?)", JSON.stringify({
             public_key: auth.public_key, scope: auth.scope, capability_hash: auth.capability_hash, nonces,
             last_active: Date.now(), epoch: owner ? owner.epoch : crypto.randomUUID(),
-            ...(childKey ? { child_key: childKey } : {}), ...(owner?.child_nonces ? { child_nonces: owner.child_nonces } : {}),
+            ...(trial ? { trial } : {}), ...(childKey ? { child_key: childKey } : {}), ...(owner?.child_nonces ? { child_nonces: owner.child_nonces } : {}),
           }));
         });
         this.schemaReady = true; // only after the transaction committed
@@ -188,15 +260,30 @@ export class FamilyRoom extends DurableObject {
           // No await between replay check and commit, as for the parent; only verified proofs reach this.
           this.ctx.storage.transactionSync(() => {
             const latest = this.metadata();
-            const childNonces = (latest.child_nonces ?? []).filter(n => n[1] >= Date.now());
-            if (childNonces.some(n => n[0] === auth.nonce) || childNonces.length >= 128) throw new AccessDenied();
-            childNonces.push([auth.nonce, auth.ts_ms + 120_000]);
+            const childNonces = this.spendNonce(latest.child_nonces, auth);
             this.sql.exec("UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify({ ...latest, child_nonces: childNonces }));
           });
         }
+        const joined = this.metadata();
+        if (joined.trial && !joined.trial.joined) {
+          this.sql.exec("UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify({ ...joined, trial: { since: Date.now(), joined: true } }));
+        }
         this.touch();
       }
-    } catch(error) { return error instanceof AccessDenied ? json(401, 'unauthorized') : json(503, 'relay_unavailable'); }
+      if (request.method !== 'DELETE') {
+        earlier = this.frameCounts()[auth.role];
+        for (const old of this.ctx.getWebSockets(auth.role)) {
+          const state = old.deserializeAttachment();
+          if (state?.idleCount > (earlier?.at === state?.idleAt ? earlier.count : 0)) earlier = { at: state.idleAt, count: state.idleCount };
+        }
+        const wait = (earlier?.at ?? 0) + HOUR - Date.now();
+        if (wait <= 0) earlier = undefined;
+        else if (earlier.count > IDLE_FRAMES_PER_HOUR) return json(429, 'rate_limited', Math.min(wait, HOUR));
+      }
+    } catch (error) {
+      if (error instanceof TooManyLogins) return json(429, 'rate_limited');
+      return error instanceof AccessDenied ? json(401, 'unauthorized') : json(503, 'relay_unavailable');
+    }
 
     this.cleanupExpired();
     if (request.method === 'DELETE') {
@@ -209,7 +296,8 @@ export class FamilyRoom extends DurableObject {
     // The current app supports one parent and one child endpoint in a family.
     for (const old of this.ctx.getWebSockets(auth.role)) old.close(1000, 'Replaced by authenticated reconnect');
     this.ctx.acceptWebSocket(server, [auth.role]);
-    server.serializeAttachment({ role: auth.role, epoch: this.metadata().epoch, inFlight: [], rateAt: Date.now(), rateCount: 0,
+    server.serializeAttachment({ role: auth.role, epoch: this.metadata().epoch, inFlight: [], rateAt: Date.now(), rateCount: 0, frameCount: 0,
+      idleAt: earlier?.at ?? Date.now(), idleCount: earlier?.count ?? 0,
       child_key: auth.role === 'child' && auth.v === 2 ? auth.child_key : null });
     send(server, { type: 'ready', protocol: 1, role: auth.role, peer_online: Boolean(this.peer(auth.role)), features: ['child_proof'] });
     const peer = this.peer(auth.role);
@@ -225,33 +313,47 @@ export class FamilyRoom extends DurableObject {
 
   async webSocketMessage(socket, raw) {
     const state = socket.deserializeAttachment();
-    if (!state || !this.active(socket)) return;
+    if (!state || socket.readyState !== 1) return;
+    let packet;
+    // `[]` is not a packet either: both are answered as invalid below.
+    try { packet = typeof raw === 'string' && encoder.encode(raw).length <= 6144 ? JSON.parse(raw) : null; } catch { packet = null; }
+    const now = Date.now();
+    if (now - state.rateAt >= 1000) { state.rateAt = now; state.rateCount = 0; state.frameCount = 0; }
+    if (now - (state.idleAt ?? 0) >= HOUR) { state.idleAt = now; state.idleCount = 0; }
+    // Counted before any storage is read. Never prevent a receiver from consuming its bounded in-flight window.
+    if (!(packet?.type === 'consume' && state.inFlight.includes(packet.id))) {
+      state.frameCount = (state.frameCount ?? 0) + 1; state.idleCount = (state.idleCount ?? 0) + 1;
+      if (state.frameCount > FRAMES_PER_SECOND || state.idleCount > IDLE_FRAMES_PER_HOUR) {
+        socket.serializeAttachment(state);
+        this.keepFrameCount(state);
+        socket.close(1008, 'Too many messages');
+        return;
+      }
+      socket.serializeAttachment(state);
+    }
+    if (!this.active(socket)) return;
     try {
-      const now = Date.now();
-      if (now - state.rateAt >= 1000) { state.rateAt = now; state.rateCount = 0; }
-      if (typeof raw !== 'string' || encoder.encode(raw).length > 6144) throw new Error('invalid_packet');
-      const packet = JSON.parse(raw);
       if (!packet || typeof packet !== 'object' || Array.isArray(packet)) throw new Error('invalid_packet');
       this.touch();
-      // Throttle producers, never prevent a receiver from consuming its bounded in-flight window.
+      // Throttle producers.
       if (packet.type === 'publish' && ++state.rateCount > 60) { send(socket, { type: 'error', id: packet.id, code: 'rate_limited', retry_after_ms: 1000 }); return; }
       socket.serializeAttachment(state);
-      if (packet.type === 'publish') await this.publish(socket, packet);
-      else if (packet.type === 'consume') this.consume(socket, packet);
-      else if (packet.type === 'retire' && Object.keys(packet).length === 1) {
-        if (state.role !== 'parent') throw new Error('forbidden');
-        this.retire(socket); await this.ensureAlarm();
+      if (packet.type === 'publish') {
+        // A new record is bounded by the daily budget instead.
+        if (await this.publish(socket, packet)) { const after = socket.deserializeAttachment(); after.idleCount--; socket.serializeAttachment(after); }
       }
+      else if (packet.type === 'consume') this.consume(socket, packet);
       else if (packet.type === 'replay' && Object.keys(packet).length === 1) {
         this.pump(socket);
         send(socket, { type: 'replay_complete' });
       } else throw new Error('invalid_packet');
     } catch (error) {
-      const code = ['invalid_packet','invalid_consumption','forbidden'].includes(error.message) ? error.message : 'relay_unavailable';
+      const code = ['invalid_packet','invalid_consumption'].includes(error.message) ? error.message : 'relay_unavailable';
       try { send(socket, { type: 'error', code, retry_after_ms: 60_000 }); } catch { /* Phone retains its source outbox. */ }
     }
   }
 
+  /** Resolves to true only when the packet was new and was taken. */
   async publish(socket, packet) {
     if (Object.keys(packet).length !== 4 || typeof packet.id !== 'string' || !/^[A-Za-z0-9:_-]{1,200}$/.test(packet.id) ||
         !Object.hasOwn(ranks, packet.kind) || typeof packet.wire !== 'string' || encoder.encode(packet.wire).length >= 4096) throw new Error('invalid_packet');
@@ -271,6 +373,7 @@ export class FamilyRoom extends DurableObject {
     let budget = false;
     let forwarded = false;
     let expired = false;
+    let fresh = false;
     this.ctx.storage.transactionSync(() => {
       const keys = Object.values(ranks).map(rank => prefix(target) + rank + localHash);
       existing = this.sql.exec(`SELECT id,digest FROM ${inbox} WHERE id IN (?,?,?,?)`, ...keys).toArray()[0];
@@ -285,6 +388,7 @@ export class FamilyRoom extends DurableObject {
       if (packet.kind !== 'control' && peer) {
         if (!this.spendBudget(role, packet.kind, false, !lifetime)) { budget = true; return; }
         if (!lifetime) this.sql.exec('INSERT INTO packet_lifetimes(id,digest,kind,expires) VALUES(?,?,?,?)', lifetimeId, bodyHash, packet.kind, Date.now() + TTL);
+        fresh = !lifetime;
         send(peer, { type: 'message', id: key, delivery_id: crypto.randomUUID(), wire: packet.wire, digest: bodyHash, buffered: false });
         forwarded = true;
         return;
@@ -295,6 +399,7 @@ export class FamilyRoom extends DurableObject {
       if (!lifetime) {
         lifetime = { expires: Date.now() + TTL };
         this.sql.exec('INSERT INTO packet_lifetimes(id,digest,kind,expires) VALUES(?,?,?,?)', lifetimeId, bodyHash, packet.kind, lifetime.expires);
+        fresh = true;
       }
       this.sql.exec(`INSERT INTO ${inbox}(id,wire,digest,kind,expires) VALUES(?,?,?,?,?)`, key, packet.wire, bodyHash, packet.kind, lifetime.expires);
     });
@@ -308,10 +413,11 @@ export class FamilyRoom extends DurableObject {
     if (expired) { send(socket, { type: 'error', id: packet.id, code: 'expired', retry_after_ms: 0 }); return; }
     if (!forwarded) {
       await this.ensureAlarm();
-      if (!this.active(socket)) return;
+      if (!this.active(socket)) return fresh;
       const peer = this.peer(role); if (peer) this.pump(peer);
     }
     send(socket, { type: 'accepted', id: packet.id, mode: forwarded ? 'forwarded' : 'buffered' });
+    return fresh;
   }
 
   // Counts, per UTC day inside the caller's transaction, the room's buffered data inserts and the sender's new packet ids;
@@ -326,7 +432,9 @@ export class FamilyRoom extends DurableObject {
     if (typeof spent.fresh !== 'object' || spent.fresh === null) spent.fresh = {};
     const used = spent.fresh[role] ?? 0;
     if (data && spent.data >= DAILY_DATA_BUDGET) return false;
-    if (fresh && used >= (kind === 'data' ? DAILY_NEW_DATA_IDS : DAILY_NEW_IDS)) return false;
+    const trial = this.metadata()?.trial;
+    const limit = trial && !trial.joined ? UNJOINED_NEW_IDS : kind === 'data' ? DAILY_NEW_DATA_IDS : DAILY_NEW_IDS;
+    if (fresh && used >= limit) return false;
     if (data) spent.data++;
     if (fresh) spent.fresh[role] = used + 1;
     this.sql.exec("INSERT OR REPLACE INTO metadata(key,value) VALUES('budget',?)", JSON.stringify(spent));
@@ -371,20 +479,21 @@ export class FamilyRoom extends DurableObject {
         this.sql.exec(`INSERT OR IGNORE INTO packet_lifetimes(id,digest,kind,expires) SELECT substr(id,1,1)||substr(id,3),digest,kind,expires FROM ${inbox}`);
       }
       for (const inbox of ['parent_inbox','child_inbox']) this.sql.exec(`DELETE FROM ${inbox} WHERE expires<=?`, Date.now());
-      this.sql.exec('DELETE FROM packet_lifetimes WHERE expires<=?', Date.now() - REGISTRATION_TTL);
+      this.sql.exec('DELETE FROM packet_lifetimes WHERE expires<=?', Date.now() - LIFETIME_GRACE);
     });
   }
 
   async ensureAlarm() {
     if (!this.hasSchema()) return;
     const current = await this.ctx.storage.getAlarm();
-    const nextPacket = this.sql.exec('SELECT MIN(expires) AS expiry FROM (SELECT MIN(expires) AS expires FROM parent_inbox UNION ALL SELECT MIN(expires) FROM child_inbox UNION ALL SELECT MIN(expires)+? FROM packet_lifetimes)', REGISTRATION_TTL).one().expiry;
+    const nextPacket = this.sql.exec('SELECT MIN(expires) AS expiry FROM (SELECT MIN(expires) AS expires FROM parent_inbox UNION ALL SELECT MIN(expires) FROM child_inbox UNION ALL SELECT MIN(expires)+? FROM packet_lifetimes)', LIFETIME_GRACE).one().expiry;
     const owner = this.metadata();
-    const next = Math.min(nextPacket ?? Infinity, owner ? owner.last_active + REGISTRATION_TTL : Infinity);
+    const next = Math.min(nextPacket ?? Infinity, owner ? owner.last_active + REGISTRATION_TTL : Infinity, this.trialEnd() ?? Infinity);
     if (Number.isFinite(next) && (current === null || current > next || current <= Date.now())) await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, next));
   }
 
   async alarm() {
+    await this.dropIdleTrial();
     this.cleanupExpired();
     await this.ensureAlarm();
   }
@@ -393,6 +502,7 @@ export class FamilyRoom extends DurableObject {
     const state = socket.deserializeAttachment();
     try { socket.close(code === 1006 ? 1001 : code, 'Disconnected'); } catch { /* Already closed. */ }
     if (state) {
+      try { this.keepFrameCount(state); } catch { /* The count starts again; nothing else is lost. */ }
       const peer = this.peer(state.role);
       if (peer && !this.ctx.getWebSockets(state.role).some(s => s !== socket && s.readyState === 1)) send(peer, { type: 'peer', online: false });
     }

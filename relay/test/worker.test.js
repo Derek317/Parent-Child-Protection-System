@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
-import { family, header, headerV2, childIdentity, sha, wire } from './proofs.js';
+import { family, header, headerV2, removal, childIdentity, sha, wire } from './proofs.js';
 
 registerHooks({ resolve: (specifier, context, next) => specifier === 'cloudflare:workers'
   ? { url: 'data:text/javascript,export class DurableObject {}', shortCircuit: true } : next(specifier, context) });
@@ -45,26 +45,30 @@ test('a genuine proof reaches its room; a genuine one outside the time window is
   for (const authorization of [header(f), headerV2(f, 'parent', child), headerV2(f, 'child', child), header(f, 'child')]) {
     assert.equal((await route(authorization, { room: f.room })).reached, 1);
   }
-  assert.equal((await route(header(f), { room: f.room, method: 'DELETE' })).reached, 1);
+  assert.equal((await route(removal(f), { room: f.room, method: 'DELETE' })).reached, 1);
+  // A login proof never deletes, a deletion proof never connects.
+  for (const authorization of [header(f), headerV2(f, 'parent', child)]) assert.deepEqual(await route(authorization, { room: f.room, method: 'DELETE' }), { status: 401, code: 'unauthorized', reached: 0 });
+  assert.deepEqual(await route(removal(f), { room: f.room }), { status: 401, code: 'unauthorized', reached: 0 });
   for (const authorization of [headerV2(f, 'parent', child, { ts: Date.now() - 121_000 }), headerV2(f, 'child', child, { ts: Date.now() + 121_000 })]) {
     assert.deepEqual(await route(authorization, { room: f.room }), { status: 401, code: 'stale_time', reached: 0 });
   }
 });
 
 function familyRoom() {
-  const db = new DatabaseSync(':memory:'), sockets = [];
+  const db = new DatabaseSync(':memory:'), sockets = [], alarm = {};
   const sql = { exec: (query, ...args) => {
     const rows = /^\s*SELECT/i.test(query) ? db.prepare(query).all(...args) : (db.prepare(query).run(...args), []);
     return { toArray: () => rows, one: () => rows[0] };
   } };
-  const ctx = { storage: { sql, transactionSync: fn => fn(), getAlarm: async () => null, setAlarm: async () => {} },
-    setWebSocketAutoResponse() {}, getWebSockets: role => sockets.filter(s => s.attachment.role === role) };
+  const ctx = { storage: { sql, transactionSync: fn => fn(), getAlarm: async () => null, setAlarm: async at => { alarm.at = at; },
+    deleteAll: async () => { for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()) db.exec(`DROP TABLE ${name}`); } },
+    setWebSocketAutoResponse() {}, getWebSockets: role => sockets.filter(s => !role || s.attachment.role === role) };
   const room = new FamilyRoom(ctx, {});
   room.ensureSchema();
   sql.exec("INSERT INTO metadata(key,value) VALUES('owner',?)", JSON.stringify({ epoch: 'e', last_active: Date.now() }));
   const socket = role => ({ readyState: 1, sent: [], attachment: { role, epoch: 'e', inFlight: [], rateAt: 0, rateCount: 0 },
     deserializeAttachment() { return this.attachment; }, serializeAttachment(a) { this.attachment = a; }, send(text) { this.sent.push(JSON.parse(text)); } });
-  return { room, socket, connect: s => { sockets.push(s); room.pump(s); } };
+  return { room, sql, alarm, sockets, socket, connect: s => { sockets.push(s); room.pump(s); } };
 }
 
 test('a pairing record queued before 9 parent controls is in the first window of the child, whatever the ids hash to', async () => {
@@ -84,4 +88,25 @@ test('a pairing record queued before 9 parent controls is in the first window of
     connect(child);
     assert.deepEqual(child.sent.map(m => m.id), ids.slice(0, 8).map(id => 'c0' + sha(id)));
   } finally { Date.now = realNow; }
+});
+
+test('the clean-up timer removes an idle new room without a trace, but never one with a phone connected or from before the trial', async () => {
+  const DAY = 86_400_000, idle = days => Date.now() - days * DAY - 1000;
+  const set = (r, owner) => r.sql.exec("UPDATE metadata SET value=? WHERE key='owner'", JSON.stringify({ epoch: 'e', ...owner }));
+  const owner = r => JSON.parse(r.sql.exec("SELECT value FROM metadata WHERE key='owner'").one().value);
+  for (const [name, days, trial, gone] of [
+    ['no child, 2 days', 2, { since: idle(2), joined: false }, true], ['no child, 1 day', 1, { since: idle(1), joined: false }, false],
+    ['child joined, 13 days', 13, { since: idle(13), joined: true }, false], ['child joined, 14 days', 14, { since: idle(14), joined: true }, true],
+    ['registered before the trial existed, 60 days', 60, undefined, false],
+  ]) {
+    const r = familyRoom(); set(r, { last_active: idle(days), trial });
+    await r.room.alarm();
+    assert.equal(r.room.hasSchema(), !gone, name);
+    if (!gone) assert.ok(r.alarm.at > Date.now() && r.alarm.at <= Date.now() + 90 * DAY, name);
+  }
+  const connected = familyRoom(); set(connected, { last_active: idle(3), trial: { since: idle(3), joined: false } });
+  connected.connect(connected.socket('parent'));
+  await connected.room.alarm();
+  assert.ok(owner(connected).last_active > Date.now() - 5000);
+  assert.ok(connected.alarm.at > Date.now() + 1.9 * DAY);
 });

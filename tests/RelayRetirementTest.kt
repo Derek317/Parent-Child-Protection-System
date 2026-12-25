@@ -37,6 +37,10 @@ class RelayRetirementTest {
             assertTrue(request.getHeader("Authorization")!!.startsWith("IGGuard "))
             assertEquals(0L,request.bodySize)
             assertFalse(request.headers.toString().contains(token))
+            val auth=org.json.JSONObject(String(java.util.Base64.getUrlDecoder().decode(request.getHeader("Authorization")!!.removePrefix("IGGuard "))))
+            val proof=listOf("igguard-relay-delete-v1","parent",auth.getString("room"),auth.getString("scope"),auth.getLong("ts_ms").toString(),auth.getString("nonce"),auth.getString("capability_hash")).joinToString("\n")
+            val key=java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(java.util.Base64.getUrlDecoder().decode(auth.getString("public_key"))))
+            assertTrue("signed for deletion, not for a login",java.security.Signature.getInstance("SHA256withECDSA").run{initVerify(key);update(proof.toByteArray());verify(java.util.Base64.getUrlDecoder().decode(auth.getString("signature")))})
         }
     }
     @Test fun failedErasureDoesNotPretendSuccessOrChangeFamily(){
