@@ -226,6 +226,7 @@ class UploadMethodTest {
         activate(ScoresMethod.UPLOAD)
         prefs.edit().remove("capture_local_ack_id").commit()
         assertFalse(GuardEngine.fullCaptureEnabled(ctx)); assertTrue(RiskLocal.active(ctx))
+        if (!BuildConfig.CAPTURE_SERVICES) return   // this edition cannot agree to capture
         reset(); activate(ScoresMethod.CAPTURE); prefs.edit().remove("capture_local_ack_id").commit()
         assertFalse("capture method still needs the confirmed two-way capture", RiskLocal.active(ctx))
     }

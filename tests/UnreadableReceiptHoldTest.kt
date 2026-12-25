@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class UnreadableReceiptHoldTest : UploadTestBase() {
     @Test fun aSwitchOffWithAnUnreadableReceiptHoldsCapture() {
-        for (method in listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE)) {
+        for (method in listOfNotNull(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE.takeIf { BuildConfig.CAPTURE_SERVICES })) {
             resetChild(); activate(method)
             receipts.edit().putString("receipt", "not a sealed receipt").commit(); assertNull(RiskLocal.agreedMethod(ctx))
             switchOff()

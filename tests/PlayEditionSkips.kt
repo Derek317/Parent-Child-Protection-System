@@ -25,7 +25,7 @@ internal object PlayEditionSkips {
                 semanticComposerWithoutEditableFlagDoesNotExposeItsDraftChildren theSameKeywordMessageAlertsAgainOnALaterDay
                 traditionalChineseComposerWithoutAResourceIdIsRecognized unicodeComposerAndWholeExposedAreaIncludingOffsetWindow
             ChildIdentitySpoofTest: aStrangerNamedAfterTheChildIsStillIncoming selfWordsAsASenderNameAreAStranger
-            ChildRecordWiringTest: aRepostOfAlreadyQueuedMessagesSignsNothing everyChildSendPathIsSignedAndStillWorksAfterTheGate
+            ChildRecordWiringTest: aRepostOfAlreadyQueuedMessagesSignsNothing
             ChildWireValidityTest: overlappingCaptureAfterTheClockStepsBackStaysValid
             ConnectionRegressionTest: aKeywordMessageBehindANewerMessageStillAlerts
                 conversationHeaderCannotPoisonChildIdentityAndSuppressIncomingMessage
@@ -44,41 +44,21 @@ internal object PlayEditionSkips {
             MonitoringNoticeGateTest: alertOnlyModeIsGatedToo captureRunsWhileTheNoticeCanShow
             OutboxTextFilterTest: acceptingScoresModeDiscardsQueuedTextOnAQrPairedChild changingCaptureOptionsKeepsTamperAndScoreRecordsButDropsText
             RecoveryFlowTest: structuredIncomingSenderCannotBeReplacedByBodyPrefix
-            ScoresModeChildTest: aChildSendsTagsOnlyToAParentThatSaidItAcceptsThem aChildWhoMustAgreeAgainCanWithdrawAndTheStoreIsGone
-                aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes
+            ScoresModeChildTest: aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes
                 aGroupKnownByNotificationIsAlsoSetAsideWhenItsTitleIsReadFromTheScreen
                 aMessageReadByNotificationAndScreenIsKeptOnceAndIdenticalMessagesStayTwo
-                aMethodChangeAsksAgainAndTheAgreedMethodStaysInEffectMeanwhile aMissingNativeLibraryIsNotACrashAndReportsUnsupportedDevice
-                aNewEnabledPolicyAfterAcceptanceKeepsTheChildContentFreeAndConsenting aNewEnabledPolicyAfterWithdrawalAsksAgainWhileStayingContentFree
-                aNotificationMatchesAScreenReadWhateverTheGap aPaddedThreadIsScoredOnTheNewestMessagesThatFit
-                aPolicyThatArrivesLateIsRejectedAndTheParentsRepostIsApplied aPromptThatDoesNotFitIsReportedAsContextTooLong
-                aQrPairedChildMarksRowsSentOnlyOnTheReceiptForTheReportThatCarriedThem aRealTextlessAlertReachesTheParentMarkedAndRendersTheNoTextLine
-                aReplacedUnreceiptedScoresReportKeepsTheHeartbeatAgeRunning aScoreFinishedWhenAndroidStopsTheJobIsKeptButNeverAPartialOrVoidedOne
-                aScorerThatCannotOpenFailsTheRunRecordsNothingAndBacksOffSixHours
+                aMethodChangeAsksAgainAndTheAgreedMethodStaysInEffectMeanwhile aNotificationMatchesAScreenReadWhateverTheGap
+                aRealTextlessAlertReachesTheParentMarkedAndRendersTheNoTextLine
                 aScreenRowClaimsTheNewestMatchingNotificationSoAnOlderDistinctMessageStays
                 aScreenThreadHasNoIncomingAuthorSoItCanNeverBeToldFromAGroup aSecondAuthorSeenUnderAnAccountAlsoSetsAsideTheScreenThread
-                aSecondIncomingAuthorTurnsAnUnknownThreadIntoAnExcludedGroup aSendNeverContainsRowsUnlessConsentIsAccepted aSignedPolicyIsRequired
-                aSignedPolicyMayCarryOnlyCaptureOrUploadAndAbsentMeansCapture aThreadIsMarkedForReviewOnlyAfterDyingTwiceInARowOnTheSameMessages
-                aThreadWhoseScorerCallThrowsOnceIsScoredAgainWithoutNewMessages aWipeThatFailedIsRetriedByTheDailyMaintenance
-                aWrongModelFileIsNotLoadedAndTheParentIsToldItMismatches acceptingDiscardsQueuedRecordsThatCarryText
-                acceptingKeepsQueuedTamperAndHeartbeatRecordsButDropsMessageText activeNeedsEveryCondition
-                anInlineReplyAndALaterIdenticalTypedMessageAreBothKept anUntitledGroupNamedAfterItsSenderDoesNotSetThatPersonsChatAside
-                bothSidesOfAScreenThreadAreStoredPromptedInOrderAndScored dailyMaintenanceWipesAStoreThatNoLongerHasAMode
-                directAndSingleAuthorUnknownThreadsAreStoredGroupsAreNot eachThreadIsScoredOnItsLatest30MessagesWithTheExactPrompt
-                everyWipeTriggerEmptiesTheStore mixedSourcesKeepTheScreenPositionAndASensiblePromptOrder noPathSendsMessageTextWhileTheModeIsOn
-                nothingIsStoredOrScoredBeforeTheChildAccepts nulBytesAndTokenLookAlikesCannotReachThePromptAsSpecialTokens
+                aSecondIncomingAuthorTurnsAnUnknownThreadIntoAnExcludedGroup aSignedPolicyMayCarryOnlyCaptureOrUploadAndAbsentMeansCapture
+                acceptingDiscardsQueuedRecordsThatCarryText anInlineReplyAndALaterIdenticalTypedMessageAreBothKept
+                anUntitledGroupNamedAfterItsSenderDoesNotSetThatPersonsChatAside bothSidesOfAScreenThreadAreStoredPromptedInOrderAndScored
+                directAndSingleAuthorUnknownThreadsAreStoredGroupsAreNot mixedSourcesKeepTheScreenPositionAndASensiblePromptOrder
                 offModeLeavesCaptureAndTheOutboxExactlyAsBefore oneConversationLabelIsOneThreadWhateverTheAccountOrKind
-                oneThreadThatThrowsDoesNotStopTheRunOrTheNextOnes onlyChangedRowsAreResentAndRecordsHoldAtMost200Rows
-                ordinaryWipesDeleteChatTextAndKeepQueuedScoreReports pauseStopsARunInProgressAndTheInterruptedThreadIsScoredAgainNextTime
-                pausedAndWithdrawnPhonesStayTextFree purgingTheStaleReportHappensInTheCaptureAndAFreshOneFollows
-                removingTheModelDeletesTheFileAndWipesTheStore reportHasExactlyTheAllowedFieldsAndNoMessageData
-                settingAThreadAsideDeletesItsUndeliveredReportAndSendsAFreshOne sixtyMessagesPerThreadAndFourteenDaysAreEnforced
-                stopFlagAndSessionChangeEndTheRunBetweenThreads storedTextIsEncryptedAndRepeatedCaptureIsIdempotent
-                theChildsOwnHandleIsNotAnotherAuthorAndAPausedPhoneStillSpotsAGroup theContentFreeMarkerIsOnEveryTextlessAlertAndNeverOnOrdinaryOnes
-                theDailyReportIsStateOnlyAndRowsAreResentOnlyAfterAnUndeliveredReportWasPurged theOngoingNoticeSaysWhetherAnalysisIsOnPausedOrWaiting
-                theReportedScoreIsTheHighestInFourteenDaysAndNeedsReviewKeepsItsReason theScoredCountSurvivesARunWithNothingDue
-                theStateSaysWhetherAnalysisIsActuallyRunning twoMessagesInOneNotificationAreTwoContentFreeAlerts
-                whenTheFamilyEndsQueuedScoreReportsAreDeletedToo withdrawDeletesChatTextButKeepsQueuedScoreReportsAndNeedsFreshConsent
+                purgingTheStaleReportHappensInTheCaptureAndAFreshOneFollows settingAThreadAsideDeletesItsUndeliveredReportAndSendsAFreshOne
+                theChildsOwnHandleIsNotAnotherAuthorAndAPausedPhoneStillSpotsAGroup theOngoingNoticeSaysWhetherAnalysisIsOnPausedOrWaiting
+                twoMessagesInOneNotificationAreTwoContentFreeAlerts
             ScreenCaptureConnectionTest: directMessageDisplayNameWithSpacesDoesNotDisableCapture
                 messageContainingProfileControlWordsDoesNotChangeChildIdentityOrStopCapture
                 messageContainingReplyWordsDoesNotTurnUnsentDmDraftIntoStoryReply namedComposerAboveKeyboardDoesNotDisableDirectMessageCapture
@@ -102,12 +82,10 @@ internal object PlayEditionSkips {
         "Its set-up agrees to the automatic capture method, which this edition refuses" to """
             HeldChildWordingTest: childHeaderFollowsTheCollectionMethod storedMessagesAreWipedOnceWhenAnUnreadableReceiptIsFirstSeen
             ImportRequestChildTest: underAutomaticCaptureItIsConsumedAndNothingIsKeptOrShown
-            InstagramImportTest: anImportIsRefusedUnlessTheChildAgreedToUploadAndNothingIsPaused thePromptListsACapturedConversationOldestFirst
-            ParentViewTest: theChildPageListsWhatTheReportEncodesAndTheParentPageShowsTheSameRows theChildPageShowsTagLabelsOnlyWhenTheyAreSent
+            InstagramImportTest: thePromptListsACapturedConversationOldestFirst
             ScoresChildUiTest: parentTurningTheModeOffShowsTheOffPageOnce statusBlockShowsEachStateAndSaysOnlyWhatIsTrueInIt
-            TeenToldTest: aChatNewlyReachingAttentionPostsOnceAndALowOrRepeatedHighOneDoesNot eachKindHasItsOwnNotification
-            UnreadableReceiptHoldTest: aSwitchOffWithAnUnreadableReceiptHoldsCapture noReceiptAndAReadableCaptureReceiptHoldNothing
-            UploadMethodTest: aMethodThatIsNotYetAgreedDoesNotSwitchCaptureOff analysisRunsWithoutTheCaptureConfirmationInUploadMethodOnly
+            UnreadableReceiptHoldTest: noReceiptAndAReadableCaptureReceiptHoldNothing
+            UploadMethodTest: aMethodThatIsNotYetAgreedDoesNotSwitchCaptureOff
                 switchingTheModeOffAfterCaptureRestoresTheEarlierBehaviourOnlyWhenNothingIsHeld
                 theSameObservationsAreKeptInCaptureMethodSoTheGateIsWhatStopsThem theScreenServiceDoesNotEvenTouchInstagramWindowsInUploadMethod
                 theSwitchOffNoticeNoLongerPromisesTheEarlierModeWhileCaptureIsHeld

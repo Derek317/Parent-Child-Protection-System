@@ -90,7 +90,7 @@ class ScoresModeChildTest {
         val t = clock++
         return CapturedText(conversation, body, direction, if (direction == "incoming") conversation else "子女", "", "notification", t, key ?: "$conversation:$body:$t", false, kind)
     }
-    private fun capture(vararg o: CapturedText) = GuardEngine.captureMessages(ctx, o.toList())
+    private fun capture(vararg o: CapturedText) = RiskSeed.store(ctx, o.toList())
     private fun count(table: String) = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { it.moveToFirst(); it.getInt(0) } }
 
     /** Every decrypted record in the outbox, with alert fragments reassembled. */
@@ -120,6 +120,7 @@ class ScoresModeChildTest {
     }
     private fun policyCommand(id: String, enabled: Boolean) = JSONObject().put("type", "scores_mode_policy").put("policy_id", id).put("enabled", enabled)
         .put("scope", scope).put("command_id", UUID.randomUUID().toString()).put("ts_ms", System.currentTimeMillis())
+        .apply { if (!BuildConfig.CAPTURE_SERVICES) put("method", PlayEditionSkips.method) }   // no method means capture
 
     // ---------- model file ----------
     @Test fun importKeepsOnlyAnExactMatch() {
@@ -175,7 +176,7 @@ class ScoresModeChildTest {
         check("child role", { prefs.edit().putString("role", "parent").commit() }, { prefs.edit().putString("role", "child").commit() })
         check("collection", { prefs.edit().putBoolean("collection_withdrawn", true).commit() }, { prefs.edit().putBoolean("collection_withdrawn", false).commit() })
         val ack = prefs.getString("capture_local_ack_id", "")!!
-        check("full capture", { prefs.edit().remove("capture_local_ack_id").commit() }, { prefs.edit().putString("capture_local_ack_id", ack).commit() })
+        if (BuildConfig.CAPTURE_SERVICES) check("full capture", { prefs.edit().remove("capture_local_ack_id").commit() }, { prefs.edit().putString("capture_local_ack_id", ack).commit() })
         check("model", { RiskModelStore.file(ctx).delete() }, { RiskModelStore.file(ctx).writeBytes(tinyBytes) })
         check("device memory", { RiskModelStore.memoryProbe = { 4L shl 30 } }, { RiskModelStore.memoryProbe = { 8L shl 30 } })
         check("pause", { assertTrue(RiskLocal.pause(ctx)) }, { assertTrue(RiskLocal.resume(ctx)) })
@@ -187,11 +188,11 @@ class ScoresModeChildTest {
 
     @Test fun nothingIsStoredOrScoredBeforeTheChildAccepts() {
         assertTrue(installModel()); enablePolicy()
-        assertTrue(RiskLocal.pendingPolicy(ctx)); assertFalse(RiskLocal.active(ctx)); assertEquals(RiskCapture.NORMAL, RiskLocal.captureMode(ctx))
+        assertTrue(RiskLocal.pendingPolicy(ctx)); assertFalse(RiskLocal.active(ctx)); if (BuildConfig.CAPTURE_SERVICES) assertEquals(RiskCapture.NORMAL, RiskLocal.captureMode(ctx))
         capture(obs(text(1)))
         assertEquals(0, count("risk_store"))
-        // The earlier behaviour continues unchanged: the text is still queued for the parent.
-        assertTrue(outbox().any { it.toString().contains(secret) })
+        // Where messages are captured, the earlier behaviour continues unchanged: the text is still queued for the parent.
+        assertEquals(BuildConfig.CAPTURE_SERVICES, outbox().any { it.toString().contains(secret) })
         assertEquals(RiskBatch.Outcome.INACTIVE, runBatch().outcome)
         assertTrue(RiskLocal.accept(ctx)); assertFalse(RiskLocal.pendingPolicy(ctx))
         capture(obs(text(2))); assertEquals(1, count("risk_store"))
@@ -342,16 +343,18 @@ class ScoresModeChildTest {
         activate()
         val naughty = "send nudes ${secret}"
         // captureMessages: keyword alert, unapproved contact, unknown kind, normal and outgoing messages.
-        val sent = capture(obs(naughty, conversation = "badguy"), obs("hi ${secret}", conversation = "stranger"), obs("x ${secret}", conversation = "screen", kind = "unknown"),
-            obs("reply ${secret}", "outgoing"))
-        assertTrue(sent.any { it.getString("reason") == "sexual_or_grooming_content" })
+        if (BuildConfig.CAPTURE_SERVICES) {
+            val sent = capture(obs(naughty, conversation = "badguy"), obs("hi ${secret}", conversation = "stranger"), obs("x ${secret}", conversation = "screen", kind = "unknown"),
+                obs("reply ${secret}", "outgoing"))
+            assertTrue(sent.any { it.getString("reason") == "sexual_or_grooming_content" })
+        } else capture(obs(naughty, conversation = "badguy"), obs("reply ${secret}", "outgoing"))
         // The notification/screen path.
         GuardEngine.sendAlertFromChild(ctx, "sexual_or_grooming_content", "badguy", naughty, bypassDedupe = true)
         GuardEngine.sendAlertFromChild(ctx, "stranger_message", "stranger", "hello ${secret}", bypassDedupe = true)
         GuardEngine.sendAlertFromChild(ctx, "flagged_contact_follow_up", "badguy", "again ${secret}", bypassDedupe = true)
         assertNoPrivateText()
         val alerts = outbox().filter { it.optString("type") == "alert" && !it.optBoolean("relay_control") }
-        assertTrue(alerts.size >= 4)
+        assertTrue(alerts.size >= if (BuildConfig.CAPTURE_SERVICES) 4 else 3)
         for (a in alerts) {
             assertEquals("", a.getString("text")); assertFalse(a.has("matches")); assertFalse(a.has("signals"))
             assertTrue(a.getString("sender").isNotEmpty())
@@ -364,17 +367,17 @@ class ScoresModeChildTest {
     }
     @Test fun pausedAndWithdrawnPhonesStayTextFree() {
         activate(); assertTrue(RiskLocal.pause(ctx))
-        assertEquals(RiskCapture.CONTENT_FREE, RiskLocal.captureMode(ctx))
+        assertCaptureMode(RiskCapture.CONTENT_FREE)
         capture(obs("send nudes ${secret}1", conversation = "badguy"), obs(text(2)))
         assertEquals(0, count("risk_store")); assertNoPrivateText()
         assertTrue(RiskLocal.resume(ctx)); assertTrue(RiskLocal.withdraw(ctx))
         capture(obs("send nudes ${secret}3", conversation = "badguy"), obs(text(4)))
         GuardEngine.sendAlertFromChild(ctx, "stranger_message", "x", "late ${secret}", bypassDedupe = true)
         assertEquals(0, count("risk_store")); assertNoPrivateText()
-        assertTrue(outbox().any { it.optString("reason") == "sexual_or_grooming_content" })
+        assertTrue(outbox().any { it.optString("reason") == if (BuildConfig.CAPTURE_SERVICES) "sexual_or_grooming_content" else "stranger_message" })
         // Only the parent's policy returns the phone to the earlier behaviour.
         enablePolicy(false); capture(obs(text(5)))
-        assertTrue(outbox().any { it.toString().contains(secret) })
+        assertEquals(BuildConfig.CAPTURE_SERVICES, outbox().any { it.toString().contains(secret) })
     }
 
     // ---------- scoring ----------
@@ -761,6 +764,8 @@ class ScoresModeChildTest {
     }
 
     // ---------- review fixes ----------
+    /** Without capture the phone never leaves the upload mode, whatever was agreed. */
+    private fun assertCaptureMode(want: RiskCapture) = assertEquals(if (BuildConfig.CAPTURE_SERVICES) want else RiskCapture.UPLOAD, RiskLocal.captureMode(ctx))
     private fun assertTextFree(vararg messages: CapturedText) {
         capture(*messages)
         assertNoPrivateText()
@@ -770,19 +775,19 @@ class ScoresModeChildTest {
         activate(); capture(obs(text(1))); val before = count("risk_store")
         enablePolicy()   // same family, new policy id
         assertEquals("accepted", RiskLocal.consentState(ctx)); assertTrue(RiskLocal.active(ctx)); assertFalse(RiskLocal.pendingPolicy(ctx))
-        assertEquals(RiskCapture.ACTIVE, RiskLocal.captureMode(ctx)); assertEquals(before, count("risk_store"))
+        assertCaptureMode(RiskCapture.ACTIVE); assertEquals(before, count("risk_store"))
         assertTextFree(obs("send nudes ${secret}x", conversation = "badguy"), obs(text(2)))
         assertEquals(before + 2, count("risk_store"))
     }
     @Test fun aNewEnabledPolicyAfterWithdrawalAsksAgainWhileStayingContentFree() {
         activate(); assertTrue(RiskLocal.withdraw(ctx))
         enablePolicy()
-        assertTrue(RiskLocal.pendingPolicy(ctx)); assertEquals(RiskCapture.CONTENT_FREE, RiskLocal.captureMode(ctx)); assertFalse(RiskLocal.active(ctx))
+        assertTrue(RiskLocal.pendingPolicy(ctx)); assertCaptureMode(RiskCapture.CONTENT_FREE); assertFalse(RiskLocal.active(ctx))
         assertTextFree(obs("send nudes ${secret}y", conversation = "badguy"), obs(text(3)))
         assertEquals(0, count("risk_store"))
-        assertTrue(RiskLocal.accept(ctx)); assertEquals(RiskCapture.ACTIVE, RiskLocal.captureMode(ctx))
+        assertTrue(RiskLocal.accept(ctx)); assertCaptureMode(RiskCapture.ACTIVE)
         // Only a policy that switches the mode off restores the earlier behaviour.
-        enablePolicy(false); assertEquals(RiskCapture.NORMAL, RiskLocal.captureMode(ctx)); assertEquals("none", RiskLocal.consentState(ctx))
+        enablePolicy(false); assertCaptureMode(RiskCapture.NORMAL); assertEquals("none", RiskLocal.consentState(ctx))
     }
 
     @Test fun oneThreadThatThrowsDoesNotStopTheRunOrTheNextOnes() {
@@ -1114,7 +1119,7 @@ class ScoresModeChildTest {
         receiveSigned(policyCommand(id, false).put("ts_ms", System.currentTimeMillis() - 25 * 3_600_000L))
         assertTrue("a 25-hour-old command is rejected", RiskLocal.policyEnabled(ctx)); assertEquals(1, count("risk_store"))
         assertEquals(RelayConsumption.CONSUMED, receiveSigned(policyCommand(id, false)))   // the parent's re-post: same id, fresh time
-        assertFalse(RiskLocal.policyEnabled(ctx)); assertEquals(RiskCapture.NORMAL, RiskLocal.captureMode(ctx)); assertEquals(0, count("risk_store"))
+        assertFalse(RiskLocal.policyEnabled(ctx)); assertEquals(if (BuildConfig.CAPTURE_SERVICES) RiskCapture.NORMAL else RiskCapture.UPLOAD, RiskLocal.captureMode(ctx)); assertEquals(0, count("risk_store"))
         assertEquals(id, RiskLocal.policyId(ctx))
     }
     @Test fun theModelValidReportSurvivesMaintenanceAndAStateReportGoesOutDaily() {
@@ -1148,7 +1153,8 @@ class ScoresModeChildTest {
         activate()
         assertTrue(RiskReporter.send(ctx)); assertTrue(reports().last().getJSONObject("state").getBoolean("active"))
         val ack = prefs.getString("capture_local_ack_id", "")!!
-        prefs.edit().remove("capture_local_ack_id").commit()   // agreed, but full capture is not confirmed
+        // Agreed, but full capture is not confirmed. Without capture: the phone has too little memory for the model.
+        if (BuildConfig.CAPTURE_SERVICES) prefs.edit().remove("capture_local_ack_id").commit() else RiskModelStore.memoryProbe = { 4L shl 30 }
         assertEquals("accepted", RiskLocal.consentState(ctx)); assertTrue(RiskReporter.send(ctx))
         assertFalse(reports().last().getJSONObject("state").getBoolean("active"))
         prefs.edit().putString("capture_local_ack_id", ack).commit()
@@ -1174,12 +1180,14 @@ class ScoresModeChildTest {
         assertTrue(installModel()); enablePolicy()
         GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Brute-Force Protection", "locked for 10 minutes", bypassDedupe = true)
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
-        capture(obs("send nudes ${secret}", conversation = "badguy"), obs(text(2)))
-        assertTrue(outbox().any { it.toString().contains(secret) })
+        if (BuildConfig.CAPTURE_SERVICES) {
+            capture(obs("send nudes ${secret}", conversation = "badguy"), obs(text(2)))
+            assertTrue(outbox().any { it.toString().contains(secret) })
+        }
         assertTrue(RiskLocal.accept(ctx))
         assertNoPrivateText()
         val alerts = outbox().filter { it.optString("type") == "alert" && !it.optBoolean("relay_control") }
-        assertTrue("the tamper alert and the heartbeat (a tamper alert while the listener is off) survive", alerts.count { it.getString("reason") == "tamper_attempt" } >= 2)
+        assertTrue("the tamper alert and the heartbeat (a tamper alert while a listener that should run is off) survive", alerts.count { it.getString("reason") in setOf("tamper_attempt", "heartbeat_ok") } >= 2)
         assertTrue(outbox().none { it.optString("type") == "captured_message" })
         assertTrue(alerts.none { it.getString("reason") == "sexual_or_grooming_content" || it.getString("reason") == "stranger_message" })
     }
@@ -1231,7 +1239,7 @@ class ScoresModeChildTest {
         postPlainAlertThroughTheQueue("stranger_message", "built before the child agreed ${secret}")
         GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Guard", "device event", bypassDedupe = true)
         val message = alertsOut().filter { it.getString("reason") != "tamper_attempt" }
-        assertTrue(message.size >= 3)
+        assertTrue(message.size >= if (BuildConfig.CAPTURE_SERVICES) 3 else 2)
         for (a in message) { assertEquals("", a.getString("text")); assertTrue(a.toString(), a.optBoolean("content_free")) }
         assertTrue(message.any { it.getString("sender") == "late_builder" })
         assertTrue(alertsOut().filter { it.getString("reason") == "tamper_attempt" }.none { it.has("content_free") })
