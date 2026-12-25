@@ -16,8 +16,8 @@ Each phone shows the complete bilingual Terms of Service offline on its first sc
 
 ## What stays on the teen's phone
 
-- **The imported file.** It is read as a stream and is not copied into Convoy. Only message text, direction, time and the conversation label of one-to-one chats are kept; group chats are skipped. The file itself stays wherever the teen saved it; delete it there when it is no longer needed.
-- **Stored chat text.** Kept only on the teen's phone, in an encrypted store: the latest 60 messages per conversation and nothing older than 14 days. It is read only by the risk model on the phone, and is never sent to the relay or the parent.
+- **The imported file.** It is read as a stream and is not copied into Convoy. Only message text, direction, time and the conversation label of one-to-one chats are kept; group chats are skipped. Only the JSON format is accepted, because the HTML format does not list who is in each chat. The file itself stays wherever the teen saved it and is not encrypted; delete it there after importing.
+- **Stored chat text.** Kept only on the teen's phone, in an encrypted store: up to the latest 600 messages per conversation and nothing older than 14 days. It is read only by the risk model on the phone, and is never sent to the relay or the parent.
 - **The risk model.** It arrives with the install and runs on the teen's phone, only while the phone is charging. No message text is sent anywhere for analysis.
 - **The teen's agreement and the time of the last import.** Small encrypted records on the phone.
 
@@ -59,7 +59,7 @@ The parent screens require the phone's biometric or screen lock and relock when 
 ## Retention and deletion
 
 - **Teen's phone, waiting to be sent.** New records waiting to be sent are kept for at most 72 hours, then removed.
-- **Teen's phone, stored chat text.** Latest 60 messages per conversation, nothing older than 14 days. Deleted when the teen withdraws, the parent switches the mode off, the model is removed, the role or family changes, or the room is deleted. Pausing does not delete it.
+- **Teen's phone, stored chat text.** Up to the latest 600 messages per conversation, nothing older than 14 days. Deleted when the teen withdraws, the parent switches the mode off, the model is removed, the role or family changes, or the room is deleted. Pausing does not delete it.
 - **Relay, not yet collected.** Encrypted packets that have not been collected are kept for at most 7 days, and are removed sooner once collected. The relay also keeps content-free packet records (identifier hashes, type and deadline) for up to 90 days after each packet's deadline.
 - **Relay, no connection.** If neither phone has connected for 90 days in a row, the room registration and any waiting packets are deleted. An authenticated parent can also delete the room in the app, which reports whether the relay confirmed it.
 - **Parent's phone.** New archive records are kept 30 days by default, counted from when the parent's phone receives them, with shorter periods available. A single record can be kept once for 90 days. Scores that were already received stay after the teen withdraws, and expire with the archive. They hold no message text but do hold the other account's name, which is personal data.
