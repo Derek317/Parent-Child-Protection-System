@@ -195,6 +195,39 @@ object GuardEngine {
         outboxRetryWake?.cancel(false)
         outboxRetryWake = outboxRetryTimer.schedule({ if (captureRelaySession(app) == session) retryPendingAlerts(app) }, maxOf(0L, at - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS)
     }
+    /**
+     * Child: records that met a locked database (another thread of this app is writing for longer than SQLite waits). They run again in
+     * order, away from the caller; [LOCKED_RETRY_MS] is the wait before each new try, and a write that is through starts the waits again.
+     * shortcut: held in memory only, so they end with the process; store them outside the database if that is ever seen to happen.
+     */
+    private class LateWrite(val write: () -> Unit, val giveUp: () -> Unit)
+    private val lateWrites = LinkedHashMap<String, LateWrite>()
+    private val lateMarks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile internal var LOCKED_RETRY_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L, 60_000L, 60_000L, 60_000L, 60_000L, 60_000L)
+    private fun locked(e: Exception) = e is android.database.sqlite.SQLiteDatabaseLockedException || e is android.database.sqlite.SQLiteTableLockedException
+    private fun waitsForDatabase(prefix: String) = synchronized(lateWrites) { lateWrites.keys.any { it.startsWith(prefix) } }
+    /** [write] throws when the database is still locked. False when nothing more can wait; the same [key] waits once. */
+    private fun writeLater(key: String, giveUp: () -> Unit = {}, write: () -> Unit): Boolean = synchronized(lateWrites) {
+        if (key in lateWrites) return true
+        if (lateWrites.size >= 500) return false
+        lateWrites[key] = LateWrite(write, giveUp)
+        if (lateWrites.size == 1) runLateWrites(0, LOCKED_RETRY_MS[0])
+        true
+    }
+    private fun runLateWrites(tries: Int, waitMs: Long) {
+        outboxRetryTimer.schedule({
+            val (key, late) = synchronized(lateWrites) { lateWrites.entries.first().toPair() }
+            var next = 0; var done = true
+            try { late.write() } catch (e: Exception) {
+                next = minOf(tries + 1, LOCKED_RETRY_MS.size - 1); done = !locked(e) || tries + 1 >= LOCKED_RETRY_MS.size
+                if (done) try { late.giveUp() } catch (_: Exception) {}
+            }
+            synchronized(lateWrites) {
+                if (done) lateWrites.remove(key)
+                if (lateWrites.isNotEmpty()) runLateWrites(next, if (next == 0) 0L else LOCKED_RETRY_MS[next])
+            }
+        }, waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
     /** Tests only: runs on a delivery worker as it ends, before it gives the delivery slot back. */
     @Volatile internal var beforeDeliveryWorkerEndsForTest: (() -> Unit)? = null
     /** A QR-join password check runs off the main thread; set and cleared on it, so the UI-thread checks refuse meanwhile and every attempt stays in order. */
@@ -1722,8 +1755,12 @@ object GuardEngine {
     }
 
     /** Queue observations and their content-free screen window atomically; network stays outside pollLock. */
-    fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null):List<JSONObject> {
+    fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null,late:Boolean=false):List<JSONObject> {
         val accepted=mutableListOf<JSONObject>();var tellTeen=false
+        val session=expectedSession ?: captureRelaySession(ctx);val place="capture:${windowKey.orEmpty()}|"
+        fun captureLater()=writeLater("$place$observations"){captureMessages(ctx,observations,windowKey,session,late=true)}
+        // Pictures of one chat are kept in the order in which they were seen.
+        if(!late && windowKey!=null && waitsForDatabase(place)){captureLater();return emptyList()}
         try {
             synchronized(pollLock) {
                 if(stopping!=null || !fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
@@ -1791,6 +1828,8 @@ object GuardEngine {
                     bypassDedupe=true,fromNotification=r.optString("capture_source")=="notification",expectedSession=expectedSession)
             }
         } catch(e:Exception) {
+            if(late && locked(e))throw e
+            if(locked(e) && captureLater()){cpLastHttpStatus=L("儲存空間使用中 · 稍後再保留對話", "The storage is busy · the conversation is kept shortly");return emptyList()}
             accepted.clear();cpLastHttpStatus=L("未能保留對話 · ${e.javaClass.simpleName} · 請保持畫面並重試", "Could not keep the conversation · ${e.javaClass.simpleName} · keep the screen open and try again")
             return emptyList()
         }
@@ -1895,11 +1934,20 @@ object GuardEngine {
      * Child, alerts only: runs [send] unless the message [sig] was reported within [repeatMs], also before a restart.
      * True when it is reported now or was; false when it could not be queued, so the next look tries again.
      */
-    fun reportOnce(ctx: Context, sig: String, repeatMs: Long, send: () -> Boolean): Boolean = try {
-        val scope = getChannelTopic(ctx); val now = wallClock()
-        FamilyEvidence(ctx).use { it.reported(scope, sig, now, repeatMs) } ||
-            send().also { if (it) FamilyEvidence(ctx).use { db -> db.markReported(scope, sig, now) } }
-    } catch (_: Exception) { false }
+    fun reportOnce(ctx: Context, sig: String, repeatMs: Long, late: Boolean = false, send: () -> Boolean): Boolean = try {
+        val scope = getChannelTopic(ctx); val now = wallClock(); val mark = "$scope|$sig"
+        fun mark() = FamilyEvidence(ctx).use { it.markReported(scope, sig, now) }
+        mark in lateMarks || FamilyEvidence(ctx).use { it.reported(scope, sig, now, repeatMs) } || send().also { sent ->
+            if (sent) try { mark() } catch (e: Exception) {
+                // The alert is on its way: remember it here until the database takes the note, so that it is not sent twice.
+                if (locked(e)) { lateMarks.add(mark); if (!writeLater("mark:$mark", { lateMarks.remove(mark) }) { mark(); lateMarks.remove(mark) }) lateMarks.remove(mark) }
+            }
+        }
+    } catch (e: Exception) {
+        if (late && locked(e)) throw e
+        if (locked(e)) writeLater("report:$sig") { reportOnce(ctx, sig, repeatMs, true, send) }
+        false
+    }
 
     // Child: reading of notifications starts here (set at every moment at which it was not allowed); the time of the newest message that came
     // while it was not allowed, by Instagram's own clock; and when notification access was last known to work.
@@ -2000,7 +2048,8 @@ object GuardEngine {
         return null
     }
 
-    /** True when the alert is in the queue, or the same one was sent moments ago. */
+    private const val LATE_ALERT = "alert:"
+    /** True when the alert is in the queue or waits for the database, or the same one was sent moments ago. */
     fun sendAlertFromChild(
         ctx: Context,
         reason: String,
@@ -2057,7 +2106,7 @@ object GuardEngine {
         }.toString()
 
         postEncryptedToChannel(ctx, topic, token, plain, onComplete,expectedSession,dueNow)
-        val queued = runCatching { FamilyEvidence(ctx).use { it.hasQueuedEvent(topic, eventId) } }.getOrDefault(false)
+        val queued = waitsForDatabase("$LATE_ALERT$eventId") || runCatching { FamilyEvidence(ctx).use { it.hasQueuedEvent(topic, eventId) } }.getOrDefault(false)
         if (!bypass && !queued) recentAlerts.remove(dedupeKey)
         return queued
     }
@@ -2156,14 +2205,15 @@ object GuardEngine {
         plainJson: String,
         onComplete: ((Boolean, String) -> Unit)?,
         expectedSession: Triple<String,String,Int>? = null,
-        dueNow: Boolean = false
+        dueNow: Boolean = false,
+        late: Boolean = false
     ) {
         if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,L("擷取與待傳送已停止", "Capture and queued sending are stopped"));return}
         val payload = JSONObject(plainJson)
         if (payload.optString("type") == "alert") {
+            val queuedSession = expectedSession ?: captureRelaySession(ctx)
             try {
                 val receiptRequested = hasSecureParentCommands(ctx)
-                val queuedSession = expectedSession ?: captureRelaySession(ctx)
                 val queued=synchronized(pollLock) {
                     if (!isChildMode(ctx) || getOrCreateFamilyToken(ctx) != token || captureRelaySession(ctx)!=queuedSession) false
                     else {
@@ -2184,12 +2234,22 @@ object GuardEngine {
                 cpLastHttpStatus = L("已加密儲存，等待中繼站接收", "Saved encrypted, waiting for the relay to accept it")
                 retryPendingAlerts(ctx, justQueued = true)
             } catch (e: Exception) {
+                if (locked(e)) {
+                    if (late) throw e
+                    val id = payload.getString("event_id")
+                    val giveUp = { completeAlertCallback(onComplete, false, L("未能儲存警報：儲存空間一直使用中", "The alert could not be saved: the storage stayed busy")) }
+                    // Same event id and session: it is queued once, and not at all after a stop or a new pairing.
+                    if (writeLater("$LATE_ALERT$id", giveUp) {
+                        if (stopping.let { it != null && it.only != id }) giveUp()
+                        else postEncryptedToChannel(ctx, topic, token, plainJson, onComplete, queuedSession, dueNow, late = true)
+                    }) { cpLastHttpStatus = L("儲存空間使用中 · 稍後再儲存警報", "The storage is busy · the alert is saved shortly"); return }
+                }
                 cpLastHttpStatus = L("未能儲存或傳送 · ${e.javaClass.simpleName}", "Could not save or send · ${e.javaClass.simpleName}")
                 completeAlertCallback(onComplete,false,cpLastHttpStatus)
             }
             return
         }
-        val origin=captureRelaySession(ctx)
+        val origin=expectedSession ?: captureRelaySession(ctx)
         try {
             val type=payload.optString("type")
             require(topic==getChannelTopicForToken(token) && token in relayRouteTokens(ctx))
@@ -2219,6 +2279,9 @@ object GuardEngine {
             cpLastHttpStatus=L("指令已加密保留 · 等待中繼確認", "Command saved encrypted · waiting for the relay to confirm")
             retryPendingAlerts(ctx, justQueued = true)
         } catch(e:Exception) {
+            if(late && locked(e))throw e
+            // Nobody waits for the answer of this record: it waits here instead. The payload already carries its command id.
+            if(locked(e) && onComplete==null && writeLater("control:${payload.optString("command_id")}"){postEncryptedToChannel(ctx,topic,token,payload.toString(),null,origin,late=true)})return
             cpLastHttpStatus=L("未能保留指令 · ${e.javaClass.simpleName}", "Could not keep the command · ${e.javaClass.simpleName}")
             completeAlertCallback(onComplete,false,cpLastHttpStatus)
         }

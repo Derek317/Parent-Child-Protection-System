@@ -1216,7 +1216,7 @@ class ScoresModeChildTest {
         val m = GuardEngine::class.java.declaredMethods.first { it.name == "postEncryptedToChannel" }.apply { isAccessible = true }
         val plain = JSONObject().put("type", "alert").put("event_id", UUID.randomUUID().toString()).put("reason", reason).put("sender", "late_builder")
             .put("text", text).put("ts_ms", System.currentTimeMillis()).put("time", "10:00:00")
-        m.invoke(GuardEngine, ctx, scope, token, plain.toString(), null, null, false)
+        m.invoke(GuardEngine, ctx, scope, token, plain.toString(), null, null, false, false)
     }
     @Test fun theContentFreeMarkerIsOnEveryTextlessAlertAndNeverOnOrdinaryOnes() {
         // Mode off: ordinary alerts, no marker.
