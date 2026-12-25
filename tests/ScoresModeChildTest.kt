@@ -319,22 +319,24 @@ class ScoresModeChildTest {
         val raw = ctx.getDatabasePath("family_evidence.db").readBytes().toString(Charsets.ISO_8859_1)
         assertFalse(raw.contains(secret))
     }
-    @Test fun sixtyMessagesPerThreadAndFourteenDaysAreEnforced() {
+    @Test fun theMessageLimitPerThreadAndFourteenDaysAreEnforced() {
+        val limit = RiskLimits.MESSAGES
         activate()
-        capture(*(1..70).map { obs(text(it)) }.toTypedArray())
-        assertEquals(60, count("risk_store"))
+        for (part in (1..limit + 10).chunked(100)) capture(*part.map { obs(text(it)) }.toTypedArray())
+        assertEquals(limit, count("risk_store"))
         FamilyEvidence(ctx).use { db ->
-            val kept = db.riskThreadMessages(scope, db.riskDueThreads(scope).single().first, 100).map { it.text }
-            assertEquals((11..70).map { text(it) }, kept)
+            val kept = db.riskThreadMessages(scope, db.riskDueThreads(scope).single().first, limit + 100).map { it.text }
+            assertEquals((11..limit + 10).map { text(it) }, kept)
+            assertEquals("messages that were dropped unread are not silent", 1, db.riskPartialCount(scope, System.currentTimeMillis()))
         }
         val now = System.currentTimeMillis()
         FamilyEvidence(ctx).use { db ->
             assertTrue(db.storeRiskMessage(scope, "old", "k", "old friend", "incoming", "old ${secret}", now - 13 * day, now - 13 * day, 0, now))
-            db.pruneExpired(scope, now + day / 2); assertEquals(61, count("risk_store"))
+            db.pruneExpired(scope, now + day / 2); assertEquals(limit + 1, count("risk_store"))
             db.pruneExpired(scope, now + 2 * day)   // the 13-day-old row is now 15 days old
-            assertEquals(60, count("risk_store"))
+            assertEquals(limit, count("risk_store"))
             assertTrue(db.storeRiskMessage(scope, "ancient", "k", "old friend", "incoming", "x", now - 15 * day, now - 15 * day, 0, now))
-            assertEquals(60, count("risk_store"))
+            assertEquals(limit, count("risk_store"))
         }
     }
     // ---------- every child-to-parent path ----------
@@ -378,17 +380,17 @@ class ScoresModeChildTest {
     }
 
     // ---------- scoring ----------
-    @Test fun eachThreadIsScoredOnItsLatest30MessagesWithTheExactPrompt() {
+    @Test fun aLongThreadIsScoredInBlocksOf30WithTheExactPrompt() {
         activate()
         capture(*(1..45).map { obs(text(it), if (it % 2 == 0) "outgoing" else "incoming") }.toTypedArray())
         capture(obs("other ${secret}", conversation = "second friend"))
         val scorer = FakeScorer()
         val result = runBatch(scorer)
-        assertEquals(RiskBatch.Outcome.COMPLETED, result.outcome); assertEquals(2, result.scored)
+        assertEquals(RiskBatch.Outcome.COMPLETED, result.outcome); assertEquals(3, result.scored)
         val instruction = ctx.resources.openRawResource(R.raw.risk_instruction_v1).readBytes().toString(Charsets.UTF_8)
-        val expected = (16..45).map { RiskMessage(if (it % 2 == 0) "child" else "other", text(it)) }
-        assertTrue(scorer.prompts.contains(RiskPrompt.render(instruction, expected)))
-        assertEquals(2, scorer.prompts.size); assertTrue(scorer.closed)
+        // The newest 30 first, then the older ones together with the five that follow them.
+        for (block in listOf(16..45, 1..30)) assertTrue("$block", scorer.prompts.contains(RiskPrompt.render(instruction, block.map { RiskMessage(if (it % 2 == 0) "child" else "other", text(it)) })))
+        assertEquals(3, scorer.prompts.size); assertTrue(scorer.closed)
         assertEquals(0, FamilyEvidence(ctx).use { it.riskDueThreads(scope).size })
         assertEquals(RiskBatch.Result(RiskBatch.Outcome.COMPLETED), runBatch())   // nothing new: nothing scored
         assertTrue(RiskLocal.lastRun(ctx) > 0)
@@ -482,10 +484,11 @@ class ScoresModeChildTest {
         capture(*Array(12) { obs(text(it) + " " + "填".repeat(300)) })
         // The context holds roughly three of these messages: the full window overflows, a cut-down one fits.
         val fits = RiskPrompt.render("", emptyList()).length + 1200
-        val scorer = FakeScorer(logits = { if (it.length > fits + (RiskBatch.instructionLoader(ctx)?.length ?: 0)) throw RiskContextTooLong() else FakeScorer.HIGH })
+        val room = fits + (RiskBatch.instructionLoader(ctx)?.length ?: 0)
+        val scorer = FakeScorer(logits = { if (it.length > room) throw RiskContextTooLong() else FakeScorer.HIGH })
         assertEquals(0, runBatch(scorer).needsReview)
         FamilyEvidence(ctx).use { db -> val row = db.riskReportRows(scope, System.currentTimeMillis()).single(); assertNotNull(row.score); assertNull(row.reason) }
-        assertTrue(scorer.prompts.last().contains(text(11)))
+        assertTrue("the newest first", scorer.prompts.first { it.length <= room }.contains(text(11)))
     }
     @Test fun aWrongModelFileIsNotLoadedAndTheParentIsToldItMismatches() {
         activate(); capture(obs(text(1)))
@@ -882,7 +885,7 @@ class ScoresModeChildTest {
         }
         prefs.edit().remove("scores_report_due").commit()
         FamilyEvidence(ctx).use { db ->
-            assertEquals(13, db.readableDatabase.version)
+            assertEquals(14, db.readableDatabase.version)
             assertTrue("the schema 10 index", stampIndexed(db))
             assertEquals("v8 'counted, not stored' rows are not excluded groups", 0, count("risk_unknown")); assertEquals(0, count("risk_store")); assertEquals(0, count("risk_authors"))
             assertTrue("the parent is told at the next report", prefs.getBoolean("scores_report_due", false))
@@ -903,7 +906,7 @@ class ScoresModeChildTest {
         assertTrue(before.toString(), before.getValue("risk_store") > 0 && before.getValue("risk_unknown") > 0 && before.getValue("risk_authors") > 0)
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
         prefs.edit().remove("scores_report_due").commit()
-        FamilyEvidence(ctx).use { db -> assertEquals(13, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
+        FamilyEvidence(ctx).use { db -> assertEquals(14, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
         assertEquals("every risk row kept", before, tables.associateWith { count(it) })
         assertFalse("nothing to tell the parent", prefs.getBoolean("scores_report_due", false))
     }
@@ -914,7 +917,7 @@ class ScoresModeChildTest {
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
         // A 6.0 / 6.0.2 store: schema 9 without the index.
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
-        FamilyEvidence(ctx).use { db -> assertEquals(13, db.readableDatabase.version) }
+        FamilyEvidence(ctx).use { db -> assertEquals(14, db.readableDatabase.version) }
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
     }
     @Test fun agreementToOlderWordingIsAskedForAgainWithoutStoringOrForwardingText() {
@@ -1369,7 +1372,7 @@ class ScoresModeChildTest {
             sql.version = 12
         }
         FamilyEvidence(ctx).use { db ->
-            assertEquals(13, db.readableDatabase.version)
+            assertEquals(14, db.readableDatabase.version)
             assertEquals(listOf(40.0), db.riskReportRows(scope, now).map { it.score })
             db.storeRiskMessage(scope, "m2", "k", "friend", "incoming", "y", now, 2, 2, now)
             val thread = db.riskDueThreads(scope).single()

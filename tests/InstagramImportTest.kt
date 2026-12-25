@@ -284,9 +284,11 @@ class InstagramImportTest {
         val texts = stored(RiskLimits.MESSAGES + 100)
         assertEquals(RiskLimits.MESSAGES, count("risk_store")); assertEquals(RiskLimits.MESSAGES, texts.size)
         assertTrue("the newest are kept, oldest first", texts.first().endsWith("message number ${RiskLimits.MESSAGES}.") && texts.last().endsWith("message number 1."))
+        assertEquals("what did not fit is not silent", 1, FamilyEvidence(ctx).use { it.riskPartialCount(scope, now) })
         FamilyEvidence(ctx).use { it.wipeRisk() }
         assertEquals(ImportResult.OK, import(json(chat + old, now = now).toByteArray()).result)
         assertEquals(4, count("risk_store")); assertTrue(stored().none { it.contains("ancient") })
+        assertEquals("messages past the 14 days are the stated limit, not a gap", 0, FamilyEvidence(ctx).use { it.riskPartialCount(scope, now) })
     }
     @Test fun badFilesStoreNothing() {
         activate(ScoresMethod.UPLOAD)

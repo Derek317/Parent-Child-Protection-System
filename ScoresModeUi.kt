@@ -197,8 +197,8 @@ internal object ScoresUi {
         null -> "textSecondary"
     }
     fun reviewWords(reason: String?): String = when (reason) {
-        "context_too_long" -> L("對話太長，模型未能處理，暫時沒有分數。", "The chat is too long for the model to process, so there is no score for now.")
-        else -> L("模型未能肯定，內容可能不足以判斷，暫時沒有分數。", "The model could not be sure, and there may not be enough to judge, so there is no score for now.")
+        "context_too_long" -> L("對話裡有一則訊息太長，模型未能處理，暫時沒有分數。", "A message in this chat is too long for the model to process, so there is no score for now.")
+        else -> L("未能給出分數：模型未能肯定，內容可能不足以判斷，或匯入的檔案分不出對話中的兩個人。", "There is no score: the model could not be sure, there may not be enough to judge, or the imported file does not tell the two people in the chat apart.")
     }
     fun scoreText(row: RiskScoreRow): String = row.score?.let { "${whole(it)} / 100" } ?: reviewWords(row.reviewReason)
     fun rowDescription(row: RiskScoreRow): String {
@@ -220,7 +220,13 @@ internal object ScoresUi {
     val LIMITS_NOTICE get() = L("分數來自一個用虛構對話、經同意收集的少量真實誘騙對話、開發者自己的普通聊天及研究資料集 PAN-12 訓練及測試的模型，可能高估，也可能漏掉真正的風險，尤其無法可靠分辨成年人之間的性對話與誘騙。沒有證據顯示它能可靠偵測真正的誘騙。它是一個訊號，不是結論。", "Scores come from a model trained and tested on invented chats, a small number of real grooming chats collected with consent, the developer's own ordinary chats, and the PAN-12 research dataset. It can score too high, and it can miss real risk, especially because it cannot reliably tell sexual conversation between adults from grooming. It is not shown to detect real grooming reliably. It is a signal, not a conclusion.")
     val NEXT_STEPS get() = L("下一步：先和孩子好好談談。如果你認為孩子有即時危險，請致電 999（香港）。", "Next step: talk with your child first. If you think your child is in immediate danger, call 999 (Hong Kong).")
     val NO_MESSAGES get() = L("在這個模式下，你不會收到訊息內容。", "In this mode you do not receive message content.")
-    fun unknownText(n: Int) = L("被視為群組聊天而沒有被分析的對話：$n 個。", "Chats treated as group chats and not analysed: $n.")
+    fun unknownText(n: Int) = L("被視為群組聊天而沒有被分析的對話：$n 個。群組聊天完全不會被分析，所以有人可以在對話中加入另一個帳戶來避開分析。如有新的群組聊天，請和孩子談一談。", "Chats treated as group chats and not analysed: $n. Group chats are not analysed at all, so someone can avoid analysis by adding another account to a chat. Ask your child about new group chats.")
+    /** Said whenever the child's phone left messages out, so that a low score is not read as "the whole chat was checked". */
+    fun partlyReadText(n: Int): String? = if (n <= 0) null else L("有 $n 個對話只分析了部分訊息（訊息太多、太長，或仍在等候下一次分析）。這些對話的分數未必反映整個對話。", "In $n chats, some messages were not analysed (too many, too long, or still waiting for the next analysis). Their scores may not reflect the whole chat.")
+    val UPLOAD_COVERAGE get() = L("只涵蓋子女匯入的檔案裡的對話。Convoy 無法知道檔案是否完整。", "Only chats in the file your child imported are covered. Convoy cannot tell whether the file is complete.")
+    val KEY_UPDATE_TITLE get() = L("更新家庭金鑰？", "Update the family key?")
+    val KEY_UPDATE_BODY get() = L("更新後，子女手機上為分析儲存的訊息會被刪除，未分析的不會有分數。如使用手動上載，子女需要再匯入一次。你已收到的分數會保留。", "The update deletes the messages stored for analysis on your child's phone, and any not analysed yet get no score. With manual upload your child has to import again. Scores you already received stay.")
+    val KEY_UPDATE_CONFIRM get() = L("更新金鑰", "Update the key")
     fun staleBody(receivedAt: Long, now: Long = System.currentTimeMillis()) = L("已超過 ${hoursSince(receivedAt, now)} 小時沒有收到子女手機的報告。最後一次報告：${time(receivedAt)}。", "No report has arrived from your child's phone for more than ${hoursSince(receivedAt, now)} hours. Last report: ${time(receivedAt)}.")
 
     data class StateCopy(val title: String, val body: String, val next: String)
@@ -290,8 +296,8 @@ internal object ScoresUi {
 
     val PARENT_ON_TITLE get() = L("改用「僅分數模式」？ / Switch to scores-only mode?", "Switch to scores-only mode?")
     val PARENT_ON_POINTS get() = listOf(
-        if (!GuardEngine.captureServicesAvailable) L("子女手機會在充電時，於手機上分析子女自己匯入的 Instagram 資料中的一對一對話；群組聊天不會被分析。你只會收到分數、對方的帳戶名稱、風險標籤和不含文字的通知。\nYour child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed. You receive only scores, the other account's name, risk labels and notices without text.", "Your child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed. You receive only scores, the other account's name, risk labels and notices without text.") else
-        L("子女手機會在充電時，於手機上分析一對一對話。從畫面讀取的對話無法與群組聊天區分，所以孩子打開的群組聊天也可能被分析；已知是群組的對話不會被分析。你只會收到分數和不含文字的提醒。\nYour child's phone analyses one-to-one chats on the phone while charging. Chats read from the screen cannot be told apart from group chats, so a group chat the child opens may be analysed too; a chat known to be a group is not analysed. You receive scores and alerts without text.", "Your child's phone analyses one-to-one chats on the phone while charging. Chats read from the screen cannot be told apart from group chats, so a group chat the child opens may be analysed too; a chat known to be a group is not analysed. You receive scores and alerts without text."),
+        if (!GuardEngine.captureServicesAvailable) L("子女手機會在充電時，於手機上分析子女自己匯入的 Instagram 資料中的一對一對話；群組聊天不會被分析，很長的對話可能只分析到一部分。你只會收到分數、對方的帳戶名稱、風險標籤和不含文字的通知。\nYour child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed, and a very long chat may be analysed only in part. You receive only scores, the other account's name, risk labels and notices without text.", "Your child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed, and a very long chat may be analysed only in part. You receive only scores, the other account's name, risk labels and notices without text.") else
+        L("子女手機會在充電時，於手機上分析一對一對話。從畫面讀取的對話無法與群組聊天區分，所以孩子打開的群組聊天也可能被分析；已知是群組的對話不會被分析，很長的對話可能只分析到一部分。你只會收到分數和不含文字的提醒。\nYour child's phone analyses one-to-one chats on the phone while charging. Chats read from the screen cannot be told apart from group chats, so a group chat the child opens may be analysed too; a chat known to be a group is not analysed, and a very long chat may be analysed only in part. You receive scores and alerts without text.", "Your child's phone analyses one-to-one chats on the phone while charging. Chats read from the screen cannot be told apart from group chats, so a group chat the child opens may be analysed too; a chat known to be a group is not analysed, and a very long chat may be analysed only in part. You receive scores and alerts without text."),
         L("已經配對的家庭：新訊息的文字不會再傳到你的手機。\nFor an existing family, the text of new messages stops reaching your phone.", "For an existing family, the text of new messages stops reaching your phone."),
         L("你手機上現有的封存會保留，直到你自己刪除。\nThe existing archive stays on your phone until you delete it.", "The existing archive stays on your phone until you delete it."),
         L("在這個模式下，即使遇到緊急情況，你也不能閱讀訊息內容。\nIn this mode you cannot read messages, even in an emergency.", "In this mode you cannot read messages, even in an emergency."),
@@ -495,6 +501,7 @@ internal object ScoresChildCopy {
     fun lastRun(s: RiskChildStatus): String = s.lastRun?.let { L("上次運行：${ScoresUi.time(it)} · ${s.scoredCount} 個對話\nLast run: ${ScoresUi.time(it)} · ${s.scoredCount} conversations", "Last run: ${ScoresUi.time(it)} · ${s.scoredCount} conversations") }
         ?: L("尚未運行\nNot run yet", "Not run yet")
     fun unknown(n: Int) = L("被視為群組而未分析的聊天：$n 個\nGroup chats set aside, not analysed: $n", "Group chats set aside, not analysed: $n")
+    fun partlyRead(n: Int): String? = if (n <= 0) null else L("有部分訊息未分析的聊天：$n 個（訊息太多、太長，或等候下一次分析）\nChats with messages not analysed: $n (too many, too long, or waiting for the next run)", "Chats with messages not analysed: $n (too many, too long, or waiting for the next run)")
     val PAUSE_FAILED get() = L("未能暫停，狀態沒有改變。請再試一次。\nCould not pause. Nothing changed. Please try again.", "Could not pause. Nothing changed. Please try again.")
     val RESUME_FAILED get() = L("未能恢復，狀態沒有改變。請再試一次。\nCould not resume. Nothing changed. Please try again.", "Could not resume. Nothing changed. Please try again.")
     val WITHDRAW_FAILED get() = L("未能撤回，狀態沒有改變，儲存的訊息仍在。請再試一次。\nCould not withdraw. Nothing changed and the stored messages are still here. Please try again.", "Could not withdraw. Nothing changed and the stored messages are still here. Please try again.")

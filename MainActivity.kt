@@ -320,7 +320,9 @@ object GuardEngine {
     private const val HELD_FAMILIES = "held_families_json"
     /** Parent: the last pairing did not complete and the previous child phone was kept (overview note until "Got it" or the next Accept). */
     private const val PAIRING_RESTORED = "child_pairing_restored"
-    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
+    /** Parent: when the paired child phone was accepted. A scores state received before that is another pairing's and says nothing about this one. */
+    internal const val SCORES_PAIRED_AT_MS = "scores_child_paired_at_ms"
+    private val parentChildKeys = listOf(PINNED_CHILD_KEY, SCORES_PAIRED_AT_MS, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -2013,7 +2015,8 @@ object GuardEngine {
         val now = System.currentTimeMillis()
         val payload = JSONObject().put("type", "scores_mode_policy").put("policy_id", id).put("enabled", enabled).put("ts_ms", now)
         if (method != ScoresMethod.CAPTURE) payload.put("method", method)
-        payload.put("accepts_tags", true)
+        // What this parent phone can read; the child sends the rest only to a parent that says so.
+        payload.put("accepts_tags", true).put("accepts_partly_read", true)
         if (postControlChecked(ctx, topic, token, payload) == null) return false
         return RiskLocal.saveParentPolicy(ctx, id, enabled, now, method)
     }
@@ -2387,7 +2390,7 @@ object GuardEngine {
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
-            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE),inner.optBoolean("accepts_tags",false))
+            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE),inner.optBoolean("accepts_tags",false),inner.optBoolean("accepts_partly_read",false))
             // Content-free: no field of it is read. Shown or ignored on the child's side; consumed either way.
             "import_request" -> if(role=="child")RiskLocal.receiveImportRequest(ctx)
             "scores_mode_report" -> if(role=="parent") {
@@ -5440,6 +5443,7 @@ class MainActivity : Activity() {
         if (s.consent != "none") {
             card.addView(label(ScoresChildCopy.lastRun(s), 13f, t.textSecondary, bottomPad = 8).apply { tag = "scores_last_run" })
             card.addView(label(ScoresChildCopy.unknown(s.unknownThreads), 13f, t.textSecondary, bottomPad = 8))
+            ScoresChildCopy.partlyRead(s.partlyRead)?.let { card.addView(label(it, 13f, t.textSecondary, bottomPad = 8).apply { tag = "scores_partly_read" }) }
         }
         if (s.consent == "accepted") {
             if (s.paused) card.addView(actionButton(ScoresChildCopy.RESUME, t.btnPrimaryBg, t.btnPrimaryText) {
@@ -5714,6 +5718,8 @@ class MainActivity : Activity() {
         notice.addView(label(ScoresUi.LIMITS_NOTICE, 14f, t.textPrimary, bottomPad = 8))
         notice.addView(label(ScoresUi.NEXT_STEPS, 14f, t.textSecondary, bottomPad = 8))
         m.state?.let { notice.addView(label(ScoresUi.unknownText(it.unknownThreads), 14f, t.textSecondary, bottomPad = 8).apply { tag = "scores_unknown" }) }
+        m.state?.let { ScoresUi.partlyReadText(it.partlyRead) }?.let { notice.addView(label(it, 14f, t.textPrimary, true, bottomPad = 8).apply { tag = "scores_partly_read" }) }
+        if (m.method == ScoresMethod.UPLOAD && m.page != ScoresPage.OFF) notice.addView(label(ScoresUi.UPLOAD_COVERAGE, 14f, t.textSecondary, bottomPad = 8).apply { tag = "scores_upload_coverage" })
         notice.addView(label(ScoresUi.NO_MESSAGES, 14f, t.textSecondary, bottomPad = 4))
         notice.addView(textAction(L("查看協助建議", "See help advice")) { showSafetyAdvice(null, t) }.apply { tag = "scores_safety_advice" })
         out.addView(notice)

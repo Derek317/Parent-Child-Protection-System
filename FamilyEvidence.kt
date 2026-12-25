@@ -25,7 +25,7 @@ data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacy
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 13), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 14), java.io.Closeable {
     companion object {
         private val openLock=Any()
         private const val DAY=86_400_000L
@@ -106,6 +106,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         riskSchema(db)
         sentLogSchema(db)
         riskTagsSchema(db)
+        riskBlocksSchema(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2)upgradeConversationSchema(db)
@@ -131,6 +132,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(oldVersion<11)addColumn(db,"seen","stored_at","INTEGER")
         if(oldVersion<12)sentLogSchema(db)
         if(oldVersion<13)riskTagsSchema(db)
+        if(oldVersion<14)riskBlocksSchema(db)
         if(oldVersion<9) {
             // Before schema 9 a thread was keyed by account, label and kind and risk_unknown meant "counted, not stored".
             // From 9 a thread is keyed by its label alone and risk_unknown means "set aside as a group", so nothing carries over.
@@ -487,15 +489,15 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun deleteOtherArchives(scope: String) {
         val db=writableDatabase;db.beginTransaction()
         try {
-            val scopes=db.rawQuery("SELECT scope FROM evidence WHERE scope<>? UNION SELECT scope FROM fragments WHERE scope<>? UNION SELECT scope FROM capture_windows WHERE scope<>? UNION SELECT scope FROM outbox WHERE scope<>? AND role='child' AND relay_kind IN ('data','urgent') UNION SELECT scope FROM risk_store WHERE scope<>? UNION SELECT scope FROM risk_threads WHERE scope<>? UNION SELECT scope FROM risk_results WHERE scope<>? UNION SELECT scope FROM risk_unknown WHERE scope<>? UNION SELECT scope FROM risk_authors WHERE scope<>? UNION SELECT scope FROM risk_scores WHERE scope<>? UNION SELECT scope FROM risk_state WHERE scope<>?",arrayOf(scope,scope,scope,scope,scope,scope,scope,scope,scope,scope,scope)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
+            val scopes=db.rawQuery("SELECT scope FROM evidence WHERE scope<>? UNION SELECT scope FROM fragments WHERE scope<>? UNION SELECT scope FROM capture_windows WHERE scope<>? UNION SELECT scope FROM outbox WHERE scope<>? AND role='child' AND relay_kind IN ('data','urgent') UNION SELECT scope FROM risk_store WHERE scope<>? UNION SELECT scope FROM risk_threads WHERE scope<>? UNION SELECT scope FROM risk_results WHERE scope<>? UNION SELECT scope FROM risk_unknown WHERE scope<>? UNION SELECT scope FROM risk_authors WHERE scope<>? UNION SELECT scope FROM risk_partial WHERE scope<>? UNION SELECT scope FROM risk_scores WHERE scope<>? UNION SELECT scope FROM risk_state WHERE scope<>?",arrayOf(scope,scope,scope,scope,scope,scope,scope,scope,scope,scope,scope,scope)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
             for(old in scopes)deleteArchive(old)
             db.setTransactionSuccessful()
         }
         finally { db.endTransaction() }
     }
 
-    // ---- Scores-only mode (schema 9). Child: risk_store, risk_threads, risk_results, risk_unknown (set-aside group chats), risk_authors. Parent: risk_scores, risk_state, risk_tombstones, risk_replay. ----
-    private val riskChildTables=listOf("risk_store","risk_threads","risk_results","risk_unknown","risk_authors")
+    // ---- Scores-only mode (schema 9). Child: risk_store, risk_threads, risk_results, risk_unknown (set-aside group chats), risk_authors, risk_partial (schema 14). Parent: risk_scores, risk_state, risk_tombstones, risk_replay. ----
+    private val riskChildTables=listOf("risk_store","risk_threads","risk_results","risk_unknown","risk_authors","risk_partial")
     private val riskParentTables=listOf("risk_scores","risk_state")
     private val riskTables=riskChildTables+riskParentTables
     private fun riskSchema(db:SQLiteDatabase) {
@@ -525,6 +527,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         addColumn(db,"risk_scores","tags","TEXT")
         addColumn(db,"risk_results","tags","TEXT")
     }
+    /** Chats are analysed in blocks: which stored messages an analysis has included, and which chats had some it never did. */
+    private fun riskBlocksSchema(db:SQLiteDatabase) {
+        addColumn(db,"risk_store","analysed","INTEGER NOT NULL DEFAULT 0")
+        addColumn(db,"risk_state","partly_read","INTEGER NOT NULL DEFAULT 0")
+        // Content-free. pending=1: messages the last run left for the next one; pending=0: messages dropped or cut before they were analysed.
+        db.execSQL("CREATE TABLE IF NOT EXISTS risk_partial(scope TEXT NOT NULL,thread_index TEXT NOT NULL,seen_at INTEGER NOT NULL,pending INTEGER NOT NULL,PRIMARY KEY(scope,thread_index))")
+    }
     private fun addColumn(db:SQLiteDatabase,table:String,column:String,definition:String) {
         val has=db.rawQuery("PRAGMA table_info($table)",null).use{c->var found=false;while(c.moveToNext())if(c.getString(1)==column)found=true;found}
         if(!has)db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
@@ -539,9 +548,16 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         val key=scoreLabelKey(scope,label)
         return ContentValues().apply{put("label_index",key);put("label",seal(scope,"risk_scores",key,"label",label));put("result",seal(scope,"risk_scores",key,"result",result))}
     }
+    /** Deletes messages older than 14 days; a chat that loses one no analysis had included is remembered as partly read. */
+    private fun expireRiskMessages(db:SQLiteDatabase,scope:String,now:Long) {
+        val cutoff=(now-RiskLimits.DAYS*DAY).toString()
+        db.execSQL("INSERT OR REPLACE INTO risk_partial(scope,thread_index,seen_at,pending) SELECT DISTINCT scope,thread_index,?,0 FROM risk_store WHERE scope=? AND analysed=0 AND stamp<?",arrayOf(now,scope,cutoff))
+        db.execSQL("DELETE FROM risk_store WHERE scope=? AND stamp<?",arrayOf(scope,cutoff))
+    }
     private fun pruneRisk(db:SQLiteDatabase,scope:String,now:Long) {
         val cutoff=(now-RiskLimits.DAYS*DAY).toString()
-        db.execSQL("DELETE FROM risk_store WHERE scope=? AND stamp<?",arrayOf(scope,cutoff))
+        expireRiskMessages(db,scope,now)
+        db.execSQL("DELETE FROM risk_partial WHERE scope=? AND seen_at<?",arrayOf(scope,cutoff))
         db.execSQL("DELETE FROM risk_results WHERE scope=? AND scored_at<?",arrayOf(scope,cutoff))
         db.execSQL("DELETE FROM risk_unknown WHERE scope=? AND seen_at<?",arrayOf(scope,cutoff))
         db.execSQL("DELETE FROM risk_authors WHERE scope=? AND seen_at<?",arrayOf(scope,cutoff))
@@ -559,7 +575,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun markCaptured(scope:String,id:String):Boolean =
         writableDatabase.insertWithOnConflict("capture_seen",null,ContentValues().apply{put("scope",scope);put("id",id)},SQLiteDatabase.CONFLICT_IGNORE)!=-1L
     /**
-     * Child: stores one message of a one-to-one thread (caller's transaction) and enforces 60 messages per thread and 14 days.
+     * Child: stores one message of a one-to-one thread (caller's transaction) and enforces [RiskLimits.MESSAGES] per thread and 14 days.
      * [threadKey] is the normalised conversation label. The same message read through two routes is kept once, one to one:
      * a screen row claims at most one notification row with the same direction and text that is not newer than the
      * capture (the newest such row, so an older, distinct "ok" stays) (the notification row is dropped, the screen row's position is kept), and a notification arriving after the
@@ -574,11 +590,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         require(direction in setOf("incoming","outgoing"))
         val db=writableDatabase;val thread=sealed.thread
         val bodyHash=sealed.bodyHash
-        var matched=0
+        var matched=0;var analysed=0
         if(source=="visible_dm") {
-            val claim=db.rawQuery("SELECT seq FROM risk_store WHERE scope=? AND thread_index=? AND direction=? AND body_hash=? AND source='notification' AND stamp<=? ORDER BY stamp DESC LIMIT 1",
-                arrayOf(scope,thread,direction,bodyHash,stamp.toString())).use{if(it.moveToFirst())it.getLong(0) else null}
-            if(claim!=null){db.delete("risk_store","seq=?",arrayOf(claim.toString()));matched=1}
+            val claim=db.rawQuery("SELECT seq,analysed FROM risk_store WHERE scope=? AND thread_index=? AND direction=? AND body_hash=? AND source='notification' AND stamp<=? ORDER BY stamp DESC LIMIT 1",
+                arrayOf(scope,thread,direction,bodyHash,stamp.toString())).use{if(it.moveToFirst())it.getLong(0) to it.getInt(1) else null}
+            if(claim!=null){db.delete("risk_store","seq=?",arrayOf(claim.first.toString()));matched=1;analysed=claim.second}
         } else if(source=="notification") {
             val screenRow=db.rawQuery("SELECT seq FROM risk_store WHERE scope=? AND thread_index=? AND direction=? AND body_hash=? AND source='visible_dm' AND matched=0 AND stamp>=? ORDER BY stamp LIMIT 1",
                 arrayOf(scope,thread,direction,bodyHash,stamp.toString())).use{if(it.moveToFirst())it.getLong(0) else null}
@@ -587,13 +603,15 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         val row=ContentValues().apply {
             put("scope",scope);put("id",id);put("thread_index",thread);put("direction",direction)
             put("label",sealed.label);put("body",sealed.body)
-            put("stamp",stamp);put("sort_stamp",sortStamp);put("sort_order",sortOrder);put("body_hash",bodyHash);put("source",source);put("matched",matched)
+            put("stamp",stamp);put("sort_stamp",sortStamp);put("sort_order",sortOrder);put("body_hash",bodyHash);put("source",source);put("matched",matched);put("analysed",analysed)
         }
         val inserted=db.insertWithOnConflict("risk_store",null,row,SQLiteDatabase.CONFLICT_IGNORE)!=-1L
         if(inserted) {
-            db.execSQL("DELETE FROM risk_store WHERE scope=? AND stamp<?",arrayOf(scope,(now-RiskLimits.DAYS*DAY).toString()))
-            db.execSQL("DELETE FROM risk_store WHERE scope=? AND thread_index=? AND seq NOT IN (SELECT seq FROM risk_store WHERE scope=? AND thread_index=? ORDER BY sort_stamp DESC,sort_order DESC,id DESC LIMIT ?)",
-                arrayOf(scope,thread,scope,thread,RiskLimits.MESSAGES))
+            expireRiskMessages(db,scope,now)
+            val beyond="scope=? AND thread_index=? AND seq NOT IN (SELECT seq FROM risk_store WHERE scope=? AND thread_index=? ORDER BY sort_stamp DESC,sort_order DESC,id DESC LIMIT ${RiskLimits.MESSAGES})"
+            val args=arrayOf(scope,thread,scope,thread)
+            if(db.rawQuery("SELECT 1 FROM risk_store WHERE $beyond AND analysed=0 LIMIT 1",args).use{it.moveToFirst()})noteRiskPartial(scope,thread,now)
+            db.delete("risk_store",beyond,args)
         }
         return inserted
     }
@@ -649,18 +667,49 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         writableDatabase.insertWithOnConflict("risk_unknown",null,ContentValues().apply{put("scope",scope);put("thread_index",index(scope,"conversation",threadKey));put("seen_at",now)},SQLiteDatabase.CONFLICT_REPLACE)
     }
     fun riskUnknownCount(scope:String,now:Long):Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM risk_unknown WHERE scope=? AND seen_at>=?",arrayOf(scope,(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst();it.getInt(0)}
-    /** Child: threads whose newest stored message is newer than the last scored one. */
+    /** Child: threads with a stored message no analysis has included yet, and the newest such message. */
     fun riskDueThreads(scope:String):List<Pair<String,Long>> = readableDatabase.rawQuery(
-        "SELECT s.thread_index,MAX(s.seq) FROM risk_store s WHERE s.scope=? GROUP BY s.thread_index HAVING MAX(s.seq)>COALESCE((SELECT ABS(t.scored_seq) FROM risk_threads t WHERE t.scope=s.scope AND t.thread_index=s.thread_index),0) ORDER BY MAX(s.seq)",arrayOf(scope)).use { c ->
+        "SELECT thread_index,MAX(seq) FROM risk_store WHERE scope=? AND analysed=0 GROUP BY thread_index ORDER BY MAX(seq)",arrayOf(scope)).use { c ->
         buildList{while(c.moveToNext())add(c.getString(0) to c.getLong(1))}
     }
+    /** Child: the next block of a thread to analyse, oldest first (see [RiskBlocks]); empty when every message of it has been included. */
+    internal fun riskBlock(scope:String,thread:String,now:Long=System.currentTimeMillis()):List<StoredRiskMessage> {
+        val rows=readableDatabase.rawQuery("SELECT seq,analysed FROM risk_store WHERE scope=? AND thread_index=? AND stamp>=? ORDER BY sort_stamp,sort_order,id",
+            arrayOf(scope,thread,(now-RiskLimits.DAYS*DAY).toString())).use{c->buildList{while(c.moveToNext())add(c.getLong(0) to (c.getInt(1)==0))}}
+        val block=RiskBlocks.next(rows.map{it.second})?.map{rows[it]} ?: return emptyList()
+        return block.map { (seq,unread) -> readableDatabase.rawQuery("SELECT id,direction,body FROM risk_store WHERE seq=?",arrayOf(seq.toString())).use { c ->
+            if(!c.moveToFirst())return emptyList()   // wiped meanwhile
+            StoredRiskMessage(seq,unread,riskMessage(scope,c))
+        } }
+    }
+    private fun riskMessage(scope:String,c:Cursor)=RiskMessage(if(c.getString(1)=="outgoing")"child" else "other",RiskMessages.sanitize(open(scope,"risk_store",c.getString(0),"body",c.getString(2))))
+    /** Child: some messages of this chat ([thread] is its blind index) were left out of the analysis for good. */
+    private fun noteRiskPartial(scope:String,thread:String,now:Long) {
+        writableDatabase.insertWithOnConflict("risk_partial",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("seen_at",now);put("pending",0)},SQLiteDatabase.CONFLICT_REPLACE)
+    }
+    /** Child, import: the chat keyed [threadKey] had more recent messages in the file than are kept. */
+    fun noteRiskCut(scope:String,threadKey:String,now:Long)=noteRiskPartial(scope,index(scope,"conversation",threadKey),now)
+    /** Child, at the end of a run: the chats that still have messages waiting for the next one. */
+    fun setRiskBacklog(scope:String,now:Long) {
+        val db=writableDatabase;db.beginTransaction()
+        try {
+            db.delete("risk_partial","scope=? AND pending=1",arrayOf(scope))
+            db.execSQL("INSERT OR IGNORE INTO risk_partial(scope,thread_index,seen_at,pending) SELECT DISTINCT scope,thread_index,?,1 FROM risk_store WHERE scope=? AND analysed=0",arrayOf(now,scope))
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    /** Child: how many chats have messages that were not analysed, for good or until the next run. */
+    fun riskPartialCount(scope:String,now:Long):Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM risk_partial WHERE scope=? AND seen_at>=?",arrayOf(scope,(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst();it.getInt(0)}
     /** Child: the newest [limit] messages of a thread, oldest first. */
     internal fun riskThreadMessages(scope:String,thread:String,limit:Int=RiskModelSpec.WINDOW,now:Long=System.currentTimeMillis()):List<RiskMessage> = readableDatabase.rawQuery(
         "SELECT id,direction,body FROM risk_store WHERE scope=? AND thread_index=? AND stamp>=? ORDER BY sort_stamp DESC,sort_order DESC,id DESC LIMIT ?",arrayOf(scope,thread,(now-RiskLimits.DAYS*DAY).toString(),limit.toString())).use { c ->
-        buildList{while(c.moveToNext())add(RiskMessage(if(c.getString(1)=="outgoing")"child" else "other",RiskMessages.sanitize(open(scope,"risk_store",c.getString(0),"body",c.getString(2)))))}
+        buildList{while(c.moveToNext())add(riskMessage(scope,c))}
     }.asReversed()
-    /** Child: records one scoring result. False (nothing written) if the thread's messages are gone, e.g. after a wipe. */
-    fun saveRiskResult(scope:String,thread:String,seq:Long,score:Double?,reason:String?,now:Long,tags:Set<String> = emptySet()):Boolean {
+    /**
+     * Child: records the result of one block. False (nothing written) if the thread's messages are gone, e.g. after a wipe. [included]
+     * are the messages the analysis covered (all up to [seq] when null); [partial] says that some of them were never really read.
+     */
+    fun saveRiskResult(scope:String,thread:String,seq:Long,score:Double?,reason:String?,now:Long,tags:Set<String> = emptySet(),included:List<Long>?=null,partial:Boolean=false):Boolean {
         require((score==null)==(reason!=null))
         val db=writableDatabase;db.beginTransaction()
         try {
@@ -668,19 +717,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 if(!it.moveToFirst()){return false}
                 open(scope,"risk_store",it.getString(0),"label",it.getString(1))
             }
-            // After an overlapping import the next score replaces the earlier results (in this same transaction) if it is equal to or
-            // higher than the highest of them: the higher score is kept. A lower score joins them, as any result does, and clears the
-            // mark like any score: the conversation now has its current score beside the older higher one, which ages out at 14 days.
-            // A result without a score erases nothing: it joins them, and the mark stays (as -seq: not due until new messages).
-            val rescore=db.rawQuery("SELECT scored_seq FROM risk_threads WHERE scope=? AND thread_index=?",arrayOf(scope,thread)).use{it.moveToFirst() && it.getLong(0)<0}
-            val highest=if(rescore && score!=null)db.rawQuery("SELECT MAX(score) FROM risk_results WHERE scope=? AND thread_index=?",arrayOf(scope,thread)).use{if(it.moveToFirst() && !it.isNull(0))it.getDouble(0) else null} else null
-            if(rescore && score!=null && (highest==null || score>=highest))db.delete("risk_results","scope=? AND thread_index=?",arrayOf(scope,thread))
-            val mark=if(rescore && score==null)-seq else seq
             db.insertOrThrow("risk_results",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);if(score!=null)put("score",score) else putNull("score");if(reason!=null)put("reason",reason) else putNull("reason");put("scored_at",now)
                 if(tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_results",thread,"tags",JSONArray(tags.toList()).toString()))})
             db.execSQL("DELETE FROM risk_results WHERE scope=? AND thread_index=? AND scored_at<?",arrayOf(scope,thread,(now-RiskLimits.DAYS*DAY).toString()))
-            db.insertWithOnConflict("risk_threads",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("label",seal(scope,"risk_threads",thread,"label",label));put("scored_seq",mark)},SQLiteDatabase.CONFLICT_IGNORE)
-            db.execSQL("UPDATE risk_threads SET scored_seq=?,label=? WHERE scope=? AND thread_index=?",arrayOf(mark,seal(scope,"risk_threads",thread,"label",label),scope,thread))
+            db.insertWithOnConflict("risk_threads",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("label",seal(scope,"risk_threads",thread,"label",label));put("scored_seq",seq)},SQLiteDatabase.CONFLICT_IGNORE)
+            db.execSQL("UPDATE risk_threads SET scored_seq=?,label=? WHERE scope=? AND thread_index=?",arrayOf(seq,seal(scope,"risk_threads",thread,"label",label),scope,thread))
+            db.execSQL("UPDATE risk_store SET analysed=1 WHERE scope=? AND thread_index=? AND "+(included?.joinToString(",","seq IN (",")") ?: "seq<=$seq"),arrayOf(scope,thread))
+            if(partial)noteRiskPartial(scope,thread,now)
             db.setTransactionSuccessful();return true
         }finally{db.endTransaction()}
     }
@@ -759,7 +802,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 put("model",s.model);put("consent",s.consent);put("paused",if(s.paused)1 else 0)
                 if(s.pausedAt!=null)put("paused_at",s.pausedAt) else putNull("paused_at")
                 if(s.lastRun!=null)put("last_run",s.lastRun) else putNull("last_run")
-                put("scored_count",s.scoredCount);put("unknown_threads",s.unknownThreads);put("active",if(s.active)1 else 0);put("sent_at",maxOf(storedSent ?: 0L,minOf(report.sentAt,receivedAt)));put("received_at",receivedAt)
+                put("scored_count",s.scoredCount);put("unknown_threads",s.unknownThreads);put("partly_read",s.partlyRead);put("active",if(s.active)1 else 0);put("sent_at",maxOf(storedSent ?: 0L,minOf(report.sentAt,receivedAt)));put("received_at",receivedAt)
             },SQLiteDatabase.CONFLICT_REPLACE)
             db.setTransactionSuccessful();return reached
         }finally{db.endTransaction()}
@@ -779,12 +822,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             }
         }
     }
-    /** Parent: the child's last reported state, or null if none has arrived or it has expired. */
+    private fun childPairedAt():Long = LocalVault.preferences(app).getLong(GuardEngine.SCORES_PAIRED_AT_MS,0L)
+    /** Parent: the child's last reported state, or null if none has arrived since that phone was paired or it has expired. */
     fun scoresModeState(scope:String,now:Long=System.currentTimeMillis()):ScoresModeState? = readableDatabase.rawQuery(
-        "SELECT policy_id,model,consent,paused,paused_at,last_run,scored_count,unknown_threads,sent_at,received_at,active FROM risk_state WHERE scope=? AND received_at>?",
-        arrayOf(scope,(now-retentionDays(scope)*DAY).toString())).use { c ->
+        "SELECT policy_id,model,consent,paused,paused_at,last_run,scored_count,unknown_threads,sent_at,received_at,active,partly_read FROM risk_state WHERE scope=? AND received_at>? AND received_at>=?",
+        arrayOf(scope,(now-retentionDays(scope)*DAY).toString(),childPairedAt().toString())).use { c ->
         if(!c.moveToFirst())null else ScoresModeState(if(c.isNull(0))null else c.getString(0),c.getString(1),c.getString(2),c.getInt(3)==1,
-            if(c.isNull(4))null else c.getLong(4),if(c.isNull(5))null else c.getLong(5),c.getInt(6),c.getInt(7),c.getLong(8),c.getLong(9),now-c.getLong(9)>RiskLimits.STALE_REPORT_MS,c.getInt(10)==1)
+            if(c.isNull(4))null else c.getLong(4),if(c.isNull(5))null else c.getLong(5),c.getInt(6),c.getInt(7),c.getLong(8),c.getLong(9),now-c.getLong(9)>RiskLimits.STALE_REPORT_MS,c.getInt(10)==1,c.getInt(11))
     }
     /**
      * Child: discards queued data and urgent events for which [carriesText] is true of any of their frames; every other

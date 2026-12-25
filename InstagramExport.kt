@@ -405,7 +405,9 @@ internal object InstagramImport {
                             val stamp = minOf(m.ts, now)
                             if (db.storeRiskMessage(scope, ids[i], if (m.outgoing) "outgoing" else "incoming", sealed[i], stamp, stamp, i.toLong(), now)) stored++
                         }
+                        if (recent.size < c.messages.size) db.noteRiskCut(scope, c.key, now)
                     }
+                    for (c in parsed.conversations) if (c.cut) db.noteRiskCut(scope, c.key, now)
                     for (u in unclear) db.noteRiskUnclear(scope, u.key, u.label, minOf(u.newest!!, now))
                     for (g in parsed.groupKeys) db.noteRiskUnknown(scope, g, now)
                     beforeCommit()

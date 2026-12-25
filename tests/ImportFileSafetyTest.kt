@@ -79,6 +79,12 @@ class ImportFileSafetyTest : UploadTestBase() {
             assertEquals(mark, texts(message(null) { put(list, JSONArray().put(JSONObject().put("uri", "a"))) }).single())
         }
     }
+    @Test fun aMessageWithoutATimeOrWriterIsNotSilentlyLeftOut() {
+        activate(ScoresMethod.UPLOAD)
+        val undated = JSONObject().put("sender_name", friend).put("content", "when?")
+        assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(export(message("dated"), undated))).result)
+        assertEquals(1, count("risk_store")); assertEquals(1, RiskLocal.status(ctx).partlyRead)
+    }
     @Test fun anImportThatTakesTooLongEndsByItself() {
         activate(ScoresMethod.UPLOAD)
         var now = 0L; InstagramImport.clock = { now }; InstagramImport.runner = { it.run() }
