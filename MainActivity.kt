@@ -3939,6 +3939,8 @@ class MainActivity : Activity() {
         // App start in every role: child keys left by a pairing that never finished (best effort, never throws).
         if (savedInstanceState == null) { GuardEngine.removeOrphanedChildKeys(this); GuardEngine.retireLeftoverRendezvous(this); val app = applicationContext; thread { GuardEngine.prepareMasterPasswordVerifier(app) } }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // No other app draws over Convoy while it is open. Where Android withholds this, the important buttons still ignore covered taps.
+        if (Build.VERSION.SDK_INT >= 31) try { window.setHideOverlayWindows(true) } catch (_: SecurityException) {}
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
         try {
             LocalVault.preferences(this).all
@@ -4064,13 +4066,13 @@ class MainActivity : Activity() {
         if (incoming?.action == ScoresUi.OPEN_SCORES_ACTION) { handleScoresNotification(incoming); return }
         if (incoming?.action == TeenNotice.OPEN_HELP_ACTION) {
             setIntent(Intent(incoming).apply { action = Intent.ACTION_MAIN; data = null })
-            if (GuardEngine.isChildMode(this)) { section = "help"; if (activityVisible) renderUi() }
+            if (GuardEngine.isChildMode(this)) { dismissUiDialogs(); section = "help"; if (activityVisible) renderUi() }
             return
         }
         // The import reminder: the upload card lives on the child's overview. Carries no data.
         if (incoming?.action == RiskLocal.OPEN_UPLOAD_ACTION) {
             setIntent(Intent(incoming).apply { action = Intent.ACTION_MAIN; data = null })
-            if (GuardEngine.isChildMode(this)) { section = "overview"; if (activityVisible) renderUi() }
+            if (GuardEngine.isChildMode(this)) { dismissUiDialogs(); section = "overview"; if (activityVisible) renderUi() }
             return
         }
         if (incoming?.action == Intent.ACTION_SEND) { handleSharedFile(incoming); return }
@@ -4092,7 +4094,7 @@ class MainActivity : Activity() {
         val t = currentTheme()
         showSheet(L("匯入這個檔案？ · Import this file?", "Import this file?")) { dialog ->
             addView(label(sharedFileName(uri), 14f, t.textPrimary, bottomPad = 12))
-            addView(actionButton(L("匯入 · Import", "Import"), t.btnPrimaryBg, t.btnPrimaryText) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
+            addView(actionButton(L("匯入 · Import", "Import"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) { dialog.dismiss(); startExportImport(uri) }.apply { tag = "share_import_confirm" })
             addView(actionButton(L("取消 · Cancel", "Cancel"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() }.apply { tag = "share_import_cancel" })
         }
     }
@@ -4149,6 +4151,14 @@ class MainActivity : Activity() {
         openPendingEvidence(); maybeShowSafetyAdvice();maybeShowCaptureNotice();maybeShowTermsUpdatedNotice()
         askForNoticePermissionOnce()   // also after an update from a version that captured without the notice
         uiHandler.removeCallbacks(statusTicker); uiHandler.post(statusTicker)
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) SensitiveClipboard.clearExpired(this) }
+    /** Turning, folding or splitting the screen keeps the open sheet, and with it a pairing; only its size changes. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val sheet = activeSheet?.takeIf { it.isShowing } ?: return
+        (sheet.window?.decorView?.findViewWithTag<View>("pairing_qr") as? QrImageView)?.let { qr -> parentPairing?.qrText?.let { fitPairingCode(qr, it) } }
+        fitSheet(sheet)
     }
     override fun onPause() {
         super.onPause(); themeReveal?.end(); activityVisible = false; uiHandler.removeCallbacksAndMessages(null)
@@ -4471,7 +4481,7 @@ class MainActivity : Activity() {
         heading(L("從一個安心的家開始。", "Start with a calm home."), L("設定只由家長保管的主密碼，再邀請子女手機加入。", "Set a master password that only the parent keeps, then invite the child phone to join."), t)
         newPasswordForm(rootContainer, t, L("建立家庭", "Create family"), L("未能建立家庭，請重試。", "Could not create the family. Please try again."), {
             GuardEngine.setFamilyToken(this, UUID.randomUUID().toString(), qrOnly = true); GuardEngine.setPin(this, it); GuardEngine.setRole(this, "parent"); null
-        }) { section = "overview"; syncRoleServices(); renderUi(animate = true) }
+        }) { section = "overview"; if (activityVisible) syncRoleServices(); renderUi(animate = true) }   // otherwise onResume starts them
         rootContainer.addView(label(L("主密碼用於保護角色切換及解鎖設定，請妥善保管。", "The master password protects role switching and unlock settings. Keep it safe."), 13f, t.textSecondary, topPad = 16))
     }
     /** A new parent master password (family setup, a change, after a secure re-pairing): the rule, the generator, and [store] off the main thread, then [done].
@@ -4702,7 +4712,7 @@ class MainActivity : Activity() {
             GuardEngine.push15MinUnlockCodeFromParent(this, displayed15MinCode)
             showSheet(L("給孩子，15 分鐘的空間。", "Give your child 15 minutes of space.")) { dialog ->
                 addView(label(L("把這個臨時碼告訴子女。輸入後 15 分鐘內，子女手機不讀取、分析或傳送任何訊息，之後也不會補回，所以這段時間不會有訊息提醒。不含內容的狀態回報會繼續。", "Tell your child this temporary code. For 15 minutes after it is entered, the child phone does not read, analyse or send any messages, and does not pick them up later, so there are no message alerts for that time. Status check-ins without content continue."), 14f, t.textSecondary))
-                addView(label(displayed15MinCode, 32f, t.textPrimary, true, topPad = 22, bottomPad = 22).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
+                addView(label(displayed15MinCode, 32f, t.textPrimary, true, topPad = 22, bottomPad = 22).secret().apply { gravity = Gravity.CENTER; tag = "unlock_code" })
                 addView(label(L("正在透過加密通道傳送。子女手機收到後才能使用；有效期為產生後 15 分鐘。", "Sending through the encrypted channel. It works only after the child phone receives it, and is valid for 15 minutes after it is made."), 13f, t.textSecondary, bottomPad = 18))
                 addView(actionButton(L("複製解鎖碼", "Copy unlock code"), t.btnPrimaryBg, t.btnPrimaryText) { copyText("IGGuardUnlock", displayed15MinCode); dialog.dismiss() })
             }
@@ -4720,7 +4730,7 @@ class MainActivity : Activity() {
         })
         rootContainer.addView(label(L("編輯信任名單", "Edit trusted list"), 14f, t.textPrimary, true, topPad = 22, bottomPad = 10))
         val handles = inputBox(t, L("輸入好友帳號，以逗號分隔", "Enter friends' accounts, separated by commas"), current.joinToString(", ")); rootContainer.addView(handles)
-        rootContainer.addView(actionButton(L("儲存並加密同步", "Save and sync encrypted"), t.btnPrimaryBg, t.btnPrimaryText) {
+        rootContainer.addView(actionButton(L("儲存並加密同步", "Save and sync encrypted"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
             val updated = handles.text.toString().split(',', '，')
             clearTrustDraft(); GuardEngine.setTrustedHandles(this, updated); GuardEngine.syncTrustedFromParent(this)
             Toast.makeText(this, L("信任名單已儲存並同步。", "Trusted list saved and synced."), Toast.LENGTH_SHORT).show(); renderUi()
@@ -4839,8 +4849,7 @@ class MainActivity : Activity() {
                 if (qr == null) body.addView(stateNote(Note.LOADING, L("正在連接中繼站…\nConnecting to the relay…", "Connecting to the relay…"), t, cardTag = "pairing_connecting"))
                 else {
                     body.addView(label(L("此 QR 碼 3 分鐘內有效，只可使用一次。請在子女手機掃描，勿拍照或傳送。\nValid for 3 minutes, once. Scan it with the child's phone; do not photograph or send it.", "Valid for 3 minutes, once. Scan it with the child's phone; do not photograph or send it."), 14f, t.textSecondary, bottomPad = 14))
-                    val size = minOf(resources.displayMetrics.widthPixels - dp(48), (resources.displayMetrics.heightPixels * .55f).toInt(), dp(300))
-                    body.addView(QrImageView(this).apply { show(qr, size); tag = "pairing_qr" }, LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                    body.addView(QrImageView(this).apply { tag = "pairing_qr"; fitPairingCode(this, qr) })
                     body.addView(label(left(), 14f, t.textPrimary, true, topPad = 12, bottomPad = 12).apply { gravity = Gravity.CENTER; tag = "pairing_countdown" })
                 }
                 closeButton()
@@ -4911,6 +4920,10 @@ class MainActivity : Activity() {
     /** A paired child's parent password, checked at the join press and held only until the pairing is stored. */
     private var childJoinPassword: String? = null
     private var childPairingStored: Boolean? = null
+    private fun fitPairingCode(view: QrImageView, qr: String) {
+        val size = minOf(resources.displayMetrics.widthPixels - dp(48), (resources.displayMetrics.heightPixels * .55f).toInt(), dp(300))
+        view.show(qr, size); view.layoutParams = LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.CENTER_HORIZONTAL }
+    }
     /** C1-C6 on one sheet: scan, join consent, digits, waiting for the parent, done. FLAG_SECURE comes from showSheet. */
     private fun showChildPairingSheet() {
         if (showPairingBlock()) return
@@ -5311,7 +5324,7 @@ class MainActivity : Activity() {
             addView(label("${evidenceSpeaker(stored)}\n${evidenceClock(stored)}\n${evidenceSource(stored)}",13f,t.textSecondary,bottomPad=16))
             if(unidentified)addView(stateNote(Note.WARNING,L("舊版曾把導覽按鈕當作對話名稱，這些內容可能來自不同對話。原文保留，無法可靠還原對象，請勿據此判定發訊人。", "An older version used a navigation button as the conversation name, so these items may come from different conversations. The original text is kept, but who it was with cannot be restored reliably, so do not use it to decide who sent a message."),t))
             addView(label(if(reason=="archive_recovery")L("原始舊資料未能自動解析，完整原始內容保留於此，可複製後尋求復原協助。", "The old data could not be read automatically. The full original content is kept here, and you can copy it to ask for recovery help.") else if(stored.optBoolean("_legacy_partial"))L("舊版本記錄，內容可能已截短，無法復原未保留的部分。", "Record from an older version. The content may have been shortened, and the parts that were not kept cannot be recovered.") else L("保留 App 實際擷取的文字，未必涵蓋 Instagram 原始對話的全部內容。", "Keeps the text the app actually captured. It may not cover everything in the original Instagram conversation."),12f,t.textMuted,bottomPad=14))
-            addView(label(evidenceBody(stored),16f,t.textPrimary,bottomPad=20).apply{setTextIsSelectable(true)})
+            addView(label(evidenceBody(stored),16f,t.textPrimary,bottomPad=20,view=EvidenceText()).apply{setTextIsSelectable(true)})
             if(reason=="sexual_or_grooming_content")addView(actionButton(L("尋求協助建議", "Get help advice"),t.btnSecondaryBg,t.btnSecondaryText) { dialog.dismiss();showSafetyAdvice(stored,t) })
             fun actions(vararg buttons:Button) {
                 val vertical=resources.configuration.fontScale>1.3f
@@ -5354,7 +5367,7 @@ class MainActivity : Activity() {
             if(!unidentified && reason in setOf("stranger_message","sexual_or_grooming_content") && !sender.startsWith("子女留言") &&
                 stored.optString("conversation_kind")!="group" && handle.matches(Regex("[a-z0-9._]{2,30}")) &&
                 handle !in GuardEngine.getTrustedHandles(this@MainActivity) && !GuardEngine.isChildSelfHandle(this@MainActivity,handle) && !handle.contains("instagram")) {
-                addView(actionButton(L("加入信任好友並解除封鎖", "Add as trusted friend and unblock"),t.btnSecondaryBg,t.btnSecondaryText) { addTrustedSender(handle);GuardEngine.syncTrustedFromParent(this@MainActivity);dialog.dismiss() })
+                addView(actionButton(L("加入信任好友並解除封鎖", "Add as trusted friend and unblock"),t.btnSecondaryBg,t.btnSecondaryText,critical=true) { addTrustedSender(handle);GuardEngine.syncTrustedFromParent(this@MainActivity);dialog.dismiss() })
             }
             addView(actionButton(L("刪除此記錄", "Delete this record"),t.btnSecondaryBg,t.warmCoral) {
                 alert(critical = true).setTitle(L("永久刪除此記錄？", "Delete this record for good?")).setMessage(L("此操作會移除本機文字及收藏，無法復原。", "This removes the text and the saved item on this phone. It cannot be undone."))
@@ -5445,10 +5458,10 @@ class MainActivity : Activity() {
                 addView(actionButton(L("儲存範圍選擇", "Save scope choices"),t.btnPrimaryBg,t.btnPrimaryText){
                     GuardEngine.setCaptureOptions(this@MainActivity,outgoing.isChecked,trusted.isChecked);dialog.dismiss();renderUi()
                 })
-                addView(actionButton(L("停止擷取及傳送，並捨棄待傳內容", "Stop capture and sending, and discard queued content"),t.warningButtonBg,t.warningButtonText){
+                addView(actionButton(L("停止擷取及傳送，並捨棄待傳內容", "Stop capture and sending, and discard queued content"),t.warningButtonBg,t.warningButtonText,critical=true){
                     withdrawWithNotice(true,dialog)
                 })
-                addView(actionButton(L("停止擷取及傳送，暫存待傳內容", "Stop capture and sending, and keep queued content for now"),t.btnSecondaryBg,t.btnSecondaryText){
+                addView(actionButton(L("停止擷取及傳送，暫存待傳內容", "Stop capture and sending, and keep queued content for now"),t.btnSecondaryBg,t.btnSecondaryText,critical=true){
                     withdrawWithNotice(false,dialog)
                 })
             }
@@ -6454,7 +6467,11 @@ class MainActivity : Activity() {
             else { dismissUiDialogs(); renderUi() }
         }
     }
-    private fun warnObscured() { Toast.makeText(this, OBSCURED_TOUCH_MESSAGE, Toast.LENGTH_LONG).show() }
+    /** On Android 10 and 11 a toast would itself cover part of the screen, so the reason comes as a dialog there. */
+    private fun warnObscured() {
+        if (Build.VERSION.SDK_INT in 29..30) alert().setMessage(OBSCURED_TOUCH_MESSAGE).setPositiveButton(L("關閉", "Close"), null).show()
+        else Toast.makeText(this, OBSCURED_TOUCH_MESSAGE, Toast.LENGTH_LONG).show()
+    }
     /** The one dialog builder: the platform alert theme matching the app theme (list rows, ripples), then the card surface, 14 dp corners, token text and the app font.
      *  [critical] dialogs (destructive or identity-changing confirmations) ignore touches under another app's window and say so. */
     private fun alert(critical: Boolean = false): AlertDialog.Builder {
@@ -6473,8 +6490,9 @@ class MainActivity : Activity() {
                             val inner = window.callback
                             window.callback = object : Window.Callback by inner {
                                 override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                                    if (event.actionMasked == MotionEvent.ACTION_DOWN && event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0) warnObscured()
-                                    return inner.dispatchTouchEvent(event)
+                                    val partly = partlyCovered(event)
+                                    if (event.actionMasked == MotionEvent.ACTION_DOWN && (partly || event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0)) warnObscured()
+                                    return partly || inner.dispatchTouchEvent(event)
                                 }
                             }
                         }
@@ -6527,7 +6545,7 @@ class MainActivity : Activity() {
     private fun copyText(title: String, value: String) {
         if(!parentUnlocked()){renderParentLock();return}
         SensitiveClipboard.copy(this,title,value)
-        Toast.makeText(this, L("已複製；如仍是此項，60 秒後清除剪貼簿。", "Copied. If it is still the same item, the clipboard is cleared after 60 seconds."), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, L("已複製；如仍是此項，會在 60 秒後清除剪貼簿。若屆時 Convoy 不在畫面上，則在下次開啟時清除。", "Copied. If it is still the same item, the clipboard is cleared after 60 seconds. If Convoy is not on screen then, it is cleared the next time you open Convoy."), Toast.LENGTH_SHORT).show()
     }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun divider(parent: LinearLayout, t: ThemeColors) { parent.addView(View(this).apply { setBackgroundColor(color(t.borderSubtle)) }, LinearLayout.LayoutParams(-1, dp(1))) }
@@ -6553,7 +6571,15 @@ class MainActivity : Activity() {
         line.addView(words, LinearLayout.LayoutParams(0, -2, 1f)); line.addView(icon("caret-right", t.textMuted, 18))
         outer.addView(line); divider(outer, t); return outer
     }
-    internal fun label(text: String, sizeSp: Float, hexColor: String, bold: Boolean = false, topPad: Int = 0, bottomPad: Int = 0): TextView = TextView(this).apply {
+    /** Selected message text: Android's own Copy goes through the protected copy as well. */
+    private inner class EvidenceText : TextView(this@MainActivity) {
+        override fun onTextContextMenuItem(id: Int): Boolean {
+            if (id != android.R.id.copy || !hasSelection()) return super.onTextContextMenuItem(id)
+            copyText("Convoy", text.subSequence(minOf(selectionStart, selectionEnd), maxOf(selectionStart, selectionEnd)).toString())
+            clearFocus(); return true
+        }
+    }
+    internal fun label(text: String, sizeSp: Float, hexColor: String, bold: Boolean = false, topPad: Int = 0, bottomPad: Int = 0, view: TextView = TextView(this)): TextView = view.apply {
         this.text = text; textSize = sizeSp; typeface = font(bold); setTextColor(color(hexColor))
         includeFontPadding = false; setLineSpacing(dp(3).toFloat(), 1.05f)
         setPadding(0, dp(topPad), 0, dp(bottomPad))
