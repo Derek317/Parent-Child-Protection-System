@@ -1,6 +1,6 @@
 # Convoy Data Deletion Instructions
 
-Updated: **25 December 2026 (Hong Kong)**. These steps describe **Convoy 6.2**, bundled Terms revision **2026-11-30-v11**. See the [release notes and known limits](releases/6.2.md). Safe Guard handles privacy requests at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com).
+Updated: **25 December 2026 (Hong Kong)**. These steps describe **Convoy 6.2**, bundled Terms revision **2026-12-25-v12**. See the [release notes and known limits](releases/6.2.md). Safe Guard handles privacy requests at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com).
 
 ## Declining initial terms is separate from deletion
 
@@ -13,7 +13,7 @@ Accepting saves an AES-GCM-encrypted local receipt in separate `ig_guard_consent
 On the **child phone**, open **擷取範圍與停止** (it first sends the parent one content-free notice, waiting up to about 6 seconds; no messages and no scores are sent afterwards) from the protection overview. Choose either:
 
 - **停止擷取及傳送，並捨棄待傳內容**: persistently stop new capture and local pending transfer, and discard queued content for this family on this phone.
-- **停止擷取及傳送，暫存待傳內容**: persistently stop both while holding pending content within its existing 72-hour deadline.
+- **停止擷取及傳送，暫存待傳內容**: persistently stop both while holding pending content within its existing 7-day deadline.
 
 A stopped phone still connects to the relay, only to fetch signed commands from the parent, such as a release from the family. Stop clears the local expanded-scope acknowledgment. To restart, explicitly choose **清除舊待傳記錄並重新開始傳入警報**. This discards old pending content, including anything previously held, and restarts incoming alerts. It does not resend that queue or restore expanded capture; expansion needs fresh child acknowledgment.
 
@@ -48,7 +48,7 @@ Older unsent comment/story-reply observations remain labelled historical, with s
 
 New archive records are assigned a 30-day expiry by default, with shorter periods supported. In record details, **明確保留供檢視（一次，90 天）** sets a one-time 90-day preservation period from that action; it cannot repeatedly renew the deadline. The ordinary saved/bookmark flag does not extend expiry. Expired content is cleaned during app activity and archive processing; the app cannot promise immediate on-disk removal while stopped. Do not rely on a deadline alone as proof of forensic erasure.
 
-Open **Settings → 保留期限與舊記錄預覽** to see the number of legacy records and how many would expire under the selected period. Legacy archives are not immediately deleted on upgrade. **預覽後，將期限套用至舊記錄**, followed by **確認採用**, adopts retention and can immediately remove old records. Cancel to leave them unchanged. Preserve an individual legacy record before adopting retention if it is needed for review. Pending outboxes and incomplete assemblies have 72-hour deadlines, including while held; existing pending rows receive a 72-hour transition deadline on schema migration. Retry and routine rotation do not renew deadlines. Content-free identifiers can remain to prevent replay of discarded, deleted or expired events.
+Open **Settings → 保留期限與舊記錄預覽** to see the number of legacy records and how many would expire under the selected period. Legacy archives are not immediately deleted on upgrade. **預覽後，將期限套用至舊記錄**, followed by **確認採用**, adopts retention and can immediately remove old records. Cancel to leave them unchanged. Preserve an individual legacy record before adopting retention if it is needed for review. Records waiting on the teen's phone and incomplete assemblies have 7-day deadlines, including while held; records already waiting before the update to version 6.2 keep their 3 days. Retry and routine rotation do not renew deadlines. Content-free identifiers can remain to prevent replay of discarded, deleted or expired events.
 
 ## Remove Convoy data from both phones
 

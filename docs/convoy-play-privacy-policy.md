@@ -2,7 +2,7 @@
 
 繁體中文版本在英文之後。 The Traditional Chinese version follows the English text.
 
-Updated: **25 December 2026 (Hong Kong)**. This notice describes the **Convoy 6.2** edition distributed on Google Play (package `app.family.convoy`), bundled Terms revision **2026-11-30-v11**. Safe Guard is the developer and operator of Convoy, answers privacy requests, and can be reached at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com). The English and Chinese texts are meant to say the same; tell us if you find a difference.
+Updated: **25 December 2026 (Hong Kong)**. This notice describes the **Convoy 6.2** edition distributed on Google Play (package `app.family.convoy`), bundled Terms revision **2026-12-25-v12**. Safe Guard is the developer and operator of Convoy, answers privacy requests, and can be reached at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com). The English and Chinese texts are meant to say the same; tell us if you find a difference.
 
 ## What Convoy does
 
@@ -64,9 +64,9 @@ The parent screens require the phone's biometric or screen lock and relock when 
 
 ## Retention and deletion
 
-- **Teen's phone, waiting to be sent.** New records waiting to be sent are kept for at most 72 hours, then removed.
+- **Teen's phone, waiting to be sent.** New records waiting to be sent are kept for at most 7 days, then removed.
 - **Teen's phone, stored chat text.** Latest 60 messages per conversation, nothing older than 14 days. Deleted when the teen withdraws, the parent switches the mode off, the model is removed, the role or family changes, or the room is deleted. Pausing does not delete it.
-- **Relay, not yet collected.** Encrypted packets that have not been collected are kept for at most 7 days, and are removed sooner once collected. The relay also keeps content-free packet records (identifier hash, body hash, type and deadline) for up to 90 days after each packet's deadline.
+- **Relay, not yet collected.** Encrypted packets that have not been collected are kept for at most 7 days, and are removed sooner once collected. The relay also keeps content-free packet records (identifier hashes, type and deadline) for up to 3 days after each packet's deadline.
 - **Relay, no connection.** If neither phone has connected for 90 days in a row, the room registration and any waiting packets are deleted. An authenticated parent can also delete the room in the app, which reports whether the relay confirmed it. A deleted or expired room is retired for good: the relay keeps only a content-free marker with no expiry, so the room cannot be used again.
 - **Parent's phone.** New archive records are kept 30 days by default, counted from when the parent's phone receives them, with shorter periods available. A single record can be kept once for 90 days. Scores that were already received stay after the teen withdraws. They expire after the archive's retention period, counted from when they were scored. They hold no message text but do hold the other account's name, which is personal data.
 - **Each phone.** Android Settings, Apps, Convoy, Storage, Clear data (or uninstall) removes that phone's queue, settings, pairing and acceptance receipt. Do this on both phones. Copies already delivered or made outside the app are not recalled.
@@ -89,7 +89,7 @@ If your information appears in Convoy, email [ppefyp2026@gmail.com](mailto:ppefy
 
 # Convoy 私隱政策（Google Play 版本）
 
-更新日期：**2026 年 12 月 25 日（香港時間）**。本通知說明在 Google Play 分發的 **Convoy 6.2** 版本（套件名稱 `app.family.convoy`），內附條款修訂 **2026-11-30-v11**。Convoy 的開發者及營運者是 Safe Guard，亦負責處理私隱要求，可電郵至 [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com) 聯絡。中文及英文版本的意思應該相同；如你發現兩者有分別，請告訴我們。
+更新日期：**2026 年 12 月 25 日（香港時間）**。本通知說明在 Google Play 分發的 **Convoy 6.2** 版本（套件名稱 `app.family.convoy`），內附條款修訂 **2026-12-25-v12**。Convoy 的開發者及營運者是 Safe Guard，亦負責處理私隱要求，可電郵至 [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com) 聯絡。中文及英文版本的意思應該相同；如你發現兩者有分別，請告訴我們。
 
 ## Convoy 做甚麼
 
@@ -151,9 +151,9 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 
 ## 保留及刪除
 
-- **青少年手機，等待傳送。** 等待傳送的新記錄最多保留 72 小時，之後移除。
+- **青少年手機，等待傳送。** 等待傳送的新記錄最多保留 7 天，之後移除。
 - **青少年手機，儲存的對話文字。** 每個對話最新 60 則訊息，不超過 14 天。青少年撤回、家長關閉此模式、模型被移除、身份或家庭改變，或房間被刪除時，便會刪除。暫停不會刪除。
-- **中繼站，尚未取走。** 未被取走的加密封包最多保留 7 天，取走後會較早移除。中繼站亦會保留不含內容的封包記錄（識別碼雜湊、內容雜湊、類型及期限），直至每個封包期限後最多 90 天。
+- **中繼站，尚未取走。** 未被取走的加密封包最多保留 7 天，取走後會較早移除。中繼站亦會保留不含內容的封包記錄（識別碼雜湊、類型及期限），直至每個封包期限後最多 3 天。
 - **中繼站，沒有連線。** 如兩部手機連續 90 天均沒有連線，房間登記及任何等候的封包會被刪除。已驗證的家長亦可在 App 內刪除房間，App 會說明中繼站是否已確認。已刪除或到期的房間會永久停用：中繼站只保留一個不含內容、沒有期限的標記，令該房間不能再次使用。
 - **家長手機。** 新封存記錄預設保留 30 天，由家長手機收到時起計，亦可選較短期限。個別記錄可保留一次 90 天。青少年撤回後，已收到的分數仍會保留。分數在封存的保留期限後到期，由評分時起計。分數不含訊息文字，但含有對方的帳戶名稱，屬個人資料。
 - **每部手機。** 在 Android 設定、應用程式、Convoy、儲存空間、清除資料（或解除安裝），會移除該手機的佇列、設定、配對及接受收據。請在兩部手機分別進行。已送達或在 App 以外製作的副本不會收回。
