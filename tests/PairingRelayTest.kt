@@ -63,6 +63,22 @@ class PairingRelayTest {
         } finally { server.shutdown() }
     }
 
+    /** After 20 tries the wait doubles up to 5 minutes, and a parent that connects starts it over. */
+    @Test fun aChildWhoseParentStaysAwayAsksLessAndLessOften() {
+        QrPairing.pairChild(ctx)
+        for ((tries, seconds) in listOf(19 to 15L, 20 to 30L, 22 to 120L, 60 to 300L)) {
+            val server = MockWebServer()
+            server.enqueue(MockResponse().setResponseCode(409).setHeader("Retry-After", "15").setBody("{\"error\":{\"code\":\"parent_not_registered\"}}")); server.start()
+            val room = FamilyRelay.room(GuardEngine.relayPublicKey(ctx), GuardEngine.getChannelTopic(ctx))
+            ctx.getSharedPreferences("ig_guard_prefs", android.content.Context.MODE_PRIVATE).edit().remove("relay_cooldown_child_$room").commit()
+            val connection = CloudRelay.Connection(ctx, GuardEngine.captureRelaySession(ctx), GuardEngine.getOrCreateFamilyToken(ctx), server.url("/").toString())
+            CloudRelay.Connection::class.java.getDeclaredField("parentWaits").apply { isAccessible = true }.setInt(connection, tries)
+            connection.start(); assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)); waitUntil { cooldownLeft() > 0 }
+            val left = cooldownLeft(); connection.close(); server.shutdown()
+            assertTrue("after $tries tries: $left", left in (seconds - 5) * 1000..seconds * 1000)
+        }
+    }
+
     @Test fun a401ToAKeyedChildSaysPairAgainAndWipesNothing() {
         val r = QrPairing.pairChild(ctx)
         val (server, _) = refuse(401, "unauthorized", System.currentTimeMillis())

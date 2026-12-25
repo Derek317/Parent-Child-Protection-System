@@ -207,6 +207,7 @@ object CloudRelay {
         private var lockedTries=0
         private var early:ScheduledFuture<*>?=null
         private var earlyTries=0
+        private var parentWaits=0
         private data class Pending(val json:JSONObject,val callback:(PublishResult)->Unit,var sent:Boolean=false,var timeout:ScheduledFuture<*>?=null,var written:Boolean=false)
         private val pending=linkedMapOf<String,Pending>()
         private fun current():Boolean {
@@ -282,7 +283,12 @@ object CloudRelay {
                             clockOff -> fail(L("手機時間與中繼相差超過 2 分鐘 · 請檢查手機的日期和時間 · 已按中繼時間重試", "Phone time differs from the relay by more than 2 minutes · Check the phone's date and time · Retried using the relay's time"),5_000L,exact=true)
                             staleTime && route==null -> fail(L("中繼表示手機時間不正確 · 請檢查手機的日期和時間", "The relay says the phone's time is wrong · Check the phone's date and time"),delay)
                             route!=null && code in listOf(401,403,410) -> {stop();route.onRefused(code!!)}
-                            (route!=null || keyedChild) && code==409 -> fail(L("正在等待家長手機完成配對 · 15 秒後重試", "Waiting for the parent's phone to finish pairing · Retrying in 15 seconds"),PAIRING_RETRY_MS,exact=true)
+                            (route!=null || keyedChild) && code==409 -> {
+                                // About 5 minutes at 15 s; a parent phone that stays away is then asked for less and less often.
+                                val wait=if(route!=null || parentWaits++<20)PAIRING_RETRY_MS else min(300_000L,PAIRING_RETRY_MS shl (parentWaits-20).coerceAtMost(5))
+                                fail(if(wait==PAIRING_RETRY_MS)L("正在等待家長手機完成配對 · 15 秒後重試", "Waiting for the parent's phone to finish pairing · Retrying in 15 seconds")
+                                    else L("正在等待家長手機連線 · 稍後重試", "Waiting for the parent's phone to connect · Will retry later"),wait,exact=true)
+                            }
                             // Its key is not the one registered for this locked room: nothing is wiped, the person is told.
                             keyedChild && code==401 -> {GuardEngine.cpChildKeyRefused=true;fail(L("中繼未接受此手機的配對金鑰 · 需要重新配對", "The relay did not accept this phone's pairing key · Pair again"),delay)}
                             // A retired room stays retired for months: say so, and ask at most daily in case it was re-registered.
@@ -364,7 +370,7 @@ object CloudRelay {
                 when(message.optString("type")) {
                     "ready" -> {
                         require(message.optInt("protocol")==1)
-                        ready=true;readyAt=System.currentTimeMillis();clearCooldown()
+                        ready=true;readyAt=System.currentTimeMillis();parentWaits=0;clearCooldown()
                         if(route==null)GuardEngine.cpChildKeyRefused=false
                         if(parentFamily)GuardEngine.parentRelayReady(true)
                         state(L("加密中繼已連線 · 家長收妥需另行確認", "Encrypted relay connected · The parent's receipt is confirmed separately"))
