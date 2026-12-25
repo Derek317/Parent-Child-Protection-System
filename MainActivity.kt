@@ -1188,7 +1188,7 @@ object GuardEngine {
     private fun wipeParentSecrets(ctx: Context): Boolean = try {
         // The child's pinned public key and the rest of the per-child pairing state go with the parent role.
         val editor = prefs(ctx).edit().remove("parent_master_password").remove("parent_share_verifier").remove(RETIRED_PASSWORD_VERIFIER)
-            .remove("parent_signing_public").remove("parent_signing_private").remove(FAMILY_QR_ONLY)
+            .remove("parent_signing_public").remove("parent_signing_private").remove(FAMILY_QR_ONLY).remove(REPLACED_ROOMS)
         for (key in parentChildKeys) editor.remove(key)
         check(editor.commit())
         FamilySecurity.deleteParentIdentity(ctx)
@@ -1522,6 +1522,31 @@ object GuardEngine {
     data class StoredPairing(val eventId: String, val session: Triple<String, String, Int>)
     fun completeParentPairing(ctx: Context, result: ParentPairing.Result, now: Long = System.currentTimeMillis(), onSent: ((Boolean) -> Unit)? = null): StoredPairing? {
         val stored = synchronized(pollLock) {
+    /** Parent: family keys this phone has replaced, as "<time replaced, ms>:<token>". The old room still holds the release or key change
+     *  for a child phone that is offline, so it is deleted at the relay only when that command has ended ([retireReplacedRooms]). */
+    private const val REPLACED_ROOMS = "replaced_family_rooms"
+    private fun replacedRooms(ctx: Context) = prefs(ctx).getStringSet(REPLACED_ROOMS, emptySet()).orEmpty()
+        .mapNotNull { e -> e.substringBefore(':').toLongOrNull()?.let { it to e.substringAfter(':') } }.sortedBy { it.first }
+    private fun replacedRoomsWith(ctx: Context, tokens: List<String>, now: Long = System.currentTimeMillis()): Set<String> =
+        (replacedRooms(ctx).filter { it.second !in tokens } + tokens.map { now to it }).takeLast(RENDEZVOUS_MAX).map { "${it.first}:${it.second}" }.toSet()
+    /** App start and the daily job: best effort, never throws; a room the relay has not confirmed gone is tried again next time. Never
+     *  the current room, one a held child phone may return to, or one a pending key change still uses. */
+    fun retireReplacedRooms(ctx: Context, now: Long = System.currentTimeMillis()) {
+        try {
+            val due = synchronized(pollLock) {
+                if (!prefs(ctx).contains(REPLACED_ROOMS)) return
+                if (!isParentMode(ctx)) { check(prefs(ctx).edit().remove(REPLACED_ROOMS).commit()); return }
+                // A time ahead of now was written while this phone's date was wrong: the wait starts now.
+                val rooms = replacedRooms(ctx).map { minOf(it.first, now) to it.second }
+                check(prefs(ctx).edit().putStringSet(REPLACED_ROOMS, rooms.map { "${it.first}:${it.second}" }.toSet()).commit())
+                val used = heldFamilies(ctx).map { it.getString("token") } + getOrCreateFamilyToken(ctx) + pendingRotation(ctx).let { if (getOrCreateFamilyToken(ctx) == it.optString("old_token")) listOf(it.optString("new_token")) else emptyList() }
+                rooms.filter { now - it.first > FamilySecurity.RELAYED_COMMAND_LIFETIME_MS && it.second !in used }.map { it.second }
+            }
+            for (token in due) CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) synchronized(pollLock) {
+                check(prefs(ctx).edit().putStringSet(REPLACED_ROOMS, replacedRooms(ctx).filter { it.second != token }.map { "${it.first}:${it.second}" }.toSet()).commit())
+            } }
+        } catch (_: Exception) {}
+    }
             if (!isParentMode(ctx) || !FamilySecurity.validToken(result.token) || result.family.token != result.token) return null
             val key = FamilySecurity.canonicalKeyText(result.childKey) ?: return null
             val parentKey = parentIdentity(ctx).publicKey
@@ -1568,7 +1593,8 @@ object GuardEngine {
             FamilyEvidence(ctx).use { it.discardPending(scope, "parent", "control"); it.enqueueBatch(scope, frames, role = "parent", kind = "control") }
             resets.add(scope to record.getString("event_id"))
         }
-        check(prefs(ctx).edit().putString(RELEASED_FAMILY_TOKENS, (releasedFamilyTokens(ctx) + tokens).distinct().joinToString(",")).remove(HELD_FAMILIES).commit())
+        check(prefs(ctx).edit().putString(RELEASED_FAMILY_TOKENS, (releasedFamilyTokens(ctx) + tokens).distinct().joinToString(","))
+            .putStringSet(REPLACED_ROOMS, replacedRoomsWith(ctx, tokens)).remove(HELD_FAMILIES).commit())
         CloudRelay.connect(ctx); retryPendingAlerts(ctx, justQueued = true)
         resets
     }
@@ -2141,7 +2167,10 @@ object GuardEngine {
         val scope=getChannelTopicForToken(old)
         if(!FamilyEvidence(ctx).use{it.eventAccepted(scope,event)})return
         // Keep accepted controls until the journaled token/history transition has durably committed.
-        if(getOrCreateFamilyToken(ctx)==old){setFamilyToken(ctx,next,preserveFamilyHistory=true);ParentAlertService.reconnectActiveStream()}
+        if(getOrCreateFamilyToken(ctx)==old){
+            check(prefs(ctx).edit().putStringSet(REPLACED_ROOMS,replacedRoomsWith(ctx,listOf(old))).commit())
+            setFamilyToken(ctx,next,preserveFamilyHistory=true);ParentAlertService.reconnectActiveStream()
+        }
         FamilyEvidence(ctx).use{it.acknowledgeEvent(scope,event)}
     }
     private fun sentKind(ctx:Context,scope:String,frame:PendingEvidence):String? {
@@ -3762,7 +3791,7 @@ class MainActivity : Activity() {
         // App start on a child phone: install the model included in the app, if there is one and it is missing. Not on a recreation.
         if (savedInstanceState == null) try { BundledModel.maybeAutoInstall(this) } catch (_: RuntimeException) {}
         // App start in every role: child keys left by a pairing that never finished (best effort, never throws).
-        if (savedInstanceState == null) { GuardEngine.removeOrphanedChildKeys(this); GuardEngine.retireLeftoverRendezvous(this) }
+        if (savedInstanceState == null) { GuardEngine.removeOrphanedChildKeys(this); GuardEngine.retireLeftoverRendezvous(this); GuardEngine.retireReplacedRooms(this) }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
         try {

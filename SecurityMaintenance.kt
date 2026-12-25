@@ -86,7 +86,7 @@ class ArchiveMaintenanceJob : JobService() {
             val retry=try {
                 if(params.jobId==ArchiveMaintenance.HEARTBEAT_ID)ArchiveMaintenance.backgroundTick(applicationContext)
                 else if(params.jobId==ArchiveMaintenance.PARENT_POLL_ID)ParentAlertService.pollRelayAndWait(applicationContext)
-                else { ArchiveMaintenance.pruneAll(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
+                else { GuardEngine.retireReplacedRooms(applicationContext); ArchiveMaintenance.pruneAll(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
                 false
             } catch(_:Exception){true}
             val current=Thread.currentThread()
