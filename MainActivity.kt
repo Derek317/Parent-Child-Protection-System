@@ -108,7 +108,7 @@ class AlertStatistics(val state: JSONObject, private val now: Long) {
 
     companion object {
         val reasons = listOf("stranger_message", "sexual_or_grooming_content", "tamper_attempt", "unlock_used", "other")
-        val labels get() = listOf(L("未核准訊息", "Unapproved messages"), L("關鍵字相符", "Keyword matches"), L("防篡改 / 離線", "Tamper / offline"), L("臨時解鎖", "Temporary unlock"), L("其他警報", "Other alerts"))
+        val labels get() = listOf(L("未核准訊息", "Unapproved messages"), L("關鍵字相符", "Keyword matches"), L("防篡改 / 離線", "Tamper / offline"), L("私人時間", "Private time"), L("其他警報", "Other alerts"))
         private val routine = setOf("heartbeat_ok", "pairing_verified", "test_alert")
     }
 
@@ -216,6 +216,8 @@ object GuardEngine {
     }
     fun capturePausedByNotice(ctx: Context): Boolean = collectionAllowed(ctx) && !monitoringNoticeAllowed(ctx)
     fun transferAllowed(ctx: Context): Boolean = AppConsent.hasAccepted(ctx) && (getRole(ctx) != "child" || collectionAllowed(ctx))
+    /** Connecting is wider than sending ([transferAllowed]): a child who stopped may still receive the parent's signed release or key update. */
+    fun relayAllowed(ctx: Context): Boolean = transferAllowed(ctx) || AppConsent.hasAccepted(ctx) && isChildMode(ctx) && hasSecureParentCommands(ctx)
     /**
      * The child may always stop collection. With [noticeWaitMs] > 0 (UI path, background thread) one content-free
      * "stopped by the child" notice is queued first and given that long to reach the relay, because afterwards nothing is sent.
@@ -323,7 +325,7 @@ object GuardEngine {
     private const val HELD_FAMILIES = "held_families_json"
     /** Parent: the last pairing did not complete and the previous child phone was kept (overview note until "Got it" or the next Accept). */
     private const val PAIRING_RESTORED = "child_pairing_restored"
-    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED, ENDED_PAIRING_NOTICE_MS) + DeliveryHealth.PARENT_KEYS
+    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED, ENDED_PAIRING_NOTICE_MS, "private_until_ms") + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -919,11 +921,14 @@ object GuardEngine {
     }
 
     private fun clearTemporaryUnlock(ctx: Context) {
+        val running = prefs(ctx).contains("unlock_until_rt")
         prefs(ctx).edit().remove("unlock_until_ms").remove("unlock_until_rt").remove("unlock_start_rt").remove("unlock_boot").apply()
         pauseTamperUntilMs = 0L
+        if (running) { PrivateTime.ended(ctx); refreshMonitoringDisclosure(ctx) }
     }
     /** An unlock is valid only on the monotonic clock of the boot that granted it (it ends at reboot),
-     * and additionally only before its absolute wall-clock expiry. Moving the wall clock back cannot extend it. */
+     * and additionally only before its absolute wall-clock expiry. Moving the wall clock back cannot extend it.
+     * While it is valid nothing from messages is read, stored, analysed or sent ([PrivateTime]). */
     fun isTemporarilyUnlocked(ctx: Context): Boolean = unlockRemainingMs(ctx) > 0L
     private fun unlockRemainingMs(ctx: Context): Long {
         val p = prefs(ctx)
@@ -938,13 +943,35 @@ object GuardEngine {
 
     fun getUnlockRemainingSeconds(ctx: Context): Long = unlockRemainingMs(ctx) / 1000L
 
-    fun grantTemporaryUnlock(ctx: Context, durationMs: Long) {
+    // pollLock: a capture that is being stored ends before the private time begins, and none is stored after.
+    fun grantTemporaryUnlock(ctx: Context, durationMs: Long): Unit = synchronized(pollLock) {
         if (durationMs <= 0L) { clearTemporaryUnlock(ctx); return }
+        PrivateTime.started(ctx, durationMs)
         val now = monotonicClock(); val wallUntil = wallClock() + durationMs
         pauseTamperUntilMs = wallUntil
-        prefs(ctx).edit().putLong("unlock_until_ms", wallUntil).putLong("unlock_until_rt", now + durationMs)
-            .putLong("unlock_start_rt", now).putString("unlock_boot", bootMarker(ctx)).apply()
+        check(prefs(ctx).edit().putLong("unlock_until_ms", wallUntil).putLong("unlock_until_rt", now + durationMs)
+            .putLong("unlock_start_rt", now).putString("unlock_boot", bootMarker(ctx)).commit())
+        refreshMonitoringDisclosure(ctx)
+        // At its end: the notice goes back and what waited is sent. Without this process, the next check does it.
+        val app = ctx.applicationContext
+        outboxRetryTimer.schedule({ if (!isTemporarilyUnlocked(app)) retryPendingAlerts(app) }, durationMs + 500L, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
+    /** Child: the time of day at which the running private time ends, "" without one. */
+    fun privateTimeUntil(ctx: Context): String = unlockRemainingMs(ctx).let { if (it > 0L) clockTime(wallClock() + it) else "" }
+    fun clockTime(ms: Long): String = SimpleDateFormat("HH:mm", Locale.US).format(Date(ms))
+    /** Child: starts ([durationMs] > 0) or ends the private time and tells the parent when; the notice has no content. */
+    fun setPrivateTime(ctx: Context, durationMs: Long, byCode: Boolean = false) {
+        grantTemporaryUnlock(ctx, durationMs)
+        val until = wallClock() + durationMs; val minutes = durationMs / 60_000L
+        sendAlertFromChild(ctx, "unlock_used", "@${getChildSelfHandle(ctx).ifEmpty { "child" }}",
+            if (durationMs <= 0L) "子女已提早結束私人時間。"
+            else "子女以${if (byCode) "臨時碼" else "家長主密碼"}開始了 $minutes 分鐘私人時間，至 ${clockTime(until)}。期間子女手機不讀取、分析或傳送訊息，之後也不會補回。",
+            bypassDedupe = true, extra = JSONObject().put(PRIVATE_UNTIL, until))
+    }
+    /** In the signed notice of the child and, on the parent phone, in the settings: when the child's private time ends. */
+    private const val PRIVATE_UNTIL = "private_until_ms"
+    /** Parent: until when the child phone's messages are paused, 0 when they are not. */
+    fun childPrivateUntil(ctx: Context): Long = prefs(ctx).getLong(PRIVATE_UNTIL, 0L).takeIf { it > wallClock() } ?: 0L
 
     fun generate15MinUnlockCode(ctx: Context): String {
         check(isParentMode(ctx))
@@ -1302,10 +1329,11 @@ object GuardEngine {
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return
         val open = PendingIntent.getActivity(ctx, 7001, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val active = collectionAllowed(ctx) && (!captureServicesAvailable || isNotificationListenerEnabledStatic(ctx) || isAccessibilityEnabledStatic(ctx))
+        val privateUntil = privateTimeUntil(ctx)
         val notification = Notification.Builder(ctx, "child_disclosure")
             .setSmallIcon(notificationIcon(ctx)).setColor(NOTIFICATION_COLOR)
-            .setContentTitle(if (!collectionAllowed(ctx)) L("Convoy · 擷取及傳送已停止", "Convoy · Capture and sending stopped") else if (active) L("Convoy · 子女監察模式", "Convoy · Child monitoring mode") else L("Convoy · 子女模式等待設定", "Convoy · Child mode waiting for setup"))
-            .setContentText(if(!collectionAllowed(ctx))L("不擷取新內容，也不傳送待傳記錄。", "Not capturing new content or sending queued records.") else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else if(!captureServicesAvailable)ScoresChildCopy.PLAY_EDITION else L("IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。", "Instagram alerts are sent encrypted to the paired parent. Tap to see permissions and status.")))
+            .setContentTitle(if (collectionAllowed(ctx) && privateUntil.isNotEmpty()) L("Convoy · 私人時間至 $privateUntil", "Convoy · Private time until $privateUntil") else if (!collectionAllowed(ctx)) L("Convoy · 擷取及傳送已停止", "Convoy · Capture and sending stopped") else if (active) L("Convoy · 子女監察模式", "Convoy · Child monitoring mode") else L("Convoy · 子女模式等待設定", "Convoy · Child mode waiting for setup"))
+            .setContentText(if (collectionAllowed(ctx) && privateUntil.isNotEmpty()) L("現時不讀取、分析或傳送訊息。", "No messages are read, analysed or sent now.") else if(!collectionAllowed(ctx))L("不擷取新內容，也不傳送任何記錄；只會查看家長有否解除配對或更新金鑰。", "Not capturing new content or sending any records. It only checks whether your parent released this phone or updated the key.") else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else if(!captureServicesAvailable)ScoresChildCopy.PLAY_EDITION else L("IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。", "Instagram alerts are sent encrypted to the paired parent. Tap to see permissions and status.")))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
         try { manager.notify(7001, notification) } catch (_: SecurityException) { /* Permission changed while posting. */ }
     }
@@ -1732,31 +1760,57 @@ object GuardEngine {
         refreshMonitoringDisclosure(ctx);true
     }
 
-    /** Queue observations and their content-free screen window atomically; network stays outside pollLock. */
-    fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null):List<JSONObject> {
+    private fun screenHash(c:CapturedText)=AlertFrames.digest(JSONArray().put(c.direction).put(c.author).put(c.text).put(c.messageTime).toString().toByteArray(Charsets.UTF_8))
+    /** First entry of a conversation's stored screen window: which private time that window was read after. */
+    private const val PRIVATE_MARK="private:"
+    /**
+     * A message on screen has no time, so after a private time only one that stands below messages read after it is known to be newer.
+     * The first of [hashes] that is, or null: then nothing on this screen is taken. When the screen shows the end of the
+     * conversation ([atEnd]) it becomes the starting point, and what is written from now on is taken again.
+     */
+    private fun afterPrivateTime(ctx:Context,db:FamilyEvidence,scope:String,windowKey:String,hashes:List<String>,atEnd:Boolean):Int? {
+        val mark=PRIVATE_MARK+PrivateTime.count(ctx);val window=db.captureWindowState(scope,windowKey).tokens
+        val from=if(window.firstOrNull()==mark)ConversationCapture.below(window.drop(1),hashes) else null
+        if(from==null && atEnd && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,listOf(mark)+hashes.takeLast(127))
+        return from
+    }
+    /** The same for alerts-only mode, which keeps no messages: how many of the messages on screen to leave out. */
+    fun screenBeforePrivateTimeEnded(ctx:Context,windowKey:String,screen:List<CapturedText>,atEnd:Boolean,session:Triple<String,String,Int>):Int = synchronized(pollLock) {
+        if(captureRelaySession(ctx)!=session || isTemporarilyUnlocked(ctx))return@synchronized screen.size
+        if(PrivateTime.count(ctx)==0)return@synchronized 0
+        val scope=getChannelTopicForToken(session.second);val hashes=screen.map(::screenHash)
+        FamilyEvidence(ctx).use{db->
+            val from=afterPrivateTime(ctx,db,scope,windowKey,hashes,atEnd) ?: return@synchronized screen.size
+            db.setCaptureWindow(scope,windowKey,listOf(PRIVATE_MARK+PrivateTime.count(ctx))+hashes.takeLast(127));from
+        }
+    }
+    /** Queue observations and their content-free screen window atomically; network stays outside pollLock. [atEnd]: the screen cannot scroll down any further. */
+    fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null,atEnd:Boolean=false):List<JSONObject> {
         val accepted=mutableListOf<JSONObject>()
         try {
             synchronized(pollLock) {
-                if(!fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
+                if(!fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || isTemporarilyUnlocked(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
                 val token=getOrCreateFamilyToken(ctx);val scope=getChannelTopicForToken(token)
                 require(observations.size<=128){"Capture batch exceeds 128 observations"}
                 val rows=observations;val now=System.currentTimeMillis()
                 // Scores-only mode: text is stored on this phone, never queued; keyword alerts go out without text.
                 val riskMode=RiskLocal.captureMode(ctx);val contentFreeAlerts=mutableListOf<JSONObject>()
                 if(riskMode==RiskCapture.UPLOAD)return emptyList()
-                val hashes=rows.map { c->AlertFrames.digest(JSONArray().put(c.direction).put(c.author).put(c.text).put(c.messageTime).toString().toByteArray(Charsets.UTF_8)) }
+                val hashes=rows.map(::screenHash)
                 FamilyEvidence(ctx).use { db ->
                     val sql=db.writableDatabase;sql.beginTransaction()
                     try {
+                        val marked=windowKey!=null && PrivateTime.count(ctx)>0
+                        val from=if(marked)afterPrivateTime(ctx,db,scope,windowKey!!,hashes,atEnd) ?: run{sql.setTransactionSuccessful();return emptyList()} else 0
                         val window=if(windowKey!=null)db.captureWindowState(scope,windowKey)else CaptureWindow()
-                        val previous=window.tokens
-                        val overlap=ConversationCapture.overlap(previous,hashes)
+                        val previous=window.tokens.filterNot{it.startsWith(PRIVATE_MARK)}
+                        val overlap=if(marked)Triple(previous.size,from,1) else ConversationCapture.overlap(previous,hashes)
                         val orderedScreen=windowKey!=null && rows.isNotEmpty() && rows.all{it.source=="visible_dm" && it.messageTime==0L && ConversationCapture.key(it.account,it.conversation,it.conversationKind)==windowKey}
                         val orderBase=prefs(ctx).getLong("capture_sequence",0)
                         val reuse=orderedScreen && overlap.third>0 && window.anchor>0 && window.anchor<=now
                         val anchor=if(reuse)window.anchor else now
                         val start=if(reuse)window.start+overlap.first-overlap.second else orderBase+1
-                        val indices=if(windowKey!=null)ConversationCapture.newIndices(previous,hashes)else rows.indices.toList()
+                        val indices=if(marked)(from until rows.size).toList() else if(windowKey!=null)ConversationCapture.newIndices(previous,hashes)else rows.indices.toList()
                         // A sequence gap after a failed SQLite transaction is harmless; timestamps remain unchanged.
                         if(indices.isNotEmpty())check(prefs(ctx).edit().putLong("capture_sequence",orderBase+indices.size).commit())
                         val childKey by lazy { childSigningKey(ctx) }
@@ -1785,7 +1839,7 @@ object GuardEngine {
                             val frames=AlertFrames.split(outer).mapIndexed { n,f -> "${r.getString("event_id")}:$n" to encryptPayload(token,f.toString()) }
                             if(db.enqueueCaptured(scope,r.getString("event_id"),frames,true,ConversationCapture.priority(r)))accepted.add(r)
                         }
-                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start else 0)
+                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,if(marked)listOf(PRIVATE_MARK+PrivateTime.count(ctx))+hashes.take(127) else hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start else 0)
                         sql.setTransactionSuccessful()
                     } finally {sql.endTransaction()}
                 }
@@ -1963,6 +2017,9 @@ object GuardEngine {
         }
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
             completeAlertCallback(onComplete,false,L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped"));return
+        }
+        if (reason in RiskLocal.messageReasons && isTemporarilyUnlocked(ctx)) {
+            completeAlertCallback(onComplete, false, L("私人時間內不傳送訊息警報", "No message alerts are sent during private time")); return
         }
         val token=expectedSession?.second ?: getOrCreateFamilyToken(ctx)
         val topic=getChannelTopicForToken(token)
@@ -2203,12 +2260,28 @@ object GuardEngine {
         if(getOrCreateFamilyToken(ctx)==old){setFamilyToken(ctx,next,preserveFamilyHistory=true);ParentAlertService.reconnectActiveStream()}
         FamilyEvidence(ctx).use{it.acknowledgeEvent(scope,event)}
     }
+    private fun queuedRecord(ctx:Context,scope:String,frame:PendingEvidence):JSONObject? {
+        val token=relayRouteTokens(ctx).firstOrNull{getChannelTopicForToken(it)==scope} ?: return null
+        val outer=decryptPayload(token,frame.wire) ?: return null
+        return outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
+    }
+    /** What carries or comes from messages waits while the child has private time; check-ins, notices and settings do not. */
+    private fun waitsForPrivateTime(ctx:Context,scope:String,frame:PendingEvidence):Boolean {
+        if(!isChildMode(ctx) || !isTemporarilyUnlocked(ctx))return false
+        if(frame.kind=="control")return frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx,scope)
+        val record=queuedRecord(ctx,scope,frame) ?: return true
+        return record.optString("type")!="alert" || record.optString("reason") in RiskLocal.messageReasons
+    }
+    private fun dueNow(app:Context,token:String,role:String):List<PendingEvidence> {
+        val scope=getChannelTopicForToken(token)
+        // During private time waiting messages must not fill the batch in front of a check-in.
+        val most=if(isChildMode(app) && isTemporarilyUnlocked(app))1_000 else 32
+        return FamilyEvidence(app).use{it.due(scope,System.currentTimeMillis(),role,most)}.filterNot{waitsForPrivateTime(app,scope,it)}
+    }
     private fun sentKind(ctx:Context,scope:String,frame:PendingEvidence):String? {
         if(frame.kind=="control")return if(frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx,scope))"score_report" else "control"
         if(frame.kind !in setOf("data","urgent"))return null
-        val token=relayRouteTokens(ctx).firstOrNull{getChannelTopicForToken(it)==scope} ?: return null
-        val outer=decryptPayload(token,frame.wire) ?: return null
-        val record=outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
+        val record=queuedRecord(ctx,scope,frame) ?: return null
         val reason=record.optString("reason")
         return when {
             record.optString("type")!="alert" -> "message"
@@ -2273,12 +2346,12 @@ object GuardEngine {
                 deliveryLoop@ while(transferAllowed(app) && captureRelaySession(app)==session) {
                     val next=relayRouteTokens(app).firstNotNullOfOrNull{token->
                         val scope=getChannelTopicForToken(token)
-                        val batch=FamilyEvidence(app).use{it.due(scope,System.currentTimeMillis(),session.first)}
+                        val batch=dueNow(app,token,session.first)
                         if(batch.isEmpty())null else Triple(token,scope,batch)
                     } ?: break
                     for(frame in next.third) {
                         if(!transferAllowed(app) || captureRelaySession(app)!=session)break@deliveryLoop
-                        if(!FamilyEvidence(app).use{it.pendingEvent(next.second,frame.id)})continue
+                        if(!FamilyEvidence(app).use{it.pendingEvent(next.second,frame.id)} || waitsForPrivateTime(app,next.second,frame))continue
                         val result=CloudRelay.publishBlocking(app,next.first,frame.id,frame.wire,frame.kind)
                         if(result.written)lastResetEvent?.takeIf{it==next.second to frame.id.substringBeforeLast(':')}?.let{lastResetWritten=it}
                         synchronized(pollLock) {
@@ -2306,7 +2379,7 @@ object GuardEngine {
                 app.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(app.packageName))
                 // A new capture arriving as the worker exits must not be stranded.
                 try { if(!failed) {
-                    if(transferAllowed(app) && captureRelaySession(app)==session && relayRouteTokens(app).any{token->FamilyEvidence(app).use{it.due(getChannelTopicForToken(token),System.currentTimeMillis(),session.first).isNotEmpty()}})retryPendingAlerts(app)
+                    if(transferAllowed(app) && captureRelaySession(app)==session && relayRouteTokens(app).any{token->dueNow(app,token,session.first).isNotEmpty()})retryPendingAlerts(app)
                     if(transferAllowed(app) && captureRelaySession(app)==session)relayRouteTokens(app).mapNotNull{token->FamilyEvidence(app).use{it.nextRetry(getChannelTopicForToken(token),session.first,System.currentTimeMillis())}}.minOrNull()?.let{wakeWhenNextRetryIsDue(app,it,session)}
                 } } catch(_:Exception) { failed=true }
                 // A lasting error is retried slowly, never in a loop.
@@ -2417,6 +2490,8 @@ object GuardEngine {
         if(controlId.isNotEmpty() && controlId!="control:"+inner.optString("command_id"))return RelayConsumption.REJECTED
         val msgType = inner.optString("type")
         val msgTs = inner.optLong("ts_ms", 0L)
+        // Stopped by the child: only a release or a key update is taken.
+        if (role == "child" && !transferAllowed(ctx) && msgType !in FamilySecurity.relayedCommandTypes) return RelayConsumption.HELD
 
         var committedControlState:String?=null
         if (verified == null && msgType in FamilySecurity.controlTypes) {
@@ -2520,7 +2595,6 @@ object GuardEngine {
             }
             "remote_reset_child" -> {
                 if (role == "child") {
-                    grantTemporaryUnlock(ctx, 10 * 60_000L)
                     committedControlState?.let { check(prefs(ctx).edit().putString("control_state_json", it).commit()) }
                     setRole(ctx, "unconfigured")
                     addCheckpointLog(ctx, "CP4-RESET", L("家長已遠端解除並重設子女手機", "The parent released and reset the child phone remotely"))
@@ -2548,6 +2622,9 @@ object GuardEngine {
                     if (reason in setOf("heartbeat_ok", "pairing_verified", "tamper_attempt", "test_alert") && verified != null) {
                         recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs, report = inner.optString("sender") == HEARTBEAT_SENDER)
                     }
+                    // The child's own time, but never longer than a private time can be.
+                    if (reason == "unlock_used" && verified != null && inner.has(PRIVATE_UNTIL)) prefs(ctx).edit()
+                        .putLong(PRIVATE_UNTIL, minOf(inner.optLong(PRIVATE_UNTIL), msgTs + UNLOCK_CODE_MS, wallClock() + UNLOCK_CODE_MS)).apply()
                     // Records-not-delivered warning: only from a VERIFIED heartbeat, whose fields are inside the signed text.
                     if (verified != null && reason in setOf("heartbeat_ok", "tamper_attempt")) noteDeliveryHealth(ctx, inner, onNewAlertForParent, deliveryClock())
                     val pending = try { JSONObject(prefs(ctx).getString("pending_rotation_json", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
@@ -2834,6 +2911,7 @@ class IgNotificationListener : NotificationListenerService() {
         GuardEngine.checkAndSendChildHeartbeatIfDue(this)
         if(!GuardEngine.monitoringNoticeAllowed(this))return
         if(RiskLocal.uploadOnly(this))return   // manual upload: nothing in a notification is read
+        if(GuardEngine.isTemporarilyUnlocked(this))return   // private time: the same
 
         val notif = sbn.notification ?: return
         val extras = notif.extras ?: return
@@ -2865,8 +2943,12 @@ class IgNotificationListener : NotificationListenerService() {
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)
             ?: "").toString().trim()
 
+        // Instagram repeats earlier messages in later notifications: those from a private time are left out.
+        val private = PrivateTime.ranges(this); val untimed = untimed(sbn)
         val bundles = getParcelableArrayCompat(extras, Notification.EXTRA_MESSAGES)?.map { it as? Bundle }.orEmpty()
         for ((index, bundle) in bundles.ifEmpty { listOf(null) }.withIndex()) {
+            val written = bundle?.getLong("time", 0L)?.takeIf { it > 0L } ?: untimed
+            if (private.any { written in it }) continue
             if (index < bundles.lastIndex && bundle != null && bundle.containsKey("time") && bundle.getLong("time") < connectedAtMs - STALE_MESSAGE_MS) continue
             var resolvedSender = ""
             var resolvedMessage = ""
@@ -2926,6 +3008,9 @@ class IgNotificationListener : NotificationListenerService() {
         }
     }
 
+    /** For a message without a time of its own: when its notification was first made, never later than it was posted. */
+    private fun untimed(sbn: StatusBarNotification): Long = sbn.notification.`when`.takeIf { it > 0L }?.let { minOf(it, sbn.postTime) } ?: sbn.postTime
+
     private fun captureFullNotification(sbn:StatusBarNotification,extras:Bundle,observationSession:Triple<String,String,Int>) {
         @Suppress("DEPRECATION")
         val self=extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString()?.trim().orEmpty().ifEmpty {
@@ -2953,6 +3038,7 @@ class IgNotificationListener : NotificationListenerService() {
                     it.split(':','：').none{part->own(part.trim())}}.orEmpty() else ""
         }
         if(conversation.isBlank())return
+        val private=PrivateTime.ranges(this);val untimed=untimed(sbn)
         val observed=mutableListOf<CapturedText>()
         val occurrences=mutableMapOf<String,Int>()
         for(bundle in bundles.orEmpty()) {
@@ -2965,10 +3051,11 @@ class IgNotificationListener : NotificationListenerService() {
             val stamp=b.getLong("time",0)
             val identity=JSONArray().put(sbn.key).put(if(stamp>0)stamp else sbn.postTime).put(author).put(text).toString()
             val occurrence=occurrences.getOrDefault(identity,0);occurrences[identity]=occurrence+1
+            if(private.any{(if(stamp>0)stamp else untimed) in it})continue
             observed.add(CapturedText(conversation,text,direction,if(outgoing)account.ifEmpty{self.ifEmpty{"子女"}} else author,
                 account,"notification",stamp,"$identity:$occurrence",stamp<=0,conversationKind))
         }
-        if(bundles.isNullOrEmpty()) {
+        if(bundles.isNullOrEmpty() && private.none{untimed in it}) {
             val text=(extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
             val direction=if(title.isNotBlank() && !title.equals("Instagram",true) && !own(title))"incoming" else "unknown"
             if(text.isNotBlank() && !GuardEngine.NON_MESSAGE_UI_PATTERN.matches(text.trim()) && !GuardEngine.isNotificationSummary(text))observed.add(CapturedText(conversation,text,direction,if(direction=="incoming")title else "",account,
@@ -3000,6 +3087,8 @@ class IgAccessibilityService : AccessibilityService() {
     private var lastKeywordSig = ""
     private var lastKeywordAt = 0L
     private var pendingScan:Runnable? = null
+    /** Bounds of the lists of the current scan that can still scroll down. */
+    private val scrollsDown=ArrayList<Rect>()
 
     private val debounceHandler = Handler(Looper.getMainLooper())
     private data class ScreenNodeItem(
@@ -3068,6 +3157,7 @@ class IgAccessibilityService : AccessibilityService() {
         }
         if(!GuardEngine.monitoringNoticeAllowed(this)){GuardEngine.cpLastCaptureStatus=L("監察提示通知已關閉，已暫停擷取", "The monitoring notice is turned off, so capture is paused");return}
         if(RiskLocal.uploadOnly(this))return   // manual upload: the Instagram screen is not read
+        if(GuardEngine.isTemporarilyUnlocked(this)){GuardEngine.cpLastCaptureStatus=L("私人時間 · 不讀取畫面", "Private time · the screen is not read");return}
         GuardEngine.cpAccConnected = true
         GuardEngine.cpLastAccTime = GuardEngine.nowTimeStr()
 
@@ -3080,6 +3170,7 @@ class IgAccessibilityService : AccessibilityService() {
         val screenWidth = rootBounds.width().takeIf{it>0}?:metrics.widthPixels.coerceAtLeast(1)
 
         val items = ArrayList<ScreenNodeItem>(90)
+        scrollsDown.clear()
         collectScreenNodes(root,items,0,rootBounds,intArrayOf(0))
         if (items.isEmpty()){GuardEngine.cpLastCaptureStatus=L("Instagram 未提供可讀取的文字節點", "Instagram did not provide readable text nodes");return}
 
@@ -3145,6 +3236,9 @@ class IgAccessibilityService : AccessibilityService() {
             return
         }
         if(GuardEngine.captureRelaySession(this)!=observationSession)return
+        // The newest message shows when the list over the message area cannot scroll down any further.
+        val area=header!!.bottom to dmComposerNode!!.top
+        val atEnd=scrollsDown.none{minOf(it.bottom,area.second)-maxOf(it.top,area.first)>=(area.second-area.first)/2}
 
         if(fullCapture) {
             val visible=ConversationCapture.visibleMessages(items.map{it.visible()},
@@ -3153,7 +3247,7 @@ class IgAccessibilityService : AccessibilityService() {
             val account=""
             val snapshots=visible.map{CapturedText(topHeaderSender,it.text,it.direction,
                 if(it.direction=="outgoing")account.ifEmpty{"子女"} else "",account,"visible_dm",labelFromToolbar=true)}
-            val accepted=GuardEngine.captureMessages(this,snapshots,ConversationCapture.key(account,topHeaderSender),expectedSession=observationSession)
+            val accepted=GuardEngine.captureMessages(this,snapshots,ConversationCapture.key(account,topHeaderSender),expectedSession=observationSession,atEnd=atEnd)
             GuardEngine.cpLastCaptureStatus=L("雙向模式 · 可見訊息 ${visible.size} 則 · 本輪保留 ${accepted.size} 則（重複內容不重存）", "Two-way mode · visible messages ${visible.size} · kept this round ${accepted.size} (repeats are not stored again)")
             return
         }
@@ -3170,7 +3264,10 @@ class IgAccessibilityService : AccessibilityService() {
         val maxRightEdge = (screenWidth * 0.82).toInt()
         val maxCenterX = (screenWidth * 0.50).toInt()
 
-        val incomingLeftBubbles = ConversationCapture.visibleMessages(items.map{it.visible()},screenWidth,screenHeight,dmZoneTop,dmZoneBottom).filter { item ->
+        val onScreen = ConversationCapture.visibleMessages(items.map{it.visible()},screenWidth,screenHeight,dmZoneTop,dmZoneBottom)
+        val leaveOut = GuardEngine.screenBeforePrivateTimeEnded(this,ConversationCapture.key("",topHeaderSender),
+            onScreen.map{CapturedText(topHeaderSender,it.text,it.direction,"","","visible_dm")},atEnd,observationSession)
+        val incomingLeftBubbles = onScreen.drop(leaveOut).filter { item ->
             val centerX = (item.left + item.right) / 2
             item.direction=="incoming" &&
                 item.top >= dmZoneTop &&
@@ -3234,6 +3331,7 @@ class IgAccessibilityService : AccessibilityService() {
             val rawText = if(editable) "" else text.takeIf{it.isNotBlank()}?:node.contentDescription?.toString().orEmpty()
             val rawHint = if (Build.VERSION.SDK_INT >= 26) (node.hintText?.toString()?.trim() ?: "") else ""
             val rect=Rect();node.getBoundsInScreen(rect);rect.offset(-origin.left,-origin.top)
+            if(node.isScrollable && AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD in node.actionList)scrollsDown.add(Rect(rect))
             val ownDirection=ConversationCapture.semanticDirection(id).takeUnless{it=="unknown"}?:direction
             val ownBubble=if(ConversationCapture.messageRole(id) && node.childCount>0 && rect.width()>0 && rect.width()<origin.width())rect else bubble
             val ownIndex=out.size
@@ -4308,12 +4406,12 @@ class MainActivity : Activity() {
                     val capture=if(GuardEngine.fullCaptureEnabled(this))L("雙向擷取已啟用", "Two-way capture on") else L("只擷取傳入警報", "Incoming alerts only")
                     "$notification · $screen · $capture"
                 }
-                line + GuardEngine.pendingDeliveryCount(this).let { if (it > 0) L(" · 待確認 $it", " · Waiting for confirmation $it") else "" } + if (GuardEngine.isTemporarilyUnlocked(this)) L(" · 暫時解鎖中", " · Temporarily unlocked") else ""
+                line + GuardEngine.pendingDeliveryCount(this).let { if (it > 0) L(" · 待確認 $it", " · Waiting for confirmation $it") else "" } + GuardEngine.privateTimeUntil(this).let { if (it.isEmpty()) "" else L(" · 私人時間至 $it", " · Private time until $it") }
             }
             else -> L("選擇這部手機的身份", "Choose this phone's role")
         }
         statusText.setTextColor(color(if (GuardEngine.isParentMode(this) && GuardEngine.isChildHeartbeatOverdue(this)) t.warmCoral else t.textSecondary))
-        unlockTimerText?.text = if (GuardEngine.getUnlockRemainingSeconds(this) > 0) L("暫時解鎖中 · 剩餘 ${formatSeconds(GuardEngine.getUnlockRemainingSeconds(this))}", "Temporarily unlocked · ${formatSeconds(GuardEngine.getUnlockRemainingSeconds(this))} left") else L("保護已重新上鎖", "Protection is locked again")
+        unlockTimerText?.text = if (GuardEngine.getUnlockRemainingSeconds(this) > 0) L("私人時間至 ${GuardEngine.privateTimeUntil(this)} · 剩餘 ${formatSeconds(GuardEngine.getUnlockRemainingSeconds(this))}", "Private time until ${GuardEngine.privateTimeUntil(this)} · ${formatSeconds(GuardEngine.getUnlockRemainingSeconds(this))} left") else L("現時沒有私人時間。", "There is no private time now.")
     }
     /** No heartbeat yet: a scores-mode report from the child phone still counts as having heard from it. */
     private fun childReportWaiting(): String =
@@ -4498,6 +4596,7 @@ class MainActivity : Activity() {
             else if (trust == GuardEngine.ChildTrust.PAIRING_FAILED) L("未與任何子女手機配對 · Not paired with any child phone", "Not paired with any child phone") else childReportWaiting()
         card.addView(label(if (connected) (if (trust == GuardEngine.ChildTrust.NOT_VERIFIED) L("未核實 · ", "Not verified · ") else "") + GuardEngine.getLastChildHeartbeatInfo(this) else waiting, 13f, t.textSecondary))
         if (connected && GuardEngine.isChildPausedByNotice(this)) card.addView(label(ScoresUi.PARENT_NOTICE_PAUSED, 13f, t.textPrimary, true, topPad = 6).apply { tag = "parent_notice_paused" })
+        GuardEngine.childPrivateUntil(this).let { if (it > 0L) card.addView(label(L("子女正在享用私人時間，至 ${GuardEngine.clockTime(it)}。期間不讀取、分析或傳送訊息，之後也不會補回。", "Your child has private time until ${GuardEngine.clockTime(it)}. No messages are read, analysed or sent during it, or picked up later."), 13f, t.textPrimary, true, topPad = 6).apply { tag = "parent_private_time" }) }
         if (connected && GuardEngine.isChildCaptureHeld(this)) card.addView(label(ScoresUi.PARENT_CAPTURE_HELD, 13f, t.textPrimary, true, topPad = 6))
         if (!connected && trust == GuardEngine.ChildTrust.NO_CHILD) card.addView(textAction(L("加入子女 · Add a child", "Add a child")) { startParentPairing() })
         rootContainer.addView(card)
@@ -4596,13 +4695,13 @@ class MainActivity : Activity() {
         }
     }
     private fun renderParentFamily(t: ThemeColors) {
-        heading(L("一起建立，安心的界線。", "Set calm boundaries together."), L("家庭配對、信任好友與臨時解鎖。", "Family pairing, trusted friends and temporary unlock."), t)
+        heading(L("一起建立，安心的界線。", "Set calm boundaries together."), L("家庭配對、信任好友與私人時間。", "Family pairing, trusted friends and private time."), t)
         rootContainer.addView(row("link", L("加入子女 · Add a child", "Add a child"), L("以 QR 碼當面配對子女手機", "Pair the child phone in person with a QR code"), t) { startParentPairing() })
-        rootContainer.addView(row("key", L("15 分鐘臨時解鎖", "15-minute temporary unlock"), L("給需要的片刻空間，無需透露主密碼", "A moment of space when it is needed, without sharing the master password"), t) { requireFreshParentAuth {
+        rootContainer.addView(row("key", L("15 分鐘私人時間", "15 minutes of private time"), L("以臨時碼暫停讀取訊息，無需透露主密碼", "Pause message reading with a temporary code, without sharing the master password"), t) { requireFreshParentAuth {
             displayed15MinCode = GuardEngine.generate15MinUnlockCode(this)
             GuardEngine.push15MinUnlockCodeFromParent(this, displayed15MinCode)
             showSheet(L("給孩子，15 分鐘的空間。", "Give your child 15 minutes of space.")) { dialog ->
-                addView(label(L("把這個臨時碼告訴子女。", "Tell your child this temporary code."), 14f, t.textSecondary))
+                addView(label(L("把這個臨時碼告訴子女。輸入後 15 分鐘內，子女手機不讀取、分析或傳送任何訊息，之後也不會補回，所以這段時間不會有訊息提醒。不含內容的狀態回報會繼續。", "Tell your child this temporary code. For 15 minutes after it is entered, the child phone does not read, analyse or send any messages, and does not pick them up later, so there are no message alerts for that time. Status check-ins without content continue."), 14f, t.textSecondary))
                 addView(label(displayed15MinCode, 32f, t.textPrimary, true, topPad = 22, bottomPad = 22).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
                 addView(label(L("正在透過加密通道傳送。子女手機收到後才能使用；有效期為產生後 15 分鐘。", "Sending through the encrypted channel. It works only after the child phone receives it, and is valid for 15 minutes after it is made."), 13f, t.textSecondary, bottomPad = 18))
                 addView(actionButton(L("複製解鎖碼", "Copy unlock code"), t.btnPrimaryBg, t.btnPrimaryText) { copyText("IGGuardUnlock", displayed15MinCode); dialog.dismiss() })
@@ -5014,7 +5113,7 @@ class MainActivity : Activity() {
         "heartbeat_ok" -> L("子女手機連線回報", "Child phone connection report")
         "pairing_verified" -> L("子女手機已成功配對", "Child phone paired successfully")
         "test_alert" -> L("子女手機連線測試", "Child phone connection test")
-        "unlock_used" -> L("子女使用了臨時解鎖碼", "Your child used a temporary unlock code")
+        "unlock_used" -> L("子女的私人時間", "Your child's private time")
         "archive_recovery" -> L("待復原的舊格式資料", "Old-format data waiting to be recovered")
         "conversation_context" -> L("對話訊息", "Conversation message")
         "flagged_contact_follow_up" -> L("已標記聯絡對象的後續訊息", "Follow-up message from a flagged contact")
@@ -5333,6 +5432,7 @@ class MainActivity : Activity() {
     private fun showCapturePrivacy(t: ThemeColors) {
         showSheet(L("你的擷取範圍", "Your capture scope")) { dialog ->
             addView(label(if(scoresContentFree())ScoresChildCopy.MODE_PRIVACY_INTRO else L("停止會同時阻止新擷取與尚未送出的內容。已送達家長的副本需在家長手機另行刪除。重新開始不會自動恢復雙向擷取，也不會重傳舊範圍的待傳記錄。", "Stopping blocks both new capture and content not yet sent. Copies that already reached your parent must be deleted separately on the parent phone. Starting again does not turn two-way capture back on, and does not resend queued records from the old scope."),14f,t.textSecondary,bottomPad=12))
+            addView(label(L("停止後，此手機仍會約每 15 分鐘連接中繼一次，只為查看家長有否解除配對或更新金鑰。連線只證明是此手機，不傳送訊息、分數或任何記錄。", "After stopping, this phone still connects to the relay about every 15 minutes, only to check whether your parent released it or updated the key. The connection proves which phone it is and sends no messages, scores or other records."),14f,t.textSecondary,bottomPad=12).apply{tag="stopped_checks"})
             if(!GuardEngine.collectionAllowed(this@MainActivity)) {
                 addView(actionButton(L("清除舊待傳記錄並重新開始傳入警報", "Clear old queued records and restart incoming alerts"),t.btnPrimaryBg,t.btnPrimaryText,critical=true){
                     GuardEngine.resumeCollection(this@MainActivity);dialog.dismiss();syncRoleServices();renderUi()
@@ -5366,6 +5466,11 @@ class MainActivity : Activity() {
             addView(actionButton(TeenNotice.CARD_HELP, n.btnPrimaryBg, n.btnPrimaryText, t = n) { TeenNotice.clearCard(this@MainActivity); navigateTo("help") }.apply { tag = "teen_told_help" })
             addView(textAction(TeenNotice.CARD_OK, t = n) { TeenNotice.clearCard(this@MainActivity); renderUi() }.apply { tag = "teen_told_ok" })
         })
+        GuardEngine.privateTimeUntil(this).let { if (it.isNotEmpty()) rootContainer.addView(noticeCard(t, true, "private_time").apply {
+            val n = onNotice(t)
+            addView(label(L("私人時間至 $it", "Private time until $it"), 16f, n.textPrimary, true, bottomPad = 6))
+            addView(label(L("現時不讀取、分析或傳送任何訊息，之後也不會補回。家長知道這段時間何時開始及結束，但看不到內容。", "No messages are read, analysed or sent now, and none from this time are picked up later. Your parent knows when it started and ends, but sees no content."), 14f, n.textSecondary))
+        }) }
         val notification = GuardEngine.isNotificationListenerEnabledStatic(this) && GuardEngine.cpNotifConnected
         val screen = GuardEngine.isAccessibilityEnabledStatic(this) && GuardEngine.cpAccConnected
         val card = makeCard(t)
@@ -5397,7 +5502,7 @@ class MainActivity : Activity() {
         rootContainer.addView(row("shield-check",L("擷取範圍與停止", "Capture scope and stop"),if(GuardEngine.collectionAllowed(this))L("選擇範圍、停止新擷取與待傳送。", "Choose the scope, and stop new capture and queued sending.") else L("擷取及待傳送已停止。", "Capture and queued sending are stopped."),t){showCapturePrivacy(t)})
         rootContainer.addView(actionButton(L("查看保護狀態", "See protection status"), t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("permissions") })
         rootContainer.addView(row("info", TeenHelp.TITLE, TeenHelp.ROW, t) { navigateTo("help") }.apply { getChildAt(0).tag = "help_overview_row" })
-        rootContainer.addView(row("key", L("需要暫時解鎖？", "Need a temporary unlock?"), L("輸入家長提供的解鎖碼", "Enter the unlock code your parent gave you"), t) { navigateTo("unlock") })
+        rootContainer.addView(row("key", L("需要私人時間？", "Need some private time?"), L("輸入家長提供的臨時碼，暫停讀取訊息", "Enter the code your parent gave you to pause message reading"), t) { navigateTo("unlock") })
         rootContainer.addView(textAction(L("裝置及家庭詳情", "Device and family details")) {
             showSheet(L("裝置及家庭詳情", "Device and family details")) { dialog ->
                 val handle = GuardEngine.getChildSelfHandle(this@MainActivity)
@@ -6022,26 +6127,25 @@ class MainActivity : Activity() {
 
     private fun renderChildUnlock(t: ThemeColors) {
         backLink()
-        heading(L("需要一點，自己的時間。", "Take a little time for yourself."), L("輸入家長提供的 6 位臨時碼，可解鎖 15 分鐘。家長主密碼可解鎖 3 分鐘。", "Enter the 6-digit temporary code your parent gave you to unlock for 15 minutes. The parent master password unlocks for 3 minutes."), t)
+        heading(L("需要一點，自己的時間。", "Take a little time for yourself."), L("輸入家長提供的 6 位臨時碼，可有 15 分鐘私人時間；家長主密碼則有 3 分鐘。期間 Convoy 不讀取、分析或傳送任何訊息，之後也不會補回這段時間的訊息。只有不含內容的狀態回報會繼續，家長亦會知道何時開始及結束。", "Enter the 6-digit code your parent gave you for 15 minutes of private time, or the parent master password for 3 minutes. During it Convoy does not read, analyse or send any messages, and it does not pick up messages from that time later. Only status check-ins without content continue, and your parent is told when it starts and ends."), t)
         val input = inputBox(t, L("臨時解鎖碼 或 家長主密碼", "Temporary unlock code or parent master password"), "", true); rootContainer.addView(input)
         val error = label("", 13f, t.warmCoral); rootContainer.addView(error)
         val lockout = GuardEngine.checkPasswordLockoutRemainingSec(this)
         if (lockout > 0) error.text = L("輸入已鎖定，剩餘 $lockout 秒。", "Input is locked. $lockout seconds left.")
         lateinit var verify: Button
-        verify = actionButton(L("驗證並暫時解鎖", "Verify and unlock for now"), t.btnPrimaryBg, t.btnPrimaryText) {
+        verify = actionButton(L("驗證並開始私人時間", "Verify and start private time"), t.btnPrimaryBg, t.btnPrimaryText) {
             val remaining = GuardEngine.checkPasswordLockoutRemainingSec(this)
             if (remaining > 0) { error.text = L("請等 $remaining 秒後再試。", "Wait $remaining seconds, then try again."); return@actionButton }
             if (GuardEngine.passwordCheckRunning.get()) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
             val entered = input.text.toString().trim()
             if (GuardEngine.redeem15MinUnlockCode(this, entered)) {
-                GuardEngine.recordPasswordAttempt(this, true); GuardEngine.grantTemporaryUnlock(this, 15 * 60_000L)
+                GuardEngine.recordPasswordAttempt(this, true); GuardEngine.setPrivateTime(this, 15 * 60_000L, byCode = true)
                 input.setText("")
-                GuardEngine.sendAlertFromChild(this, "unlock_used", "@${GuardEngine.getChildSelfHandle(this).ifEmpty { "child" }}", "子女手機已使用 6 位臨時解鎖碼解鎖 15 分鐘", bypassDedupe = true)
                 renderUi()
                 return@actionButton
             }
             if (!GuardEngine.passwordCheckRunning.compareAndSet(false, true)) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
-            fun checking(on: Boolean) { verify.isEnabled = !on; input.isEnabled = !on; verify.text = if (on) L("核對中… · Checking…", "Checking…") else L("驗證並暫時解鎖", "Verify and unlock for now") }
+            fun checking(on: Boolean) { verify.isEnabled = !on; input.isEnabled = !on; verify.text = if (on) L("核對中… · Checking…", "Checking…") else L("驗證並開始私人時間", "Verify and start private time") }
             checking(true)
             // PBKDF2 takes seconds on older phones: off the main thread, as for the QR join (Join this family).
             thread {
@@ -6052,14 +6156,14 @@ class MainActivity : Activity() {
                     // A refresh may rebuild this page meanwhile: the unlock is still granted, as before (a stale view's text is harmless).
                     if (isDestroyed) return@runOnUiThread
                     if (!ok) { checking(false); error.text = L("解鎖碼或家長主密碼不正確。", "The unlock code or parent master password is not correct."); input.error = L("請重新輸入", "Please enter it again"); return@runOnUiThread }
-                    GuardEngine.grantTemporaryUnlock(this, 3 * 60_000L)
+                    GuardEngine.setPrivateTime(this, 3 * 60_000L)
                     input.setText(""); renderUi()
                 }
             }
         }
         rootContainer.addView(verify)
         unlockTimerText = label("", 16f, t.accentSeafoam, true, topPad = 24); rootContainer.addView(unlockTimerText)
-        if (GuardEngine.isTemporarilyUnlocked(this)) rootContainer.addView(textAction(L("立即重新上鎖", "Lock again now")) { GuardEngine.grantTemporaryUnlock(this, 0); renderUi() })
+        if (GuardEngine.isTemporarilyUnlocked(this)) rootContainer.addView(textAction(L("立即結束私人時間", "End private time now")) { GuardEngine.setPrivateTime(this, 0); renderUi() })
     }
     private fun renderSettings(t: ThemeColors) {
         if (GuardEngine.isParentMode(this) || GuardEngine.isChildMode(this)) backLink()   // no overview to go back to before a role is set
@@ -6179,7 +6283,7 @@ class MainActivity : Activity() {
                     sendParentCommand(resetChild = false); dialog.dismiss()
                 })
                 addView(actionButton(L("遠端解除子女保護並重設身份", "Remotely release the child's protection and reset the role"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
-                    alert(critical = true).setTitle(L("遠端重設子女手機？", "Reset the child phone remotely?")).setMessage(L("這會結束配對。子女手機會刪除家庭金鑰及未傳送的記錄，之後必須以 QR 碼重新配對。如只需短暫休息，請改用「15 分鐘臨時解鎖」。", "This ends the pairing. The child phone deletes its family key and unsent records and must be paired again with a QR code. For a short break, use the “15-minute temporary unlock” instead."))
+                    alert(critical = true).setTitle(L("遠端重設子女手機？", "Reset the child phone remotely?")).setMessage(L("這會結束配對。子女手機會刪除家庭金鑰及未傳送的記錄，之後必須以 QR 碼重新配對。如只需短暫休息，請改用「15 分鐘私人時間」。", "This ends the pairing. The child phone deletes its family key and unsent records and must be paired again with a QR code. For a short break, use “15 minutes of private time” instead."))
                         .setNegativeButton(L("取消", "Cancel"), null).setPositiveButton(L("發送救援", "Send rescue")) { _, _ ->
                             sendParentCommand(resetChild = true); dialog.dismiss()
                         }.show()

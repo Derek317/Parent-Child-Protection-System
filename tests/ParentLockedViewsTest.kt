@@ -118,7 +118,7 @@ class ParentLockedViewsTest {
             // (the invitation copy was removed with chat invitations; QR pairing copies nothing)
             MainActivity::class.java.getDeclaredMethod("navigateTo",String::class.java).apply{isAccessible=true}.invoke(a,"family")
             // 15-minute unlock code
-            all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("15 分鐘臨時解鎖")==true}.performClick()
+            all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("15 分鐘私人時間")==true}.performClick()
             reauthenticate(a)
             val code=ShadowDialog.getLatestDialog()
             all(code.window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="複製解鎖碼"}.performClick()

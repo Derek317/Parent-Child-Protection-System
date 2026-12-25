@@ -110,6 +110,18 @@ object ConversationCapture {
         }
         return Triple(previousStart,start,best)
     }
+    /**
+     * Where the messages below the last known ones ([previous]) start on this screen, or null when the screen does not join up with
+     * them. Used after a private time, when a message that may be from it must not be taken for a new one: up to three messages have
+     * to match, and of several matches the lowest counts.
+     */
+    fun below(previous:List<String>,current:List<String>):Int? {
+        for(n in minOf(previous.size,current.size) downTo maxOf(1,minOf(3,previous.size))) {
+            val tail=previous.takeLast(n)
+            for(i in current.size-n downTo 0)if(current.subList(i,i+n)==tail)return i+n
+        }
+        return null
+    }
     fun newIndices(previous:List<String>,current:List<String>):List<Int> {
         val (_,start,best)=overlap(previous,current)
         return current.indices.filter{best==0 || it !in start until start+best}

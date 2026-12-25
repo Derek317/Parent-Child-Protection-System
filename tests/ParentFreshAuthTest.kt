@@ -221,7 +221,7 @@ class ParentFreshAuthTest {
             ShadowDialog.getShownDialogs().forEach{it.dismiss()}
             // unlock code: no code is generated or pushed before authentication
             prefs.edit().remove("synced_15m_code").commit()
-            all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("15 分鐘臨時解鎖")==true}.performClick();idle()
+            all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("15 分鐘私人時間")==true}.performClick();idle()
             assertTrue(prompted(a));assertNull(prefs.getString("synced_15m_code",null))
             answer(a,true)
             assertNotNull(prefs.getString("synced_15m_code",null))

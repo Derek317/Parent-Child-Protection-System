@@ -876,12 +876,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         "SELECT COUNT(*),SUM(CASE WHEN accepted=0 THEN 1 ELSE 0 END) FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst();it.getInt(0)>0 && it.getInt(1)==0}
     fun hasQueuedEvent(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst()}
-    fun due(scope: String,now: Long,role:String="child"): List<PendingEvidence> {
+    fun due(scope: String,now: Long,role:String="child",most:Int=32): List<PendingEvidence> {
         // now is the caller's retry horizon (including Long.MAX_VALUE in archive/export callers).
         val expiryNow=System.currentTimeMillis()
         fun rows(condition:String,limit:Int)=readableDatabase.rawQuery("SELECT id,wire,receipt,relay_kind FROM outbox WHERE scope=? AND role=? AND retry_at<=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0) AND $condition ORDER BY accepted ASC,priority DESC,rowid LIMIT ?",arrayOf(scope,role,now.toString(),expiryNow.toString(),limit.toString())).use { c -> buildList { while(c.moveToNext())add(PendingEvidence(c.getString(0),c.getString(1),c.getInt(2)==1,c.getString(3))) } }
-        val high=rows("priority>0",24);val context=rows("priority=0",32-high.size)
-        return if(context.isEmpty())rows("priority>0",32) else high+context
+        val high=rows("priority>0",most-8);val context=rows("priority=0",most-high.size)
+        return if(context.isEmpty())rows("priority>0",most) else high+context
     }
     fun nextRetry(scope: String,role: String,now: Long): Long? = readableDatabase.rawQuery("SELECT MIN(retry_at) FROM outbox WHERE scope=? AND role=? AND retry_at>? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)",arrayOf(scope,role,now.toString(),now.toString())).use{if(it.moveToFirst() && !it.isNull(0))it.getLong(0) else null}
     fun pendingCount(scope: String): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM outbox WHERE scope=?",arrayOf(scope)).use{it.moveToFirst();it.getInt(0)}

@@ -376,7 +376,7 @@ internal object InstagramExport {
 /** The thin caller: opens the picked file as a stream, parses it, and stores the result as one transaction. Runs off the main thread. */
 internal object InstagramImport {
     /** Whether an import may run now: the child agreed to manual upload, nothing paused or stopped, and analysis can run. */
-    fun allowed(ctx: Context): Boolean = RiskLocal.active(ctx) && RiskLocal.agreedMethod(ctx) == ScoresMethod.UPLOAD
+    fun allowed(ctx: Context): Boolean = RiskLocal.active(ctx) && !GuardEngine.isTemporarilyUnlocked(ctx) && RiskLocal.agreedMethod(ctx) == ScoresMethod.UPLOAD
 
     @Volatile var running = false
     @Volatile var last: ImportSummary? = null
@@ -425,12 +425,13 @@ internal object InstagramImport {
         // A time that cannot be read cannot be held to the 14-day limit: such messages are dropped, and a file with nothing but those is not a good export.
         val all = parsed.conversations.flatMap { it.messages }
         if (all.isNotEmpty() && all.all { it.ts == null } && parsed.conversations.none { it.old }) return ImportSummary(ImportResult.TIME_UNREADABLE)
+        val private = PrivateTime.ranges(app)   // what was written in the child's private time is left out
         return try {
             val scope = GuardEngine.getChannelTopic(app)
             var stored = 0
             var conversations = 0
             val prepared = FamilyEvidence(app).use { db -> parsed.conversations.map { c ->
-                val recent = c.messages.filter { it.ts != null && it.ts >= cutoff }.takeLast(RiskLimits.MESSAGES)
+                val recent = c.messages.filter { it.ts != null && it.ts >= cutoff && private.none { p -> it.ts in p } }.takeLast(RiskLimits.MESSAGES)
                 val ids = ids(c.key, recent) { Math.floorDiv(it.ts!!, 60_000L).toString() }
                 Triple(c, recent, ids) to recent.mapIndexed { i, m -> db.sealRiskMessage(scope, ids[i], c.key, c.label, m.text) }
             } }

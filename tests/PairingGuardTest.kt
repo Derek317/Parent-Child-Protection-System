@@ -301,7 +301,7 @@ class PairingGuardTest {
         fun unlock(text:String){
             call("navigateTo","unlock")
             all(a.window.decorView).filterIsInstance<android.widget.EditText>().first().setText(text)
-            all(a.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並暫時解鎖"}.performClick()
+            all(a.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並開始私人時間"}.performClick()
         }
         fun roleSheet(text:String):View{
             call("navigateTo","role");call("selectEntryRole","parent");call("continueEntryRole")
@@ -335,7 +335,7 @@ class PairingGuardTest {
         try {
             MainActivity::class.java.getDeclaredMethod("navigateTo",String::class.java).apply{isAccessible=true}.invoke(a,"unlock")
             val box=all(a.window.decorView).filterIsInstance<android.widget.EditText>().first()
-            val verify=all(a.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並暫時解鎖"}
+            val verify=all(a.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並開始私人時間"}
             box.setText("WrongPassword928!");verify.performClick()
             assertFalse("the button is disabled while checking",verify.isEnabled);assertFalse("the input too",box.isEnabled)
             assertEquals("核對中… · Checking…",verify.text.toString())
@@ -344,7 +344,7 @@ class PairingGuardTest {
             assertEquals("one attempt, recorded once",1,prefs.getInt("pw_failed_count",0))
             assertTrue("the same error",shows(a.window.decorView,"解鎖碼或家長主密碼不正確。"))
             assertEquals("請重新輸入",box.error?.toString());assertTrue(box.isEnabled)
-            assertEquals("驗證並暫時解鎖",verify.text.toString());assertFalse(GuardEngine.isTemporarilyUnlocked(ctx))
+            assertEquals("驗證並開始私人時間",verify.text.toString());assertFalse(GuardEngine.isTemporarilyUnlocked(ctx))
             box.setText("ParentPrivate928!");verify.performClick()
             assertFalse("not unlocked before the check finishes",GuardEngine.isTemporarilyUnlocked(ctx))
             settle{GuardEngine.isTemporarilyUnlocked(ctx)}
@@ -397,7 +397,7 @@ class PairingGuardTest {
     private fun pressUnlock(a:MainActivity,text:String):Button{
         act(a,"navigateTo","unlock")
         all(a.window.decorView).filterIsInstance<android.widget.EditText>().first().setText(text)
-        return all(a.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並暫時解鎖"}.also{it.performClick()}
+        return all(a.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並開始私人時間"}.also{it.performClick()}
     }
     private fun pressRoleSheet(a:MainActivity,text:String):Pair<View,Button>{
         act(a,"navigateTo","role");act(a,"selectEntryRole","parent");act(a,"continueEntryRole")
@@ -414,7 +414,7 @@ class PairingGuardTest {
         try {
             val unlock=pressUnlock(a,"ParentPrivate928!")
             assertFalse("no check claimed by the unlock page",GuardEngine.passwordCheckRunning.get())
-            assertTrue(unlock.isEnabled);assertEquals("驗證並暫時解鎖",unlock.text.toString())
+            assertTrue(unlock.isEnabled);assertEquals("驗證並開始私人時間",unlock.text.toString())
             assertTrue("says it is locked",all(a.window.decorView).filterIsInstance<android.widget.TextView>().any{it.text.toString().startsWith("請等 ")})
             val (sheet,verify)=pressRoleSheet(a,"ParentPrivate928!")
             assertFalse("no check claimed by the role sheet",GuardEngine.passwordCheckRunning.get())

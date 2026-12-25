@@ -287,7 +287,7 @@ internal object RiskLocal {
     const val REQUEST_CHILD_GAP_MS = 20L * 3_600_000L
     const val REMIND_AFTER_MS = 7L * 86_400_000L
     const val OPEN_UPLOAD_ACTION = "app.family.igguard.OPEN_UPLOAD"
-    private val messageReasons = setOf("stranger_message", "sexual_or_grooming_content", "flagged_contact_follow_up")
+    internal val messageReasons = setOf("stranger_message", "sexual_or_grooming_content", "flagged_contact_follow_up")
 
     private fun prefs(ctx: Context) = LocalVault.preferences(ctx)
     private fun receiptPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("ig_guard_scores_consent", Context.MODE_PRIVATE)
@@ -1026,7 +1026,7 @@ internal object RiskBatch {
         fun halt(): Outcome? = when {
             shouldStop() -> Outcome.STOPPED
             GuardEngine.captureRelaySession(app) != session -> Outcome.SESSION_CHANGED
-            !RiskLocal.active(app) -> Outcome.INACTIVE
+            !RiskLocal.active(app) || GuardEngine.isTemporarilyUnlocked(app) -> Outcome.INACTIVE
             else -> null
         }
         halt()?.let { return Result(it) }
@@ -1162,7 +1162,7 @@ internal object RiskScoringSchedule {
 
     fun fallbackLatency(ctx: Context, now: Long = System.currentTimeMillis()): Long {
         val failure = RiskLocal.lastFailure(ctx).takeIf { it > 0 }?.let { it + PERIOD_MS - now } ?: 0L
-        return maxOf(0L, RiskLocal.runBaseline(ctx) + RiskLimits.FALLBACK_MS - now, failure)
+        return maxOf(maxOf(0L, RiskLocal.runBaseline(ctx) + RiskLimits.FALLBACK_MS - now, failure), GuardEngine.getUnlockRemainingSeconds(ctx) * 1000L)
     }
 
     /** Schedules both jobs while [RiskLocal.active], cancels both otherwise. Safe to call often; pending jobs are kept. */
@@ -1212,6 +1212,8 @@ class RiskScoringJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         Lang.load(this)
+        // The child's private time: nothing is analysed. The one-shot jobs come back on the default back-off, the periodic one by itself.
+        if (GuardEngine.isTemporarilyUnlocked(this)) { completion.post { jobFinished(params, params.jobId != RiskScoringSchedule.PRIMARY_ID) }; return true }
         // The periodic and fallback jobs never run two batches at once; the second one simply ends.
         if (!RiskRunGuard.tryEnter(params.jobId)) {
             if (params.jobId != RiskScoringSchedule.AFTER_IMPORT_ID) return false
@@ -1227,7 +1229,9 @@ class RiskScoringJob : JobService() {
             }
             try { RiskScoringSchedule.rearm(applicationContext) } catch (_: Throwable) {}
             RiskRunGuard.leave()
-            completion.post { if (!stoppedBySystem) jobFinished(params, false) }
+            // A private time that began during the run ended it: an import's one-shot comes back.
+            val again = params.jobId == RiskScoringSchedule.AFTER_IMPORT_ID && GuardEngine.isTemporarilyUnlocked(applicationContext)
+            completion.post { if (!stoppedBySystem) jobFinished(params, again) }
         }, "Risk scoring").start()
         return true
     }
