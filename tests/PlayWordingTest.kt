@@ -23,9 +23,9 @@ import java.util.concurrent.TimeUnit
 class PlayWordingTest : UploadTestBase() {
     private val nm get() = ctx.getSystemService(NotificationManager::class.java)
     private val untrue = listOf("still receives messages", "sends messages to your parent", "messages are sent to your parent", "earlier behaviour applies", "earlier behaviour continues", "earlier mode continues", "earlier mode applies",
-        "reads Instagram notifications", "read Instagram notifications and conversation", "reading service", "Screen capture", "Screen protection", "found automatically", "after a notification arrives",
+        "reads Instagram notifications", "read Instagram notifications and conversation", "reading service", "capture", "Screen protection", "found automatically", "after a notification arrives",
         "read from the screen", "Restricted settings", "until your child allows", "until you allow",
-        "像以往一樣收到訊息", "原有的運作方式", "再次把訊息加密傳給家長", "訊息會再傳送給家長", "子女模式會讀取", "讀取服務", "畫面擷取", "畫面保護", "後自動識別", "等待自動識別", "從畫面讀取", "受限設定", "直到子女在自己")
+        "像以往一樣收到訊息", "原有的運作方式", "再次把訊息加密傳給家長", "擷取", "訊息會再傳送給家長", "子女模式會讀取", "讀取服務", "畫面擷取", "畫面保護", "後自動識別", "等待自動識別", "從畫面讀取", "受限設定", "直到子女在自己")
 
     @Before fun playEdition() { GuardEngine.captureServicesAvailable = false; ParentUiAuthFixture.autoApprove = true; shadowOf(ctx).grantPermissions("android.permission.POST_NOTIFICATIONS") }
     @After fun restore() { GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES; Lang.choose(ctx, "auto") }
@@ -49,7 +49,7 @@ class PlayWordingTest : UploadTestBase() {
     private fun check(state: String) {
         for (english in listOf(true, false)) {
             Lang.choose(ctx, if (english) "en" else "zh")
-            val scope = L("擷取範圍與停止", "Capture scope and stop"); val details = L("裝置及家庭詳情", "Device and family details"); val terms = L("權限與相容性", "Permissions and compatibility"); val diagnostics = L("連接與診斷", "Connection and diagnostics")
+            val scope = L("停止分析及傳送", "Stop analysis and sending"); val details = L("裝置及家庭詳情", "Device and family details"); val terms = L("權限與相容性", "Permissions and compatibility"); val diagnostics = L("連接與診斷", "Connection and diagnostics")
             for ((page, seen) in listOf("overview" to words("overview", scope, details), "permissions" to words("permissions"), "scores_consent" to words("scores_consent"), "scores_change" to words("scores_change"), "unlock" to words("unlock"), "help" to words("help"), "parent_view" to words("parent_view"), "settings" to words("settings", terms, diagnostics)))
                 for (word in untrue) assertFalse("$state, $page: \"$word\" in\n$seen", seen.contains(word, ignoreCase = true))
         }
@@ -61,6 +61,7 @@ class PlayWordingTest : UploadTestBase() {
         RiskModelStore.memoryProbe = { 2L shl 30 }; check("asked, phone too small"); RiskModelStore.memoryProbe = { 8L shl 30 }
         assertTrue(RiskLocal.accept(ctx)); check("agreed")
         policy(false); check("switched off")
+        prefs.edit().putBoolean("collection_withdrawn", true).commit(); check("stopped")
     }
     @Test fun beforeAgreementTheTeenIsToldThatNothingIsSent() {
         installModel(); policy(true)
@@ -95,7 +96,7 @@ class PlayWordingTest : UploadTestBase() {
         assertTrue(text, text.contains("手動上載版本，不讀取 Instagram")); assertFalse(text, text.contains("通知讀取")); assertFalse(text, text.contains("畫面保護"))
     }
     @Test fun stoppingStaysPossibleWithoutTheTwoReadingChoices() = on("overview") { a ->
-        UiSupport.all(UiSupport.current(a)).first { it.contentDescription?.startsWith("擷取範圍與停止") == true }.performClick(); idle()
+        UiSupport.all(UiSupport.current(a)).first { it.contentDescription?.startsWith("停止分析及傳送") == true }.performClick(); idle()
         val sheet = UiSupport.all(ShadowDialog.getLatestDialog().window!!.decorView)
         assertTrue(sheet.none { it is CheckBox && it.text.startsWith("允許") })
         assertTrue(sheet.filterIsInstance<android.widget.Button>().any { it.text.contains("停止") })

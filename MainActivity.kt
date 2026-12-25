@@ -1903,10 +1903,10 @@ object GuardEngine {
         onComplete: ((Boolean, String) -> Unit)? = null
     ) {
         if (!transferAllowed(ctx)) {
-            completeAlertCallback(onComplete, false, L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off")); return
+            completeAlertCallback(onComplete, false, (if(!captureServicesAvailable)L("尚未同意使用條款，分析及傳送未啟用", "The terms of use have not been accepted, so analysis and sending are off") else L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off"))); return
         }
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
-            completeAlertCallback(onComplete,false,L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped"));return
+            completeAlertCallback(onComplete,false,(if(!captureServicesAvailable)L("家庭配對已變更，原有的傳送已停止", "The family pairing changed, so the earlier sending was stopped") else L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped")));return
         }
         val token=expectedSession?.second ?: getOrCreateFamilyToken(ctx)
         val topic=getChannelTopicForToken(token)
@@ -5209,17 +5209,17 @@ class MainActivity : Activity() {
             val failed = try { GuardEngine.withdrawCollection(applicationContext, discard, noticeWaitMs = 6_000L); false } catch (_: Exception) { true }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                if (failed) Toast.makeText(this, L("未能完成停止擷取；目前的設定保持不變，請重試。", "Could not finish stopping capture. The current settings are unchanged. Please try again."), Toast.LENGTH_LONG).show()
+                if (failed) Toast.makeText(this, (if(!GuardEngine.captureServicesAvailable)L("未能完成停止；目前的設定保持不變，請重試。", "Could not finish stopping. The current settings are unchanged. Please try again.") else L("未能完成停止擷取；目前的設定保持不變，請重試。", "Could not finish stopping capture. The current settings are unchanged. Please try again.")), Toast.LENGTH_LONG).show()
                 else dialog.dismiss()
                 renderUi()
             }
         }
     }
     private fun showCapturePrivacy(t: ThemeColors) {
-        showSheet(L("你的擷取範圍", "Your capture scope")) { dialog ->
-            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_PRIVACY_INTRO else L("停止會同時阻止新擷取與尚未送出的內容。已送達家長的副本需在家長手機另行刪除。重新開始不會自動恢復雙向擷取，也不會重傳舊範圍的待傳記錄。", "Stopping blocks both new capture and content not yet sent. Copies that already reached your parent must be deleted separately on the parent phone. Starting again does not turn two-way capture back on, and does not resend queued records from the old scope."),14f,t.textSecondary,bottomPad=12))
+        showSheet((if(!GuardEngine.captureServicesAvailable)L("停止分析及傳送", "Stop analysis and sending") else L("你的擷取範圍", "Your capture scope"))) { dialog ->
+            addView(label(if(!GuardEngine.captureServicesAvailable)ScoresChildCopy.PLAY_PRIVACY_INTRO else if(scoresContentFree())ScoresChildCopy.MODE_PRIVACY_INTRO else L("停止會同時阻止新擷取與尚未送出的內容。已送達家長的副本需在家長手機另行刪除。重新開始不會自動恢復雙向擷取，也不會重傳舊範圍的待傳記錄。", "Stopping blocks both new capture and content not yet sent. Copies that already reached your parent must be deleted separately on the parent phone. Starting again does not turn two-way capture back on, and does not resend queued records from the old scope."),14f,t.textSecondary,bottomPad=12))
             if(!GuardEngine.collectionAllowed(this@MainActivity)) {
-                addView(actionButton(L("清除舊待傳記錄並重新開始傳入警報", "Clear old queued records and restart incoming alerts"),t.btnPrimaryBg,t.btnPrimaryText,critical=true){
+                addView(actionButton((if(!GuardEngine.captureServicesAvailable)L("清除舊待傳記錄並重新開始", "Clear old queued records and start again") else L("清除舊待傳記錄並重新開始傳入警報", "Clear old queued records and restart incoming alerts")),t.btnPrimaryBg,t.btnPrimaryText,critical=true){
                     GuardEngine.resumeCollection(this@MainActivity);dialog.dismiss();syncRoleServices();renderUi()
                 })
             } else {
@@ -5232,10 +5232,10 @@ class MainActivity : Activity() {
                     GuardEngine.setCaptureOptions(this@MainActivity,outgoing.isChecked,trusted.isChecked);dialog.dismiss();renderUi()
                 })
                 }
-                addView(actionButton(L("停止擷取及傳送，並捨棄待傳內容", "Stop capture and sending, and discard queued content"),t.warningButtonBg,t.warningButtonText){
+                addView(actionButton((if(!GuardEngine.captureServicesAvailable)L("停止分析及傳送，並捨棄待傳內容", "Stop analysis and sending, and discard queued content") else L("停止擷取及傳送，並捨棄待傳內容", "Stop capture and sending, and discard queued content")),t.warningButtonBg,t.warningButtonText){
                     withdrawWithNotice(true,dialog)
                 })
-                addView(actionButton(L("停止擷取及傳送，暫存待傳內容", "Stop capture and sending, and keep queued content for now"),t.btnSecondaryBg,t.btnSecondaryText){
+                addView(actionButton((if(!GuardEngine.captureServicesAvailable)L("停止分析及傳送，暫存待傳內容", "Stop analysis and sending, and keep queued content for now") else L("停止擷取及傳送，暫存待傳內容", "Stop capture and sending, and keep queued content for now")),t.btnSecondaryBg,t.btnSecondaryText){
                     withdrawWithNotice(false,dialog)
                 })
             }
@@ -5281,7 +5281,7 @@ class MainActivity : Activity() {
         })
         rootContainer.addView(label(childDisclaimerText(),13f,t.textSecondary,bottomPad=14))
         if(GuardEngine.captureServicesAvailable)rootContainer.addView(row("chat-circle",L("雙向對話記錄", "Two-way conversation records"),childCaptureStatus(),t){showFullCaptureNotice(t)})
-        rootContainer.addView(row("shield-check",L("擷取範圍與停止", "Capture scope and stop"),if(!GuardEngine.collectionAllowed(this))L("擷取及待傳送已停止。", "Capture and queued sending are stopped.") else if(GuardEngine.captureServicesAvailable)L("選擇範圍、停止新擷取與待傳送。", "Choose the scope, and stop new capture and queued sending.") else L("停止分析及待傳送。", "Stop analysis and queued sending."),t){showCapturePrivacy(t)})
+        rootContainer.addView(row("shield-check",if(!GuardEngine.captureServicesAvailable)L("停止分析及傳送", "Stop analysis and sending") else L("擷取範圍與停止", "Capture scope and stop"),if(!GuardEngine.collectionAllowed(this))if(!GuardEngine.captureServicesAvailable)L("分析及待傳送已停止。", "Analysis and queued sending are stopped.") else L("擷取及待傳送已停止。", "Capture and queued sending are stopped.") else if(GuardEngine.captureServicesAvailable)L("選擇範圍、停止新擷取與待傳送。", "Choose the scope, and stop new capture and queued sending.") else L("停止分析及待傳送。", "Stop analysis and queued sending."),t){showCapturePrivacy(t)})
         rootContainer.addView(actionButton(L("查看保護狀態", "See protection status"), t.btnPrimaryBg, t.btnPrimaryText) { navigateTo("permissions") })
         rootContainer.addView(row("info", TeenHelp.TITLE, TeenHelp.ROW, t) { navigateTo("help") }.apply { getChildAt(0).tag = "help_overview_row" })
         rootContainer.addView(row("key", L("需要暫時解鎖？", "Need a temporary unlock?"), L("輸入家長提供的解鎖碼", "Enter the unlock code your parent gave you"), t) { navigateTo("unlock") })
@@ -5999,8 +5999,8 @@ class MainActivity : Activity() {
         rootContainer.addView(row("shield", L("權限與相容性", "Permissions and compatibility"), if (!GuardEngine.captureServicesAvailable) L("了解這個版本需要的 Android 授權", "Learn which Android permission this edition needs") else L("了解 Android 授權及銀行 App 提醒", "Learn about Android permissions and banking app warnings"), t) {
             showSheet(L("清楚了解，每一份授權。", "Understand every permission clearly.")) { dialog ->
                 if (!GuardEngine.captureServicesAvailable) {
-                    addView(label(L("這個版本只需要系統通知權限，用來顯示監察提示和提醒，由 Android 處理授權。它不讀取 Instagram 的通知或畫面，也不需要通知存取或無障礙權限。\n\n可在「你的擷取範圍」停止分析及待傳送，並捨棄佇列；已送達副本須另行刪除。本 App 未獲 Meta 授權，也未整合官方資料轉移機制。家長模式不啟用子女監察服務。",
-                        "This edition needs only the system notification permission, to show the monitoring notice and reminders. Android handles that permission. It reads nothing from Instagram notifications or screens, and needs neither notification access nor accessibility access.\n\nYou can stop analysis and queued sending, and discard the queue, under “Your capture scope”. Copies that already arrived must be deleted separately. This app is not authorized by Meta and does not use any official data-transfer mechanism. Parent mode does not turn on the child monitoring service."), 14f, t.textSecondary, bottomPad = 18))
+                    addView(label(L("這個版本只需要系統通知權限，用來顯示監察提示和提醒，由 Android 處理授權。它不讀取 Instagram 的通知或畫面，也不需要通知存取或無障礙權限。\n\n可在「停止分析及傳送」停止分析及待傳送，並捨棄佇列；已送達副本須另行刪除。本 App 未獲 Meta 授權，也未整合官方資料轉移機制。家長模式不啟用子女監察服務。",
+                        "This edition needs only the system notification permission, to show the monitoring notice and reminders. Android handles that permission. It reads nothing from Instagram notifications or screens, and needs neither notification access nor accessibility access.\n\nYou can stop analysis and queued sending, and discard the queue, under “Stop analysis and sending”. Copies that already arrived must be deleted separately. This app is not authorized by Meta and does not use any official data-transfer mechanism. Parent mode does not turn on the child monitoring service."), 14f, t.textSecondary, bottomPad = 18))
                     return@showSheet
                 }
                 addView(label(L("通知存取、無障礙服務及系統通知是不同權限，正式授權由 Android 處理。\n\n子女模式會讀取 Instagram 通知及已顯示的 DM；未送出草稿不會讀取。已確認的擴展模式按子女的選項包含已送出的傳出訊息及信任對象的一般脈絡。", "Notification access, the accessibility service and system notifications are different permissions, and Android handles the actual permission.\n\nChild mode reads Instagram notifications and DMs shown on the screen; unsent drafts are not read. In the confirmed extended mode, sent outgoing messages and general context from trusted contacts are included, depending on the child's options. ") + (if (scoresContentFree()) ScoresChildCopy.MODE_PERMISSIONS_CLAUSE else L("記錄會加密傳至配對家長；新封存預設 30 天，待傳記錄最多 72 小時。", "Records are sent encrypted to the paired parent; new archives are kept for 30 days by default, and queued records for up to 72 hours.")) + L("可在「你的擷取範圍」停止新擷取與待傳送及捨棄佇列；已送達副本須另行刪除。本 App 未獲 Meta 授權，也未整合官方資料轉移機制。銀行 App 或 Play Protect 仍可能提示風險，允許受限設定不代表這些服務已認可本 App。家長模式不啟用子女監察服務。\n\n若遇到封鎖，請保留完整警告及版本資料，交由開發者向 Google 提交審查。", " You can stop new capture and queued sending, and discard the queue, under “Your capture scope”. Copies that already arrived must be deleted separately. This app is not authorized by Meta and does not use any official data-transfer mechanism. Banking apps or Play Protect may still show a warning, and allowing restricted settings does not mean those services have accepted this app. Parent mode does not turn on the child monitoring service.\n\nIf it gets blocked, keep the full warning and the version details and give them to the developer to send to Google for review."), 14f, t.textSecondary, bottomPad = 18))
