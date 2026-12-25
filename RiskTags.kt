@@ -1,5 +1,11 @@
 package app.family.igguard
 
+// \b differs between platforms in mixed-language text. This word edge is the same everywhere: Latin letters (with accents), digits and _.
+private const val LATIN = "A-Za-z0-9_\\u00C0-\\u024F\\u0300-\\u036F\\u1E00-\\u1EFF"
+private const val EDGE = "(?:(?<![$LATIN])(?=[A-Za-z0-9_])|(?<=[A-Za-z0-9_])(?![$LATIN]))"
+/** A keyword pattern whose \b is [EDGE]. */
+internal fun keywordRegex(pattern: String) = Regex(pattern.replace("\\b", EDGE), RegexOption.IGNORE_CASE)
+
 internal object RiskTags {
     val IDS = listOf("secrecy", "image_request", "platform_move", "meet_up", "money_or_gifts", "threat_to_share")
 
@@ -66,7 +72,7 @@ internal object RiskTags {
             """\bexpose (you|u)\b""",
             """放上網|post上網|(你|你嘅)(啲)?(相|片|裸照).{0,10}(放上網|公開|send|傳|發|post)""",
         ),
-    ).mapValues { (_, list) -> list.map { Regex(it, RegexOption.IGNORE_CASE) } }
+    ).mapValues { (_, list) -> list.map { keywordRegex(it) } }
 
     fun of(messages: List<RiskMessage>): Set<String> {
         val incoming = messages.filter { it.speaker != "child" }.map { it.text.replace('’', '\'') }
