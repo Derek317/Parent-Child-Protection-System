@@ -57,17 +57,18 @@ class ImportRequestParentTest {
     @Test fun theResetLineSaysWhenItWasAskedWhenItResetsAndTheTimeLeft() {
         val at = now - 2 * hour; val gap = RiskLocal.REQUEST_PARENT_GAP_MS; val min = 60_000L
         val line = { left: Long -> ScoresUi.importRequestReset(at, at + gap - left) }
+        val english = { left: Long -> UiSupport.english { line(left) } }
         val zh = "已於 ${ScoresUi.time(at)} 提出。可於 ${ScoresUi.time(at + gap)} 再次提出，尚餘 "
-        val en = "\nRequested ${ScoresUi.time(at)}. You can ask again at ${ScoresUi.time(at + gap)}, in "
-        assertEquals(zh + "23 小時 59 分鐘。" + en + "23 h 59 min.", line(23 * hour + 59 * min))
-        assertEquals(zh + "59 分鐘。" + en + "59 min.", line(59 * min + 30_000L))
-        assertEquals(zh + "不足 1 分鐘。" + en + "less than 1 minute.", line(59_000L))
+        val en = "Requested ${ScoresUi.time(at)}. You can ask again at ${ScoresUi.time(at + gap)}, in "
+        assertEquals(zh + "23 小時 59 分鐘。", line(23 * hour + 59 * min)); assertEquals(en + "23 h 59 min.", english(23 * hour + 59 * min))
+        assertEquals(zh + "59 分鐘。", line(59 * min + 30_000L)); assertEquals(en + "59 min.", english(59 * min + 30_000L))
+        assertEquals(zh + "不足 1 分鐘。", line(59_000L)); assertEquals(en + "less than 1 minute.", english(59_000L))
         assertNull("expired", line(0L)); assertNull("long expired", line(-day))
         assertNull("never asked", ScoresUi.importRequestReset(0L, now))
         val back = ScoresUi.importRequestReset(now + 3 * hour, now)!!
         assertTrue("a clock moved back stays locked", ScoresUi.importRequestLocked(now + 3 * hour, now))
-        assertTrue("capped at 24 h: $back", back.contains("尚餘 24 小時 0 分鐘。") && back.endsWith(", in 24 h 0 min."))
-        assertFalse(back.contains("尚餘 -") || back.contains("in -"))
+        assertTrue("capped at 24 h: $back", back.endsWith("尚餘 24 小時 0 分鐘。"))
+        assertFalse(back.contains("尚餘 -"))
     }
     @Test fun theCalmLineNeedsThreeDaysAndNoNewerScore() {
         val m = { at: Long -> ScoresUi.classify(policy(), state(), rows(at), now, true) }
@@ -148,7 +149,7 @@ class ImportRequestParentTest {
         val at = RiskLocal.parentImportRequestAt(ctx); assertTrue(at > 0)
         val after = button(page())!!
         assertFalse(after.isEnabled); assertEquals(ScoresUi.importRequestedAt(at), after.text.toString())
-        assertTrue(after.text.toString().startsWith("已於 ") && after.text.toString().contains(" / Requested "))
+        assertTrue(after.text.toString().startsWith("已於 "))
     }
     private fun resetLine(views: List<android.view.View>) = views.filter { it.tag == "scores_import_request_reset" }.map { it as android.widget.TextView }.singleOrNull()
     @Test fun theLockedButtonHasAFullContrastResetLineAndExpiryEnablesIt() {

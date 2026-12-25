@@ -128,7 +128,7 @@ class CompromiseRecoveryTest {
             val first=prompt();assertNotNull("the prompt shows",first);assertNull("no pairing starts",pairing(a))
             assertTrue(first!!.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE!=0)
             val text=UiSupport.texts(first.window!!.decorView).joinToString("\n")
-            assertTrue(text,text.contains("不能再用於新的配對") && text.contains("no longer works for the new pairing"))
+            assertTrue(text,text.contains("不能再用於新的配對"))
             for(weak in listOf("","Short928","password12345","NoDigitsHereAtAll")) {
                 save(first,weak);idle()
                 assertTrue(weak,first.isShowing);assertNull(weak,pairing(a));assertNoPassword()

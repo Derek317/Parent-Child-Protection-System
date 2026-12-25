@@ -26,7 +26,7 @@ class ExportTimeUnreadableTest : UploadTestBase() {
         val r = InstagramImport.run(ctx, ByteArrayInputStream(undated.toByteArray()), "message_1.html")
         assertEquals("TIME_UNREADABLE", r.result.name); assertEquals(0, count("risk_store"))
         val (title, body) = ScoresChildCopy.exportResult(r)
-        assertTrue(body, body.contains("JSON")); assertTrue(body, body.contains("Nothing was stored")); assertNotEquals(ScoresChildCopy.exportResult(ImportSummary(ImportResult.MALFORMED)).first, title)
+        assertTrue(body, body.contains("JSON")); assertTrue(body, body.contains("沒有儲存任何內容")); assertNotEquals(ScoresChildCopy.exportResult(ImportSummary(ImportResult.MALFORMED)).first, title)
     }
     @Test fun theFormatWithoutTheSecondCommaIsRead() {
         val t = System.currentTimeMillis() - hour

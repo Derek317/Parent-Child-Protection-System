@@ -50,10 +50,12 @@ class CaptureHeldChildTest : UploadTestBase() {
         assertFalse(GuardEngine.isChildCaptureHeld(ctx))
     }
     @Test fun theParentCopyIsPlainAndTheSwitchOffWordingForUploadSaysCaptureStaysOff() {
-        assertTrue(ScoresUi.PARENT_CAPTURE_HELD.contains("Capture is paused until your child allows it again"))
-        val upload = ScoresUi.parentOffBody(ScoresMethod.UPLOAD)
+        GuardEngine.captureServicesAvailable = true   // the Play edition never captured: PlayWordingTest
+        assertEquals("Capture is paused until your child allows it again.", UiSupport.english { ScoresUi.PARENT_CAPTURE_HELD }); assertTrue(ScoresUi.PARENT_CAPTURE_HELD.contains("擷取已暫停"))
+        val upload = UiSupport.english { ScoresUi.parentOffBody(ScoresMethod.UPLOAD) }; val zh = ScoresUi.parentOffBody(ScoresMethod.UPLOAD)
+        assertTrue(zh, zh.contains("手動上載") && zh.contains("直到子女在自己的手機上再次允許")); assertFalse(zh, zh.contains("原有的運作方式再次適用"))
         assertFalse(upload, upload.contains("earlier mode applies")); assertFalse(upload, upload.contains("reach your phone"))
-        assertTrue(upload, upload.contains("stay off until your child allows")); assertTrue(upload, upload.contains("手動上載"))
+        assertTrue(upload, upload.contains("stay off until your child allows"))
         assertEquals(ScoresUi.PARENT_OFF_BODY, ScoresUi.parentOffBody(ScoresMethod.CAPTURE))
     }
 }
@@ -90,7 +92,7 @@ class CaptureHeldParentUiTest {
         try {
             UiSupport.all(c.get().window.decorView).single { it.tag == "scores_mode_switch" }.performClick()
             val text = UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).joinToString("\n")
-            assertTrue(text, text.contains("stay off until your child allows")); assertFalse(text, text.contains("reach your phone"))
+            assertTrue(text, text.contains("直到子女在自己的手機上再次允許")); assertFalse(text, text.contains("新訊息會再傳到你的手機"))
         } finally { c.pause().stop().destroy() }
     }
     @Test fun theOverviewSaysCaptureIsPausedOnlyWhenTheChildReportedIt() {

@@ -143,7 +143,7 @@ class SentLogTest {
         val everything = openSentLog()
         val lines = everything.filter { Regex("^\\d\\d-\\d\\d \\d\\d:\\d\\d ").containsMatchIn(it) }
         assertEquals(lines.toString(), 3, lines.size)
-        assertTrue(lines.any { it.contains("Status check-in") }); assertTrue(lines.any { it.contains("Score report") }); assertTrue(lines.any { it.contains("Alert without text") })
+        assertTrue(lines.any { it.contains("定時狀態回報") }); assertTrue(lines.any { it.contains("分數報告") }); assertTrue(lines.any { it.contains("不含文字的警示") })
         assertFalse(everything.any { it.contains(marker) })
     }
 
@@ -156,6 +156,6 @@ class SentLogTest {
 
     @Test fun theSentLogPageSaysWhenNothingWasSent() {
         pairedChild()
-        assertTrue(openSentLog().any { it.contains("Nothing has been sent yet") })
+        assertTrue(openSentLog().any { it.contains("尚未傳送任何記錄") })
     }
 }

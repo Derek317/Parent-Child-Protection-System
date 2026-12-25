@@ -93,7 +93,7 @@ class ParentViewTest {
             UiSupport.nav(child.get(), "parent_view")
             assertEquals(want, rowTexts(child))
             val everything = UiSupport.everything(child.get().window.decorView)
-            assertTrue(everything.any { it.contains("account names and risk labels, never message text") && it.contains("帳戶名稱和風險標籤，不會收到訊息文字") })
+            assertTrue(everything.any { it.contains("帳戶名稱和風險標籤，不會收到訊息文字") })
             for (text in everything) assertFalse("message text on the page: $text", text.contains(secret) || text.contains("HIGHCHAT") || text.contains("LOWCHAT"))
         } finally { child.pause().stop().destroy() }
 
@@ -127,7 +127,7 @@ class ParentViewTest {
         GuardEngine.captureMessages(ctx, listOf(obs("hi $secret", "alice")))
         RiskBatch.run(ctx, { FakeScorer() }, { false })
         assertEquals(setOf("image_request"), lastReport().conversations.single().tags)
-        assertEquals(listOf("索取相片 · asks for photos"), tagsOnPage())
+        assertEquals(listOf("索取相片"), tagsOnPage())
     }
 
     @Test fun beforeAnythingWasReportedThePageSaysSo() {

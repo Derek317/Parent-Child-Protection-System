@@ -569,7 +569,7 @@ object GuardEngine {
 
     /** Ends the child's heartbeat summary while its capture is held (content-free). An older parent just shows it as text. */
     const val NOTICE_OFF_MARK = " · 監察提示通知已關閉，擷取已暫停"
-    val NOTICE_OFF_STATUS get() = if (!captureServicesAvailable) L("未允許通知：監察通知無法顯示 · Notifications not allowed: the monitoring notice cannot show", "Notifications not allowed: the monitoring notice cannot show") else L("擷取已暫停：未允許通知 · Capture paused: notifications not allowed", "Capture paused: notifications are not allowed")
+    val NOTICE_OFF_STATUS get() = if (!captureServicesAvailable) L("未允許通知：監察通知無法顯示", "Notifications not allowed: the monitoring notice cannot show") else L("擷取已暫停：未允許通知", "Capture paused: notifications are not allowed")
     const val NOTICE_PAUSE_ALERT = "子女手機未允許 Convoy 的通知，監察提示無法顯示，Convoy 已暫停。請在子女手機開啟 Convoy 並允許通知。\nConvoy is paused on the child's phone: its notifications are not allowed, so the monitoring notice cannot show. Open Convoy on that phone and allow notifications."
     const val NOTICE_OFF_UPLOAD_MARK = " · 監察提示通知已關閉，分析及傳送已暫停"
     fun noticeOffMark(ctx: Context) = if (RiskLocal.uploadOnly(ctx) || !captureServicesAvailable) NOTICE_OFF_UPLOAD_MARK else NOTICE_OFF_MARK
@@ -3273,7 +3273,7 @@ class ParentAlertService : Service() {
         /** Not an alert and nothing about the child: reports are overdue here, but this phone has no connection to fetch them. */
         private fun Context.noticeUnreachable() {
             if(GuardEngine.parentRelayReadySince!=0L || !GuardEngine.transferAllowed(this) || !GuardEngine.isChildHeartbeatOverdue(this) || !GuardEngine.markParentUnreachable(this,true))return
-            ownPhoneNotice(2, L("Convoy · 此手機未能連接中繼 / This phone cannot reach the relay", "Convoy · This phone cannot reach the relay"),
+            ownPhoneNotice(2, L("Convoy · 此手機未能連接中繼", "Convoy · This phone cannot reach the relay"),
                 L("這部手機暫時未能連接 Convoy 中繼，子女手機的回報可能正等待接收。請檢查這部手機的網絡。\nThis phone cannot reach the Convoy relay right now, so reports from the child phone may be waiting. Check this phone's network.", "This phone cannot reach the Convoy relay right now, so reports from the child phone may be waiting. Check this phone's network."))
         }
         private fun Context.clearUnreachable() { if(GuardEngine.markParentUnreachable(this,false))getSystemService(NotificationManager::class.java)?.cancel(2) }
@@ -3386,7 +3386,7 @@ class ParentAlertService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         stopForeground(STOP_FOREGROUND_REMOVE)
-        ownPhoneNotice(1, L("Convoy · 背景接收已暫停 / Background connection paused", "Convoy · Background connection paused"),
+        ownPhoneNotice(1, L("Convoy · 背景接收已暫停", "Convoy · Background connection paused"),
             L("提醒可能會延遲；手機閒置時，有時會延遲數小時，直至再次開啟 App。\nAlerts can be delayed, sometimes by hours while the phone is idle, until you open the app again.", "Alerts can be delayed, sometimes by hours while the phone is idle, until you open the app again."))
         ArchiveMaintenance.schedule(this)
         stopSelf()
@@ -3447,9 +3447,9 @@ class MainActivity : Activity() {
             isSaveFromParentEnabled=false;setBackgroundColor(color(t.bgCanvas))
         }
         box.addView(label(L("家長資料已鎖定\nParent data is locked", "Parent data is locked"),27f,t.textPrimary,true))
-        box.addView(label(L("使用手機的生物辨識或螢幕鎖驗證後查看。背景接收仍會繼續；請勿與其他人共用手機解鎖憑證。\nAuthenticate with your device lock to view family records. Background delivery continues.", "Verify with your phone's biometrics or screen lock to view them. Background delivery continues. Do not share your phone's unlock credentials with anyone."),15f,t.textSecondary,topPad=16,bottomPad=24))
-        box.addView(Button(this).apply {text=L("驗證並開啟 / Authenticate", "Authenticate and open");tag="parent_authenticate";actionLook(this,t.btnPrimaryBg,t.btnPrimaryText,t);setOnClickListener{requestParentAuthentication()}})
-        box.addView(Button(this).apply {text=L("設定手機螢幕鎖 / Set device lock", "Set a device lock");actionLook(this,t.btnSecondaryBg,t.btnSecondaryText,t);setOnClickListener{
+        box.addView(label(L("使用手機的生物辨識或螢幕鎖驗證後查看。背景接收仍會繼續；請勿與其他人共用手機解鎖憑證。", "Verify with your phone's biometrics or screen lock to view them. Background delivery continues. Do not share your phone's unlock credentials with anyone."),15f,t.textSecondary,topPad=16,bottomPad=24))
+        box.addView(Button(this).apply {text=L("驗證並開啟", "Authenticate and open");tag="parent_authenticate";actionLook(this,t.btnPrimaryBg,t.btnPrimaryText,t);setOnClickListener{requestParentAuthentication()}})
+        box.addView(Button(this).apply {text=L("設定手機螢幕鎖", "Set a device lock");actionLook(this,t.btnSecondaryBg,t.btnSecondaryText,t);setOnClickListener{
             try{startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))}catch(_:Exception){Toast.makeText(this@MainActivity,L("請在 Android 設定啟用螢幕鎖。", "Turn on a screen lock in Android settings."),Toast.LENGTH_LONG).show()}
         }})
         setContentView(ScrollView(this).apply{isFillViewport=true;addView(box)})   // large text in landscape: the button stays reachable
@@ -4268,6 +4268,7 @@ class MainActivity : Activity() {
         if (subtitle.isNotEmpty()) rootContainer.addView(label(subtitle, 14f, t.textSecondary, bottomPad = 22))
     }
     private fun renderRoleChoice(t: ThemeColors) {
+        rootContainer.addView(languageRow(t) { renderUi() })
         rootContainer.addView(label(L("每一段成長，都值得守護", "Every stage of growing up is worth looking after"), 12f, t.accentSeafoam, true, bottomPad = 14))
         rootContainer.addView(label(L("一起，\n守護成長。", "Together,\nwe watch over growing up."), 36f, t.textPrimary, true, bottomPad = 18))
         rootContainer.addView(label(L("選擇這部手機的使用者。\n讓每個人都有適合自己的守護方式。", "Choose who uses this phone.\nEveryone gets the kind of protection that suits them."), 14f, t.textSecondary, bottomPad = 28))
@@ -5948,6 +5949,19 @@ class MainActivity : Activity() {
         unlockTimerText = label("", 16f, t.accentSeafoam, true, topPad = 24); rootContainer.addView(unlockTimerText)
         if (GuardEngine.isTemporarilyUnlocked(this)) rootContainer.addView(textAction(L("立即重新上鎖", "Lock again now")) { GuardEngine.grantTemporaryUnlock(this, 0); renderUi() })
     }
+    /** Follow the phone, Chinese or English. Reads and writes no family data: the first consent page, before any role, shows it too. */
+    internal fun languageRow(t: ThemeColors, redraw: () -> Unit): LinearLayout = LinearLayout(this).apply {
+        val stacked = resources.configuration.fontScale > 1.3f
+        orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        isBaselineAligned = false; setPadding(0, 0, 0, dp(12))
+        for ((choice, text) in listOf("auto" to L("自動", "Auto"), "zh" to "中文", "en" to "English")) {
+            val selected = Lang.choice(this@MainActivity) == choice
+            addView(actionLook(Button(this@MainActivity), if (selected) t.btnPrimaryBg else t.btnSecondaryBg, if (selected) t.btnPrimaryText else t.btnSecondaryText, t).apply {
+                this.text = text; tag = "language_$choice"; choiceLook(this, text, selected, t)
+                setOnClickListener { Lang.choose(this@MainActivity, choice); redraw() }
+            }, LinearLayout.LayoutParams(if (stacked) -1 else 0, if (stacked) -2 else -1, if (stacked) 0f else 1f).apply { setMargins(0, 0, if (stacked || choice == "en") 0 else dp(8), dp(8)) })
+        }
+    }
     private fun renderSettings(t: ThemeColors) {
         if (GuardEngine.isParentMode(this) || GuardEngine.isChildMode(this)) backLink()   // no overview to go back to before a role is set
         heading(L("保護，照你的步調。", "Protection at your own pace."), L("把常用設定留在容易找到的地方。", "Keep the settings you use most where they are easy to find."), t)
@@ -5959,13 +5973,8 @@ class MainActivity : Activity() {
             modes.addView(mode, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(0, 0, dp(8), 0) })
         }
         rootContainer.addView(modes)
-        sectionTitle(L("語言 · Language", "Language"), t)
-        val languages = LinearLayout(this)
-        for ((choice, text) in listOf("zh" to "中文", "en" to "English")) {
-            languages.addView(choiceButton(text, Lang.english == (choice == "en"), t) { Lang.choose(this, choice); renderUi() }.apply { tag = "language_$choice" },
-                LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
-        }
-        rootContainer.addView(languages)
+        sectionTitle(both("語言 · Language", "Language"), t)
+        rootContainer.addView(languageRow(t) { renderUi() })
         sectionTitle(L("保護與通知", "Protection and notifications"), t)
         rootContainer.addView(row("info", L("使用條款與同意記錄", "Terms of use and consent record"), L("查看此版本的完整條款及最初同意記錄", "See the full terms of this version and the first consent record"), t) {
             showSheet(L("使用條款與同意記錄", "Terms of use and consent record")) { _ ->
@@ -6404,7 +6413,8 @@ class MainActivity : Activity() {
      * TalkBack hears a radio button and its checked state; the selected state is never colour alone.
      */
     private fun choiceButton(title: String, selected: Boolean, t: ThemeColors = currentTheme(), onClick: () -> Unit): Button =
-        actionButton(title, if (selected) t.btnPrimaryBg else t.btnSecondaryBg, if (selected) t.btnPrimaryText else t.btnSecondaryText, onClick = onClick).apply {
+        actionButton(title, if (selected) t.btnPrimaryBg else t.btnSecondaryBg, if (selected) t.btnPrimaryText else t.btnSecondaryText, onClick = onClick).apply { choiceLook(this, title, selected, t) }
+    private fun choiceLook(button: Button, title: String, selected: Boolean, t: ThemeColors) = button.apply {
         isSelected = selected; describeAsControl(choice = true)
         contentDescription = title + if (selected) L("，已選", ", selected") else ""
         if (Build.VERSION.SDK_INT >= 30) stateDescription = if (selected) L("已選", "Selected") else L("未選", "Not selected")

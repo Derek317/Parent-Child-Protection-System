@@ -197,7 +197,7 @@ class ParentFreshAuthTest {
             addChild()
             assertFalse("the warning comes before any authentication",prompted(a))
             val warning=ShadowDialog.getLatestDialog() as android.app.AlertDialog
-            assertTrue(texts(warning).joinToString(),texts(warning).any{it.contains("解除並停止傳送") && it.contains("released and stop sending")})
+            assertTrue(texts(warning).joinToString(),texts(warning).any{it.contains("解除並停止傳送")})
             warning.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();idle()
             assertFalse(prompted(a))
             addChild();alertPositive()
@@ -209,7 +209,7 @@ class ParentFreshAuthTest {
         try {
             call(a,"navigateTo","family")
             drain(a)
-            fun pairingSheet()=ShadowDialog.getShownDialogs().any{it.isShowing && texts(it).any{t->t.contains("Add a child")}}
+            fun pairingSheet()=ShadowDialog.getShownDialogs().any{it.isShowing && texts(it).any{t->t.contains("加入子女")}}
             all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("加入子女")==true}.performClick();idle()
             assertTrue("the QR sheet needs a fresh device authentication",prompted(a));assertFalse(pairingSheet())
             answer(a,false);assertFalse("no QR without it",pairingSheet())

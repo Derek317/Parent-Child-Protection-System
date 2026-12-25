@@ -376,7 +376,7 @@ class InstagramImportTest {
         assertEquals(ImportResult.TOO_OLD, r.result); assertEquals(0, r.messages); assertEquals(0, count("risk_store"))
         val (title, body) = ScoresChildCopy.exportResult(r)
         assertTrue(title, title.contains("14"))
-        assertFalse("not blamed on the file's content", body.contains("沒有一對一對話") || body.contains("no one-to-one chats"))
+        assertFalse("not blamed on the file's content", body.contains("沒有一對一對話"))
         // A file that really has only groups keeps its own wording.
         val club = listOf(M("Cy Pal", "hello all", 1), M(friend, "hi", 2), M(teen, "hey", 3))
         val groups = import(json(club, listOf("Cy Pal", friend, teen)).toByteArray(), "message_1.json")

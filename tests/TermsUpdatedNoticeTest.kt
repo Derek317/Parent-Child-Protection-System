@@ -86,6 +86,10 @@ class TermsUpdatedNoticeTest {
             c.pause();ShadowDialog.reset();c.resume();unlock(c.get());assertEquals("once",0,notices())
         } finally {c.pause().stop().destroy();ParentUiAuthFixture.autoApprove=true}
     }
+    @Test fun theConsentRecordNamesTheAcceptedRevisionInBothLanguages() {
+        acceptOlderRevision("2026-11-26-v10")
+        try { for(language in listOf("zh","en")){Lang.choose(ctx,language);assertTrue(language,AppConsent.reviewText(ctx).substringBefore("\n\n").contains("2026-11-26-v10"))} } finally {Lang.choose(ctx,"auto")}
+    }
     @Test fun currentReceiptShowsNoNotice() {
         AppConsent.accept(ctx,AppConsent.acknowledgments)
         val c=Robolectric.buildActivity(MainActivity::class.java).setup()

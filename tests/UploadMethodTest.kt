@@ -204,9 +204,9 @@ class UploadMethodTest {
         fun noticeText(): String { val n = org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.NotificationManager::class.java)).getNotification(7002)
             return n.extras.getCharSequence(Notification.EXTRA_TEXT).toString() + n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) }
         activate(ScoresMethod.UPLOAD); RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), false)
-        val held = noticeText(); assertFalse(held, held.contains("earlier mode applies")); assertTrue(held, held.contains("Instagram"))
+        val held = noticeText(); assertFalse(held, held.contains("先前的模式再次適用")); assertTrue(held, held.contains("Instagram"))
         reset(); activate(ScoresMethod.CAPTURE); RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), false)
-        assertTrue(noticeText().contains("earlier mode applies"))
+        assertTrue(noticeText().contains("先前的模式再次適用"))
     }
     private fun screenServiceConnects(): Boolean {
         GuardEngine.cpAccConnected = false

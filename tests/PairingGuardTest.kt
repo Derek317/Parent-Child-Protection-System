@@ -254,13 +254,13 @@ class PairingGuardTest {
             box.setText("WrongPassword928!");join.performClick()
             // The main looper is paused: the result cannot be handled before the next idle, so this is the pending state.
             assertFalse("Join is disabled while checking",join.isEnabled);assertFalse("the password box too",box.isEnabled)
-            assertEquals("核對中… · Checking…",join.text.toString())
+            assertEquals("核對中…",join.text.toString())
             join.performClick() // performClick bypasses isEnabled, as a tap on a disabled button would not
             settle{join.isEnabled}
             assertEquals("one attempt, recorded once",1,prefs.getInt("pw_failed_count",0))
             assertTrue("the same error",views.filterIsInstance<android.widget.TextView>().any{it.text.toString()=="家長主密碼不正確。"})
             assertEquals("請重新輸入",box.error?.toString());assertTrue(box.isEnabled)
-            assertEquals("加入此家庭 · Join this family",join.text.toString())
+            assertEquals("加入此家庭",join.text.toString())
             assertNull("nothing started",MainActivity::class.java.getDeclaredField("childPairing").apply{isAccessible=true}.get(a))
         } finally {c.pause().stop().destroy()}
     }
@@ -338,7 +338,7 @@ class PairingGuardTest {
             val verify=all(a.window.decorView).filterIsInstance<Button>().first{it.text.toString()=="驗證並暫時解鎖"}
             box.setText("WrongPassword928!");verify.performClick()
             assertFalse("the button is disabled while checking",verify.isEnabled);assertFalse("the input too",box.isEnabled)
-            assertEquals("核對中… · Checking…",verify.text.toString())
+            assertEquals("核對中…",verify.text.toString())
             verify.performClick()
             settle{verify.isEnabled}
             assertEquals("one attempt, recorded once",1,prefs.getInt("pw_failed_count",0))
@@ -363,7 +363,7 @@ class PairingGuardTest {
             val verify=all(sheet).filterIsInstance<Button>().first{it.text.toString()=="驗證並繼續"}
             box.setText("WrongPassword928!");verify.performClick()
             assertFalse("the button is disabled while checking",verify.isEnabled);assertFalse("the password box too",box.isEnabled)
-            assertEquals("核對中… · Checking…",verify.text.toString())
+            assertEquals("核對中…",verify.text.toString())
             verify.performClick()
             settle{verify.isEnabled}
             assertEquals("one attempt, recorded once",1,prefs.getInt("pw_failed_count",0))
@@ -387,7 +387,7 @@ class PairingGuardTest {
         try {
             MainActivity::class.java.getDeclaredMethod("showParentPairingSheet").apply{isAccessible=true}.invoke(a)
             val sheet=ShadowDialog.getLatestDialog().window!!.decorView
-            assertTrue("the existing key error",shows(sheet,"未能使用此手機的簽署金鑰。\nThis phone's signing key is unavailable."))
+            assertTrue("the existing key error",shows(sheet,"未能使用此手機的簽署金鑰。"))
             assertNull("no QR",sheet.findViewWithTag<View>("pairing_qr"))
             assertTrue("no parent key was made",TestKeyStore.privateKeys.keys.none{it.startsWith("ig_guard.parent_signing")})
             try{FamilySecurity.loadOrCreateParentIdentity(ctx,null,null);fail("still refused")}catch(_:SecurityException){}
@@ -502,7 +502,7 @@ class PairingGuardTest {
                 assertNull("no verifier stored by the click itself",prefs.getString("parent_share_verifier",null))
                 assertEquals("unconfigured",GuardEngine.getRole(ctx))
                 assertFalse("the button is disabled while it runs",create.isEnabled)
-                assertEquals("核對中… · Checking…",create.text.toString())
+                assertEquals("核對中…",create.text.toString())
             }
             settle{GuardEngine.getRole(ctx)=="parent" && !GuardEngine.passwordCheckRunning.get()}
             assertTrue(GuardEngine.verifyParentPassword(ctx,"ParentPrivate928!"))

@@ -89,7 +89,7 @@ class ShareImportTest {
         val c = launch()
         try {
             deliver(c.get(), share())
-            assertTrue(sheetTexts().any { it.contains("匯入這個檔案？") && it.contains("Import this file?") })
+            assertTrue(sheetTexts().any { it.contains("匯入這個檔案？") })
             assertTrue(sheetTexts().any { it.contains("message_1.json") })
             assertNull("nothing is read before the tap", InstagramImport.last); assertTrue(started.isEmpty())
             tapped("share_import_confirm")
@@ -112,7 +112,7 @@ class ShareImportTest {
         val c = launch()
         try {
             deliver(c.get(), share())
-            assertTrue(ShadowToast.getTextOfLatestToast().let { it.contains("手動上載") && it.contains("manual upload") })
+            assertTrue(ShadowToast.getTextOfLatestToast().contains("手動上載"))
             assertEquals(1, ShadowToast.shownToastCount())
             assertTrue(started.isEmpty()); assertNull(InstagramImport.last)
             assertTrue(ShadowDialog.getLatestDialog()?.isShowing != true)
@@ -124,7 +124,7 @@ class ShareImportTest {
         val c = launch()
         try {
             deliver(c.get(), share())
-            assertTrue(ShadowToast.getTextOfLatestToast().contains("manual upload"))
+            assertTrue(ShadowToast.getTextOfLatestToast().contains("手動上載"))
             assertTrue(started.isEmpty()); assertNull(InstagramImport.last)
         } finally { c.pause().stop().destroy() }
     }
@@ -134,7 +134,7 @@ class ShareImportTest {
         val c = launch(share())
         try {
             shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(sheetTexts().any { it.contains("Import this file?") })
+            assertTrue(sheetTexts().any { it.contains("匯入這個檔案？") })
             tapped("share_import_confirm")
             assertEquals(1, started.size)
             assertEquals(Intent.ACTION_MAIN, c.get().intent.action); assertNull(c.get().intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))

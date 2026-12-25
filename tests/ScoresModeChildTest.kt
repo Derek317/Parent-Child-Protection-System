@@ -1003,7 +1003,7 @@ class ScoresModeChildTest {
         assertTrue(installModel()); enablePolicy()
         assertTrue(notice().contains("等待你同意"))
         assertTrue(RiskLocal.accept(ctx))
-        assertTrue(notice().contains("AI risk analysis ON")); assertFalse(notice().contains("傳送給"))
+        assertTrue(notice().contains("AI 風險分析已開啟")); assertFalse(notice().contains("傳送給"))
         assertTrue(RiskLocal.pause(ctx)); assertTrue(notice().contains("已暫停"))
         assertTrue(RiskLocal.resume(ctx)); assertTrue(RiskLocal.withdraw(ctx)); assertTrue(notice().contains("撤回"))
         enablePolicy(); assertTrue(notice().contains("再次同意"))
@@ -1163,8 +1163,8 @@ class ScoresModeChildTest {
         enablePolicy(false)
         assertEquals("off", RiskLocal.pendingChangeNotice(ctx))
         val text = nm.getNotification(7002).extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
-        assertTrue(text.contains("再次適用") && text.contains("sent to your parent again"))
-        assertFalse(nm.getNotification(7001).extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("AI risk analysis ON"))
+        assertTrue(text.contains("再次適用") && text.contains("再傳送給家長"))
+        assertFalse(nm.getNotification(7001).extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("AI 風險分析已開啟"))
         RiskLocal.acknowledgeChangeNotice(ctx); assertNull(RiskLocal.pendingChangeNotice(ctx))
         // Switching off a mode that was never on says nothing.
         nm.allNotifications.forEach { }

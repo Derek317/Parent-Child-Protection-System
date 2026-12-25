@@ -121,7 +121,7 @@ class PlayEditionChildTest : UploadTestBase() {
         val upload = notice()
         assertTrue(upload.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertEquals("Convoy · 子女監察模式", upload.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-        assertTrue(upload.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Manual upload"))
+        assertTrue(upload.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("手動上載"))
     }
     @Test fun theChildDisclaimerSpeaksAboutTheImportedExport() {
         for (page in listOf("overview", "permissions")) onScreen(page) { c ->
@@ -291,7 +291,7 @@ class PlayEditionTextTest : UploadTestBase() {
     @Test fun theNotificationOffStatusIsTrueInThePlayEdition() {
         shadowOf(nm).setNotificationsEnabled(false)
         val all = shown("permissions")
-        assertTrue(all.contains("未允許通知：監察通知無法顯示 · Notifications not allowed: the monitoring notice cannot show"))
+        assertTrue(all.contains("未允許通知：監察通知無法顯示"))
         assertTrue(all.none { it.contains("擷取已暫停") })
         Lang.choose(ctx, "en")
         assertTrue(shown("settings").contains("Notifications not allowed: the monitoring notice cannot show"))
@@ -299,7 +299,7 @@ class PlayEditionTextTest : UploadTestBase() {
     }
     @Test fun theScoresOnlySheetDescribesTheImportedExportInThePlayEdition() {
         val zh = ScoresUi.PARENT_ON_POINTS.first()
-        assertTrue(zh.startsWith("子女手機會在充電時，於手機上分析子女自己匯入的 Instagram 資料中的一對一對話；群組聊天不會被分析。你只會收到分數、對方的帳戶名稱、風險標籤和不含文字的通知。\nYour child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed. You receive only scores, the other account's name, risk labels and notices without text."))
+        assertTrue(zh, zh.startsWith("子女手機會在充電時，於手機上分析子女自己匯入的 Instagram 資料中的一對一對話；群組聊天不會被分析。你只會收到分數、對方的帳戶名稱、風險標籤和不含文字的通知。"))
         assertFalse(zh.contains("從畫面讀取"))
         Lang.choose(ctx, "en")
         assertEquals("Your child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed. You receive only scores, the other account's name, risk labels and notices without text.", ScoresUi.PARENT_ON_POINTS.first())
@@ -307,7 +307,7 @@ class PlayEditionTextTest : UploadTestBase() {
     }
     @Test fun theChildChangePageSaysWhatTheParentReceivesInThePlayEdition() {
         val zh = ScoresChildCopy.CHANGE_ON_BODY
-        assertTrue(zh.contains("家長只會收到分數、你聊天對象的帳戶名稱、風險標籤和不含文字的通知；訊息文字留在這部手機。\nYour parent receives only scores, the names of the accounts you chat with, risk labels and notices without text. Message text stays on this phone."))
+        assertTrue(zh.contains("家長只會收到分數、你聊天對象的帳戶名稱、風險標籤和不含文字的通知；訊息文字留在這部手機。"))
         assertFalse(zh.contains("新訊息不再傳給家長"))
         full { assertTrue(ScoresChildCopy.CHANGE_ON_BODY.contains("新訊息不再傳給家長")) }
     }
@@ -322,7 +322,7 @@ class PlayEditionTextTest : UploadTestBase() {
         }
     }
     @Test fun theUploadNoteIsOnlyTheFirstSentenceInThePlayEdition() {
-        assertEquals("本 App 不讀取 Instagram 的通知或畫面。\nThis app reads nothing from Instagram notifications or screens.", ScoresChildCopy.UPLOAD_ON_NOTE)
+        assertEquals("本 App 不讀取 Instagram 的通知或畫面。", ScoresChildCopy.UPLOAD_ON_NOTE)
         Lang.choose(ctx, "en")
         assertEquals("This app reads nothing from Instagram notifications or screens.", ScoresChildCopy.UPLOAD_ON_NOTE)
         full { assertTrue(ScoresChildCopy.UPLOAD_ON_NOTE.contains("Android")) }
@@ -330,7 +330,7 @@ class PlayEditionTextTest : UploadTestBase() {
     @Test fun whatMyParentSeesNamesRiskLabelsInBothEditions() {
         for (edition in listOf(false, true)) {
             GuardEngine.captureServicesAvailable = edition; Lang.choose(ctx, "auto")
-            assertEquals("家長會收到這些分數、帳戶名稱和風險標籤，不會收到訊息文字。\nYour parent receives these scores, account names and risk labels, never message text.", ScoresChildCopy.PARENT_VIEW_NOTE)
+            assertEquals("家長會收到這些分數、帳戶名稱和風險標籤，不會收到訊息文字。", ScoresChildCopy.PARENT_VIEW_NOTE)
             Lang.choose(ctx, "en")
             assertEquals("Your parent receives these scores, account names and risk labels, never message text.", ScoresChildCopy.PARENT_VIEW_NOTE)
         }
