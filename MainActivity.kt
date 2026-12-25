@@ -166,11 +166,7 @@ class AlertStatistics(val state: JSONObject, private val now: Long) {
     }
 }
 
-/**
- * Family-Friendly Instagram DM Safety Guard
- * Co-authored & maintained with @citreae_313
- * Example protected teen account handle: @zuck
- */
+/** Family-Friendly Instagram DM Safety Guard */
 object GuardEngine {
     const val ACTION_UI_REFRESH = "app.family.igguard.ACTION_UI_REFRESH"
     const val INSTAGRAM_PKG = "com.instagram.android"
@@ -506,7 +502,9 @@ object GuardEngine {
         val notifOn = isNotificationListenerEnabledStatic(ctx)
         val accOn = isAccessibilityEnabledStatic(ctx)
 
-        val statusSummary = "裝置 ${Build.MODEL} Convoy 運作中（通知讀取：${if (notifOn) "已開啟" else "已關閉"} · 畫面保護：${if (accOn) "已開啟" else "選用"}）· 下次回報約 ${nextMins} 分鐘後（時間隨機）" + (if (capturePausedByNotice(ctx)) noticeOffMark(ctx) else "") + if (RiskLocal.captureHeld(ctx)) CAPTURE_HELD_MARK else ""
+        // The Play edition has neither access, so its report says nothing about them.
+        val access = if (captureServicesAvailable) "（通知讀取：${if (notifOn) "已開啟" else "已關閉"} · 畫面保護：${if (accOn) "已開啟" else "選用"}）" else " "
+        val statusSummary = "裝置 ${Build.MODEL} Convoy 運作中$access· 下次回報約 ${nextMins} 分鐘後（時間隨機）" + (if (capturePausedByNotice(ctx)) noticeOffMark(ctx) else "") + if (RiskLocal.captureHeld(ctx)) CAPTURE_HELD_MARK else ""
         // Under manual upload the teen may switch notification access off, which is then no tampering. A held capture is not that: access is expected to stay on.
         val reason = if (notifOn || !captureServicesAvailable || RiskLocal.uploadMethodOn(ctx)) "heartbeat_ok" else "tamper_attempt"
 
@@ -5243,9 +5241,11 @@ class MainActivity : Activity() {
         rootContainer.addView(textAction(L("裝置及家庭詳情", "Device and family details")) {
             showSheet(L("裝置及家庭詳情", "Device and family details")) { dialog ->
                 val handle = GuardEngine.getChildSelfHandle(this@MainActivity)
-                val offenders = GuardEngine.getFlaggedOffenders(this@MainActivity)
+                // Nothing flags a contact any more; the line shows only what an older version left on this phone.
+                val offenders = GuardEngine.getFlaggedOffenders(this@MainActivity).joinToString(", ") { "@$it" }
+                val flagged = if (offenders.isEmpty()) "" else L("\n\n已標記聯絡人：$offenders", "\n\nFlagged contacts: $offenders")
                 val pairing = if (GuardEngine.childKeyAlias(this@MainActivity) != null) L("配對方式：QR 碼（已核實）", "Pairing method: QR code (verified)") else L("家庭核對圖案：${GuardEngine.getSafetyEmojis(this@MainActivity)}\n安全代碼：${GuardEngine.getSafetyCode(this@MainActivity).ifEmpty { "需要更新家庭配對" }}", "Family check pictures: ${GuardEngine.getSafetyEmojis(this@MainActivity)}\nSecurity code: ${GuardEngine.getSafetyCode(this@MainActivity).ifEmpty { "Family pairing needs updating" }}")
-                addView(label(L("$pairing\n\nInstagram 帳號：${if (handle.isEmpty()) "等待自動識別" else "@$handle"}\n\n已標記聯絡人：${if (offenders.isEmpty()) "暫無記錄" else offenders.joinToString(", ") { "@$it" }}", "$pairing\n\nInstagram account: ${if (handle.isEmpty()) "Waiting to be found automatically" else "@$handle"}\n\nFlagged contacts: ${if (offenders.isEmpty()) "None recorded" else offenders.joinToString(", ") { "@$it" }}"), 14f, t.textPrimary, bottomPad = 20))
+                addView(label(L("$pairing\n\nInstagram 帳號：${if (handle.isEmpty()) "等待自動識別" else "@$handle"}$flagged", "$pairing\n\nInstagram account: ${if (handle.isEmpty()) "Waiting to be found automatically" else "@$handle"}$flagged"), 14f, t.textPrimary, bottomPad = 20))
                 addView(actionButton(L("關閉", "Close"), t.btnSecondaryBg, t.btnSecondaryText) { dialog.dismiss() })
             }
         })
