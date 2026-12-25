@@ -15,14 +15,14 @@ No Cloudflare account is needed for the parents or children using the app. Both 
 ## Deploy through GitHub Actions
 
 1. Create a scoped Cloudflare API token with **Account → Workers Scripts → Edit** and **Account → Account Settings → Read**, limited to your account.
-2. Create a GitHub environment named **`relay-prod`** (restricted to `main` and `*-hotfix.*` tags, with a required reviewer) and save the token there as secret **CLOUDFLARE_API_TOKEN**; set **CLOUDFLARE_ACCOUNT_ID** as a variable of that environment (a secret of that name is also supported). Do not leave the token as a repository secret: any branch pusher could then read it. Steps are in [ci-secrets-hardening.md](ci-secrets-hardening.md). The four APK signing secrets belong in the separate `release` environment.
-3. On every push the workflow tests the backend (job `relay-test`). **Only** a push to `main` or a hotfix release tag (`4.8-hotfix.N`, `6.0.2-hotfix.N`) also runs the `relay-deploy` job, which deploys to that account (production, the live endpoint) and then checks the public endpoint and a synthetic authenticated offline exchange with a signed parent receipt. Other branches and tags never deploy and never contact the production endpoint. If deployment credentials are absent, the deploy job checks an already-deployed endpoint instead. A failed test or deployment blocks the APK build. Release tags that are not hotfix tags do not deploy.
+2. Create a GitHub environment named **`relay-prod`** (restricted to the branch `main`, with a required reviewer) and save the token there as secret **CLOUDFLARE_API_TOKEN**; set **CLOUDFLARE_ACCOUNT_ID** as a variable of that environment (a secret of that name is also supported). Do not leave the token as a repository secret: any branch pusher could then read it. Steps are in [ci-secrets-hardening.md](ci-secrets-hardening.md). The four APK signing secrets belong in the separate `release` environment.
+3. On every push the workflow tests the backend (job `relay-test`). **Only** a push to `main` also runs the `relay-deploy` job, which deploys to that account (production, the live endpoint) and then checks the public endpoint and a synthetic authenticated offline exchange with a signed parent receipt. Other branches never deploy and never contact the production endpoint. A tag never deploys the relay, not even a hotfix tag: relay code goes live only after it was merged to `main`. If deployment credentials are absent, the deploy job checks an already-deployed endpoint instead. A failed test or deployment blocks the APK build.
 4. The public endpoint is tracked in [relay/endpoint.json](../relay/endpoint.json). An optional repository variable **RELAY_BASE_URL** can override it. It is public configuration, not a secret. Both Android roles use the same configured endpoint.
 5. A `4.8-hotfix.N` source tag updates the existing 4.8 release only when the signed APK passes verification. It does not move the original `4.8` tag. Failed hotfix builds leave the existing release notes and assets intact.
-6. All deploys share one concurrency group, which keeps only one pending run: if a hotfix tag's `relay-deploy` was cancelled or superseded by a later push, re-run that tag's workflow.
-7. Merge a hotfix into `main` before the next push to `main`; otherwise `main`'s next deploy replaces the hotfix relay.
+6. All deploys share one concurrency group, which keeps only one pending run; a later push to `main` contains the earlier one.
+7. A hotfix that changes the relay: merge it to `main` first, wait until `relay-deploy` has passed there, then push the hotfix tag.
 
-The signed-APK verification runs only on `main` and release tags. It verifies the existing replacement signing certificate, package `app.family.igguard`, version name `6.0.3` (the value hard-coded in the workflow's verify step; update it with each release), a version code greater than 150 and a non-debuggable release. It never reads the private signing key outside the temporary signing step.
+The signed-APK verification runs only on `main` and release tags. It verifies the existing replacement signing certificate, package `app.family.igguard`, the version name set once at the top of the workflow (`VER_NAME`; update it with each release; a version tag that does not match it stops the run at once), a version code greater than 150 and a non-debuggable release. The private signing key is read only in the `sign` job, which runs no build tool.
 
 ## Deploy from Codespaces instead
 
@@ -43,7 +43,7 @@ Both phones must use the updated signed build. For an existing secure V43 pairin
 
 ## Relay version needed for QR pairing
 
-The relay must be deployed with the version that adds QR pairing before phones can pair by QR code: the new parent phone refuses to show a QR code on a relay that does not report the `child_proof` feature. Existing rooms are unaffected: families that were not paired by QR code keep working as before. The relay changes are deployed from `main` or a hotfix tag, exactly as described above; other branches never deploy.
+The relay must be deployed with the version that adds QR pairing before phones can pair by QR code: the new parent phone refuses to show a QR code on a relay that does not report the `child_proof` feature. Existing rooms are unaffected: families that were not paired by QR code keep working as before. The relay changes are deployed from `main`, exactly as described above; other branches and tags never deploy.
 
 ## Abuse limits
 

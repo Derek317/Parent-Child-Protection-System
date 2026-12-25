@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+# The app's version, set only here. A version tag must match it (the plan job checks that first).
+env:
+  VER_NAME: '6.2'
+
 # One queue per ref: a push to an experimental branch can never evict or cancel a pending
 # main deploy/build or a release-tag run. Relay deploys have their own fixed group below.
 concurrency:
@@ -20,7 +24,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       protected: ${{ steps.ref.outputs.protected }}
-      environment: ${{ steps.ref.outputs.environment }}
     steps:
       - name: Classify the ref
         id: ref
@@ -31,11 +34,14 @@ jobs:
             protected=true
           elif [[ "$GITHUB_REF" =~ ^refs/tags/[0-9]+\.[0-9]+(\.[0-9]+)?(-beta\.[1-9][0-9]*|-hotfix\.[1-9][0-9]*)?$ ]]; then
             protected=true
+            # 6.2, 6.2-beta.1 and 6.2-hotfix.1 all carry an app that calls itself 6.2.
+            version="${GITHUB_REF#refs/tags/}"
+            if [ "${version%%-*}" != "$VER_NAME" ]; then
+              echo "::error title=Tag and app version differ::The tag is ${version} but the app's version is ${VER_NAME}. Change VER_NAME in build-apk.yml, or tag the right commit. Nothing was built."
+              exit 1
+            fi
           fi
-          environment=ci-unprotected
-          if [ "$protected" = true ]; then environment=release; fi
           echo "protected=$protected" >> "$GITHUB_OUTPUT"
-          echo "environment=$environment" >> "$GITHUB_OUTPUT"
 
   relay-test:
     runs-on: ubuntu-24.04
@@ -54,14 +60,12 @@ jobs:
         working-directory: relay
         run: npm ci && npm test
 
-  # Production deploy. Only this job can see Cloudflare secrets, and only on main or a hotfix tag: a tag the plan job
-  # accepted as a release tag and that carries -hotfix. (for example 6.0.2-hotfix.1).
   # The app's Python and Kotlin tests, with no environment and no secrets. The relay deploy and the signing job both wait for it.
   app-test:
     runs-on: ubuntu-24.04
     # A normal run takes about 10 minutes; a hung test must not hold the queue for 6 hours.
     timeout-minutes: 60
-    steps:
+    steps: &app_test_steps
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -75,11 +79,24 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
-      - name: Set up Gradle
+      # Only the cache of downloaded libraries. The jobs whose output is released use no cache at all.
+      - name: Restore the Gradle cache
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
-          gradle-version: '8.14.3'
           cache-read-only: false
+
+      - name: Install Gradle, checked against its pinned SHA-256
+        run: &install_gradle |
+          set -euo pipefail
+          # From https://gradle.org/release-checksums/ (binary-only ZIP). Change the version and the checksum together.
+          version=8.14.9
+          sha256=a74b0d619ee5e00f660528209c00d653b176ff2bdd98f449573c5817c74cb8ff
+          zip="$RUNNER_TEMP/gradle-$version-bin.zip"
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors --output "$zip" "https://services.gradle.org/distributions/gradle-$version-bin.zip"
+          echo "$sha256  $zip" | sha256sum --check --strict
+          unzip -q "$zip" -d "$RUNNER_TEMP"
+          rm "$zip"
+          echo "$RUNNER_TEMP/gradle-$version/bin" >> "$GITHUB_PATH"
 
       - name: Assemble Android project structure
         run: &assemble_android |
@@ -141,7 +158,6 @@ jobs:
           fi
 
 
-          VER_NAME=6.1
           IFS=. read -r V_MAJ V_MIN V_PATCH <<< "$VER_NAME"
           if [ ${{ github.run_number }} -ge 10000 ]; then echo "::error::Run number 10000 or more no longer fits the version code; widen the scheme before building." >&2; exit 1; fi
           VER_CODE=$(( (V_MAJ * 10000 + V_MIN * 100 + ${V_PATCH:-0}) * 10000 + ${{ github.run_number }} % 10000 ))
@@ -462,7 +478,7 @@ jobs:
           ) &
           set -o pipefail
           tries=0
-          until gradle testDebugUnitTest lintDebug --no-daemon 2>&1 | tee gradle-output.txt; do
+          until gradle testDebugUnitTest lintDebug --no-daemon --dependency-verification strict 2>&1 | tee gradle-output.txt; do
             tries=$((tries + 1))
             if [ "$tries" -ge 5 ] || [ -f tests-started.txt ] || ! grep -q 'status code 429' gradle-output.txt; then exit 1; fi
             echo "::warning::A dependency server answered 429 Too Many Requests before any test started; trying again in 3 minutes."
@@ -480,9 +496,26 @@ jobs:
           [ -f tests-started.txt ] || exit 0
           sort tests-started.txt > /tmp/started; sort tests-finished.txt 2>/dev/null > /tmp/finished || true
           comm -23 /tmp/started /tmp/finished | while read -r t; do echo "::error title=Test never finished::$t"; done
+
+      # The full edition skips nothing; the Play edition skips exactly the tests listed in tests/PlayEditionSkips.kt.
+      - name: Count the tests that ran and were skipped
+        run: |
+          set -o pipefail
+          python3 tests/count_tests.py app/build/test-results/testDebugUnitTest | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The same steps for the edition on Google Play, which has no capture services.
+  app-test-play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      IG_GUARD_EDITION: play
+    steps: *app_test_steps
+
+  # Production deploy. Only this job can see the Cloudflare secrets, and only on main: relay code goes live after it was merged,
+  # never from a tag. A hotfix that changes the relay is merged to main first.
   relay-deploy:
-    needs: [plan, relay-test, app-test]
-    if: ${{ needs.plan.outputs.protected == 'true' && (github.ref == 'refs/heads/main' || contains(github.ref, '-hotfix.')) }}
+    needs: [plan, relay-test, app-test, app-test-play]
+    if: ${{ github.ref == 'refs/heads/main' }}
     environment: relay-prod
     concurrency:
       group: ig-guard-relay-deploy
@@ -544,23 +577,15 @@ jobs:
           exit "$status"
 
   build:
-    needs: [plan, relay-test, app-test, relay-deploy]
+    needs: [plan, relay-test, app-test, app-test-play, relay-deploy]
     # relay-deploy is skipped on refs that do not deploy; a failed or cancelled test/deploy stops the build.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.relay-test.result == 'success' && needs.app-test.result == 'success' && (needs.relay-deploy.result == 'success' || needs.relay-deploy.result == 'skipped') }}
-    # `release` (protected refs only) holds the signing secrets; other refs get an empty, unprotected environment.
-    environment: ${{ needs.plan.outputs.environment }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.relay-test.result == 'success' && needs.app-test.result == 'success' && needs.app-test-play.result == 'success' && (needs.relay-deploy.result == 'success' || needs.relay-deploy.result == 'skipped') }}
+    # Gradle and its plugins run here, so this job has no environment and no secrets; the sign job below runs neither.
     runs-on: ubuntu-24.04
-    # A normal run takes about 10 minutes (20 with the model on a tag); a hang must not hold the queue for 6 hours.
+    # A normal run takes about 10 minutes; a hang must not hold the queue for 6 hours.
     timeout-minutes: 60
     env:
       RELAY_BASE_URL: ${{ vars.RELAY_BASE_URL }}
-      # The one place the release model is fetched from (uploaded by hand to the `model-beacon` release; never in git).
-      # Its last path segment must equal RiskModelSpec.FILE_NAME in RiskModel.kt; the packaging step checks that.
-      MODEL_URL: https://github.com/Derek317/Parent-Child-Protection-System/releases/download/model-beacon/qwen3-1.7b-beacon-Q4_K_M.gguf
-    outputs:
-      artifact_name: ${{ steps.package_signed.outputs.artifact_name || steps.package_unsigned.outputs.artifact_name }}
-      signed_verified: ${{ steps.verify.outputs.signed_verified }}
-      model_packaged: ${{ steps.package_model.outputs.model_packaged }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -575,26 +600,65 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
-        with:
-          gradle-version: '8.14.3'
+      - name: Install Gradle, checked against its pinned SHA-256
+        run: *install_gradle
 
       - name: Assemble Android project structure
         run: *assemble_android
 
-      - name: Compile unsigned APK
-        id: package_unsigned
-        if: needs.plan.outputs.protected != 'true'
+      - name: Compile the unsigned APK
         run: |
           set -euo pipefail
           unset APK_KEYSTORE_PATH
-          echo "Signing secrets are not available on this ref. This unsigned APK is for CI inspection only and cannot update an installed Convoy." >> "$GITHUB_STEP_SUMMARY"
-          gradle assembleRelease --no-daemon
-          echo "artifact_name=ig-guard-unsigned-apk" >> "$GITHUB_OUTPUT"
+          gradle assembleRelease --no-daemon --dependency-verification strict
+          echo "The unsigned APK is for inspection and for the sign job only; it cannot update an installed Convoy." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Compile Signed APK
-        id: package_signed
+      - name: Upload the unsigned APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ig-guard-unsigned-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # Signs what the build job compiled. The only job that sees the signing key: it runs apksigner and this repository's own
+  # packaging script, no Gradle, no build plugin and no cache.
+  sign:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.protected == 'true' }}
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # The one place the release model is fetched from (uploaded by hand to the `model-beacon` release; never in git).
+      # Its last path segment must equal RiskModelSpec.FILE_NAME in RiskModel.kt; the packaging step checks that.
+      MODEL_URL: https://github.com/Derek317/Parent-Child-Protection-System/releases/download/model-beacon/qwen3-1.7b-beacon-Q4_K_M.gguf
+    outputs:
+      signed_verified: ${{ steps.verify.outputs.signed_verified }}
+      model_packaged: ${{ steps.package_model.outputs.model_packaged }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install the Android signing tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "build-tools;34.0.0"
+
+      - name: Download the unsigned APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ig-guard-unsigned-apk
+          path: unsigned
+
+      - name: Sign the APK
+        id: sign
         if: needs.plan.outputs.protected == 'true'
         env:
           APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
@@ -615,39 +679,41 @@ jobs:
             echo "::error::A release tag needs the four APK signing secrets; without them the release would publish no APK." >&2
             exit 1
           fi
-          unset APK_KEYSTORE_PATH
-          if [ "$configured" = 4 ]; then
-            umask 077
-            export APK_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/ig-guard-key.XXXXXX")"
-            trap 'rm -f "$APK_KEYSTORE_PATH" "$APK_KEYSTORE_PATH.csr"' EXIT
-            if ! printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$APK_KEYSTORE_PATH"; then
-              echo "::error::[SIGNING_BASE64] APK_KEYSTORE_BASE64 is not valid Base64. Supply the encoded keystore contents, not a filename."
-              exit 1
-            fi
-            if ! keytool -list -keystore "$APK_KEYSTORE_PATH" -storepass:env APK_KEYSTORE_PASSWORD </dev/null >/dev/null 2>&1; then
-              echo "::error::[SIGNING_STORE] The decoded keystore cannot be opened with APK_KEYSTORE_PASSWORD. Verify that password on the exact local file and replace the Base64 secret from that file."
-              exit 1
-            fi
-            if ! keytool -list -keystore "$APK_KEYSTORE_PATH" -storepass:env APK_KEYSTORE_PASSWORD -alias "$APK_KEY_ALIAS" </dev/null >/dev/null 2>&1; then
-              echo "::error::[SIGNING_ALIAS] The keystore opened successfully, but APK_KEY_ALIAS does not identify an entry in it."
-              exit 1
-            fi
-            if ! keytool -certreq -keystore "$APK_KEYSTORE_PATH" -storepass:env APK_KEYSTORE_PASSWORD -alias "$APK_KEY_ALIAS" -keypass:env APK_KEY_PASSWORD -file "$APK_KEYSTORE_PATH.csr" </dev/null >/dev/null 2>&1; then
-              echo "::error::[SIGNING_KEY_PASSWORD] The keystore and alias are valid, but the private key cannot be used with APK_KEY_PASSWORD. If you used one password, put that same value in both password secrets."
-              exit 1
-            fi
-            echo "Signing keystore, alias and private-key password verified."
-            artifact_name=ig-guard-signed-apk
-          else
-            artifact_name=ig-guard-unsigned-apk
-            echo "Signing secrets are not configured. This unsigned APK requires private signing before installation. See docs/signing.md." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$configured" = 0 ]; then
+            echo "Signing secrets are not configured. The unsigned APK of this run requires private signing before installation. See docs/signing.md." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          gradle assembleRelease --no-daemon
-          echo "artifact_name=$artifact_name" >> "$GITHUB_OUTPUT"
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/ig-guard-key.XXXXXX")"
+          trap 'rm -f "$keystore" "$keystore.csr"' EXIT
+          if ! printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$keystore"; then
+            echo "::error::[SIGNING_BASE64] APK_KEYSTORE_BASE64 is not valid Base64. Supply the encoded keystore contents, not a filename."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$keystore" -storepass:env APK_KEYSTORE_PASSWORD </dev/null >/dev/null 2>&1; then
+            echo "::error::[SIGNING_STORE] The decoded keystore cannot be opened with APK_KEYSTORE_PASSWORD. Verify that password on the exact local file and replace the Base64 secret from that file."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$keystore" -storepass:env APK_KEYSTORE_PASSWORD -alias "$APK_KEY_ALIAS" </dev/null >/dev/null 2>&1; then
+            echo "::error::[SIGNING_ALIAS] The keystore opened successfully, but APK_KEY_ALIAS does not identify an entry in it."
+            exit 1
+          fi
+          if ! keytool -certreq -keystore "$keystore" -storepass:env APK_KEYSTORE_PASSWORD -alias "$APK_KEY_ALIAS" -keypass:env APK_KEY_PASSWORD -file "$keystore.csr" </dev/null >/dev/null 2>&1; then
+            echo "::error::[SIGNING_KEY_PASSWORD] The keystore and alias are valid, but the private key cannot be used with APK_KEY_PASSWORD. If you used one password, put that same value in both password secrets."
+            exit 1
+          fi
+          echo "Signing keystore, alias and private-key password verified."
+          apks=(unsigned/*.apk)
+          if [ "${#apks[@]}" != 1 ] || [ ! -s "${apks[0]}" ]; then echo "::error::Expected exactly one unsigned APK to sign."; exit 1; fi
+          mkdir -p app/build/outputs/apk/release
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$keystore" --ks-key-alias "$APK_KEY_ALIAS" \
+            --ks-pass env:APK_KEYSTORE_PASSWORD --key-pass env:APK_KEY_PASSWORD --v3-signing-enabled false --v4-signing-enabled false \
+            --out app/build/outputs/apk/release/app-release.apk "${apks[0]}" < /dev/null
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Verify signed APK
         id: verify
-        if: steps.package_signed.outputs.artifact_name == 'ig-guard-signed-apk'
+        if: steps.sign.outputs.signed == 'true'
         run: |
           set -euo pipefail
           for apk in app/build/outputs/apk/release/*.apk; do
@@ -656,7 +722,7 @@ jobs:
             test "$certificate" = "0eb6f30787c2d6dc23136a28cfd7a08a7956e5fe0565ba142f6711be38ca3f0e"
             "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
             grep -q "name='app.family.igguard'" "$RUNNER_TEMP/apk-badging.txt"
-            grep -q "versionName='6.1'" "$RUNNER_TEMP/apk-badging.txt"
+            grep -qF "versionName='$VER_NAME'" "$RUNNER_TEMP/apk-badging.txt"
             code="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" "$RUNNER_TEMP/apk-badging.txt" | head -1)"
             test "$code" -gt 150
             unzip -p "$apk" assets/ig-guard-terms-of-service.md > "$RUNNER_TEMP/apk-terms.md"
@@ -668,10 +734,11 @@ jobs:
           done
           echo "signed_verified=true" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK Artifact
+      - name: Upload the signed APK
+        if: steps.verify.outputs.signed_verified == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ${{ steps.package_signed.outputs.artifact_name || steps.package_unsigned.outputs.artifact_name }}
+          name: ig-guard-signed-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           overwrite: true
@@ -742,8 +809,8 @@ jobs:
           retention-days: 1
 
   play-bundle:
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.protected == 'true' && startsWith(github.ref, 'refs/tags/') && needs.build.outputs.model_packaged == 'true' }}
+    needs: [plan, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.plan.outputs.protected == 'true' && startsWith(github.ref, 'refs/tags/') && needs.sign.outputs.model_packaged == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -762,10 +829,8 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
-        with:
-          gradle-version: '8.14.3'
+      - name: Install Gradle, checked against its pinned SHA-256
+        run: *install_gradle
 
       - name: Fetch the release APK that carries the checked model
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -792,7 +857,7 @@ jobs:
         run: |
           set -euo pipefail
           unset APK_KEYSTORE_PATH
-          gradle bundleRelease --no-daemon
+          gradle bundleRelease --no-daemon --dependency-verification strict
           bundle=app/build/outputs/bundle/release/app-release.aab
           unzip -l "$bundle" | grep -q "model_pack/assets/risk/${IG_GUARD_MODEL_PACK##*/}"
           if ! unzip -p "$bundle" base/manifest/AndroidManifest.xml | grep -a -q app.family.convoy.INTERNAL; then
@@ -803,7 +868,11 @@ jobs:
             echo "::error::The Play bundle must not declare the capture services."
             exit 1
           fi
-          echo "Unsigned Play-edition bundle. Sign it with the upload key before sending it to Google Play; see docs/play-listing.md." >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Unsigned Play-edition bundle. Compare its SHA-256, then sign it with the upload key before sending it to Google Play; see docs/play-listing.md."
+            echo
+            echo "SHA-256 of app-release.aab: \`$(sha256sum "$bundle" | cut -d' ' -f1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the unsigned Play bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -814,13 +883,10 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [plan, relay-test, app-test, relay-deploy, build]
-    # A tag whose build FAILED still publishes the documented notes-only release (docs/releases/4.7.md),
-    # so a failed build is accepted here, and so are failed app tests (they ran inside the build job before they
-    # got their own job). It does not publish when the relay tests or deploy failed (build is
-    # then skipped), when the run was cancelled, or for refs that are not release tags. A rejected
-    # environment approval also appears as a failed build; see docs/ci-secrets-hardening.md.
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && github.event.deleted != true && needs.plan.outputs.protected == 'true' && needs.relay-test.result == 'success' && (needs.relay-deploy.result == 'success' || needs.relay-deploy.result == 'skipped') && (needs.build.result == 'success' || needs.build.result == 'failure' || needs.app-test.result == 'failure') }}
+    needs: [plan, sign, play-bundle]
+    # A release carries the signed APK with the model and the Play bundle, or it is not published at all: this job starts only
+    # after both were built. The sign job itself waits for the tests, and a rejected approval fails it.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && github.event.deleted != true && needs.plan.outputs.protected == 'true' && needs.sign.result == 'success' && needs.sign.outputs.signed_verified == 'true' && needs.sign.outputs.model_packaged == 'true' && needs.play-bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -831,21 +897,21 @@ jobs:
           fetch-depth: 0
 
       # Only the verified signed APK WITH the model is ever downloaded here; the model-free artifact never reaches a release.
-      - name: Download verified signed APK with the model
-        id: download
-        if: needs.build.result == 'success' && needs.build.outputs.artifact_name == 'ig-guard-signed-apk' && needs.build.outputs.signed_verified == 'true' && needs.build.outputs.model_packaged == 'true'
-        continue-on-error: true
+      - name: Download the verified signed APK with the model
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ig-guard-release-apk
           path: release-artifacts
 
-      - name: Publish release or notes-only fallback
+      - name: Download the unsigned Play bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: convoy-play-bundle-unsigned
+          path: release-artifacts
+
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_RESULT: ${{ needs.build.result }}
-          ARTIFACT_NAME: ${{ needs.build.outputs.artifact_name }}
-          APK_VERIFIED: ${{ needs.build.outputs.signed_verified }}
-          MODEL_PACKAGED: ${{ needs.build.outputs.model_packaged }}
-          DOWNLOAD_RESULT: ${{ steps.download.outcome }}
+          APK_VERIFIED: ${{ needs.sign.outputs.signed_verified }}
+          MODEL_PACKAGED: ${{ needs.sign.outputs.model_packaged }}
         run: bash scripts/publish-release.sh

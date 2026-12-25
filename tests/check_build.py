@@ -1,4 +1,4 @@
-"""Exercise real keystore checks; only Gradle packaging is replaced locally."""
+"""Exercise real keystore checks; only apksigner is replaced locally."""
 from pathlib import Path
 import base64
 import json
@@ -56,35 +56,41 @@ class Packaging(unittest.TestCase):
         return dict(zip(SECRETS, (base64.b64encode(self.keys[same]).decode(), self.store_password,
                                   'test-only-alias', self.store_password if same else self.key_password)))
 
-    def package(self, values, ref='refs/heads/main'):
+    def package(self, values, ref='refs/heads/main', unsigned=('app-release-unsigned.apk',)):
         workflow = (REPO / '.github/workflows/build-apk.yml').read_text()
-        step = re.search(r'      - name: Compile (?:Signed )?APK\n(.*?)(?=\n      - name:|\Z)', workflow, re.S).group(1)
+        step = re.search(r'      - name: Sign the APK\n(.*?)(?=\n      - name:|\Z)', workflow, re.S).group(1)
         script = '\n'.join(line[10:] for line in step.split('        run: |\n', 1)[1].splitlines())
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            runner = root / 'gradle'
-            runner.write_text('''#!/usr/bin/env python3
+            tools = root / 'sdk/build-tools/36.0.0'
+            tools.mkdir(parents=True)
+            (tools / 'apksigner').write_text('''#!/usr/bin/env python3
 from pathlib import Path
-import json, os
-key = os.environ.get('APK_KEYSTORE_PATH')
-if key:
-    assert Path(key).stat().st_size > 0
-Path('observed.json').write_text(json.dumps({'key': key}))
+import json, os, sys
+args = sys.argv[1:]
+assert Path(args[args.index('--ks') + 1]).stat().st_size > 0
+passwords = [os.environ[args[args.index(flag) + 1].removeprefix('env:')] for flag in ('--ks-pass', '--key-pass')]
+Path('observed.json').write_text(json.dumps({'args': args, 'passwords': passwords}))
+Path(args[args.index('--out') + 1]).write_bytes(b'signed')
 ''')
-            runner.chmod(0o700)
+            (tools / 'apksigner').chmod(0o700)
+            (root / 'unsigned').mkdir()
+            for name in unsigned:
+                (root / 'unsigned' / name).write_bytes(b'unsigned')
             env = os.environ.copy()
-            for key in (*SECRETS, 'APK_KEYSTORE_PATH'):
+            for key in SECRETS:
                 env.pop(key, None)
             env.update({key: '' for key in SECRETS})
             env['GITHUB_REF'] = ref
             env.update(values)
-            env.update(PATH=temp+os.pathsep+env['PATH'], RUNNER_TEMP=temp,
+            env.update(ANDROID_HOME=(root/'sdk').as_posix(), RUNNER_TEMP=temp,
                        GITHUB_OUTPUT=str(root/'output'), GITHUB_STEP_SUMMARY=str(root/'summary'))
             result = subprocess.run(['bash', '-c', script], cwd=root, env=env, capture_output=True, text=True)
             self.last_log = result.stdout + result.stderr
             for key in ('APK_KEYSTORE_BASE64', 'APK_KEYSTORE_PASSWORD', 'APK_KEY_PASSWORD'):
                 if values.get(key): self.assertNotIn(values[key], self.last_log)
             observed = json.loads((root/'observed.json').read_text()) if (root/'observed.json').exists() else None
+            self.assertEqual(observed is not None, (root/'app/build/outputs/apk/release/app-release.apk').exists())
             output = (root/'output').read_text() if (root/'output').exists() else ''
             return result.returncode, output, observed, not list(root.glob('ig-guard-key.*'))
 
@@ -92,21 +98,29 @@ Path('observed.json').write_text(json.dumps({'key': key}))
         values = self.credentials(); values[field] = value
         code, _, observed, removed = self.package(values)
         self.assertNotEqual(0, code)
-        self.assertIsNone(observed, 'Invalid credentials must fail before Gradle starts')
+        self.assertIsNone(observed, 'Invalid credentials must fail before anything is signed')
         self.assertIn(message, self.last_log)
         self.assertTrue(removed)
 
-    def test_missing_secrets_produce_explicit_unsigned_artifact(self):
+    def test_missing_secrets_on_main_sign_nothing_and_say_so(self):
         code, output, observed, _ = self.package({})
         self.assertEqual(0, code)
-        self.assertIn('artifact_name=ig-guard-unsigned-apk', output)
-        self.assertIsNone(observed['key'])
+        self.assertNotIn('signed=true', output)
+        self.assertIsNone(observed)
 
-    def test_missing_secrets_on_a_release_tag_fail_before_gradle(self):
+    def test_missing_secrets_on_a_release_tag_fail(self):
         code, output, observed, _ = self.package({}, ref='refs/tags/6.0.3')
         self.assertNotEqual(0, code)
         self.assertIsNone(observed)
-        self.assertNotIn('artifact_name=', output)
+        self.assertNotIn('signed=true', output)
+
+    def test_exactly_one_unsigned_apk_is_signed(self):
+        for unsigned in ((), ('a.apk', 'b.apk')):
+            code, output, observed, removed = self.package(self.credentials(), unsigned=unsigned)
+            self.assertNotEqual(0, code)
+            self.assertIsNone(observed)
+            self.assertNotIn('signed=true', output)
+            self.assertTrue(removed)
 
     def test_partial_secrets_fail_before_packaging(self):
         code, _, observed, _ = self.package({'APK_KEY_ALIAS': 'test-only-alias'})
@@ -115,15 +129,17 @@ Path('observed.json').write_text(json.dumps({'key': key}))
 
     def test_distinct_passwords_use_temporary_key_and_remove_it(self):
         code, output, observed, removed = self.package(self.credentials())
-        self.assertEqual(0, code)
-        self.assertIn('artifact_name=ig-guard-signed-apk', output)
-        self.assertIsNotNone(observed['key'])
+        self.assertEqual(0, code, self.last_log)
+        self.assertIn('signed=true', output)
+        self.assertEqual([self.store_password, self.key_password], observed['passwords'])
+        self.assertFalse([a for a in observed['args'] if self.store_password in a or self.key_password in a], 'passwords travel only in the environment')
+        self.assertEqual('unsigned/app-release-unsigned.apk', observed['args'][-1])
         self.assertTrue(removed)
 
     def test_one_password_is_supported_for_both_fields(self):
         code, output, _, removed = self.package(self.credentials(same=True))
         self.assertEqual(0, code)
-        self.assertIn('artifact_name=ig-guard-signed-apk', output)
+        self.assertIn('signed=true', output)
         self.assertTrue(removed)
 
     def test_wrong_store_password_is_identified(self):
