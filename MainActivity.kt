@@ -215,6 +215,12 @@ object GuardEngine {
         return manager.areNotificationsEnabled() && manager.getNotificationChannel("child_disclosure")?.importance != NotificationManager.IMPORTANCE_NONE
     }
     fun capturePausedByNotice(ctx: Context): Boolean = collectionAllowed(ctx) && !monitoringNoticeAllowed(ctx)
+    /** Parent: alerts are stored but do not pop up. The channel does not exist before the service first ran; that blocks nothing. */
+    fun parentAlertsBlocked(ctx: Context): Boolean {
+        val manager = ctx.getSystemService(NotificationManager::class.java) ?: return true
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return true
+        return !manager.areNotificationsEnabled() || manager.getNotificationChannel("ig_guard_alerts")?.importance == NotificationManager.IMPORTANCE_NONE
+    }
     fun transferAllowed(ctx: Context): Boolean = AppConsent.hasAccepted(ctx) && (getRole(ctx) != "child" || collectionAllowed(ctx))
     /** Child: set while a stop is carried out: only the notice about the stop may still leave, and nothing new is captured. */
     @Volatile private var stopping: OutboxHold? = null
@@ -302,10 +308,14 @@ object GuardEngine {
     @Volatile var cpLastNotifTime: String = "Never"
     @Volatile var cpAccConnected: Boolean = false
     @Volatile var cpLastAccTime: String = "Never"
-    @Volatile var cpLastCaptureStatus: String = "尚未讀取 Instagram 對話畫面"
-    @Volatile var cpLastHttpStatus: String = "已就緒，連線已加密"
-    @Volatile var cpLastPollStatus: String = "尚未同步"
-    @Volatile var cpParentStreamState: String = "閒置"
+    @Volatile var cpLastCaptureStatus: String = ""
+        get() = field.ifEmpty { L("尚未讀取 Instagram 對話畫面", "No Instagram chat screen has been read yet") }
+    @Volatile var cpLastHttpStatus: String = ""
+        get() = field.ifEmpty { L("已就緒，連線已加密", "Ready, the connection is encrypted") }
+    @Volatile var cpLastPollStatus: String = ""
+        get() = field.ifEmpty { L("尚未同步", "Not synced yet") }
+    @Volatile var cpParentStreamState: String = ""
+        get() = field.ifEmpty { L("閒置", "Idle") }
     /** Child: the relay answered 401 to this phone's own key proof (another key is registered for the room). Nothing is wiped. */
     @Volatile var cpChildKeyRefused: Boolean = false
 
@@ -341,7 +351,13 @@ object GuardEngine {
     private const val HELD_FAMILIES = "held_families_json"
     /** Parent: the last pairing did not complete and the previous child phone was kept (overview note until "Got it" or the next Accept). */
     private const val PAIRING_RESTORED = "child_pairing_restored"
-    private val parentChildKeys = listOf(PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
+    /** Parent: "play" or "full", as the paired child phone reports in its signed records; empty while unknown (6.1 and older do not say). */
+    private const val CHILD_EDITION = "child_edition"
+    fun childEdition(ctx: Context): String = prefs(ctx).getString(CHILD_EDITION, "") ?: ""
+    private fun ownEdition() = if (captureServicesAvailable) "full" else "play"
+    /** Parent: two-way and automatic capture need the GitHub edition on both phones. */
+    fun captureOffered(ctx: Context): Boolean = captureServicesAvailable && childEdition(ctx) != "play"
+    private val parentChildKeys = listOf(CHILD_EDITION, PINNED_CHILD_KEY, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED) + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -484,13 +500,11 @@ object GuardEngine {
         }
     } catch (_: Exception) { null }
 
-    // ================= 2. RANDOM 30-95 MIN HEARTBEAT RELAY & WATCHDOG =================
-    private const val LONGEST_HEARTBEAT_DELAY_MS = 95 * 60_000L
+    // ================= 2. RANDOM 30-65 MIN HEARTBEAT RELAY & WATCHDOG =================
+    // The parent warns after 100 min of silence. Android may run the 15-minute job, and the loop of a sleeping phone, up to about 30 min late.
+    private const val LONGEST_HEARTBEAT_DELAY_MS = 65 * 60_000L
     fun scheduleNextRandomHeartbeat(ctx: Context): Long {
-        // The parent warns after 100 min of silence. Without a connected notification listener (its 1-minute loop) only the 15-minute job
-        // sends, and Android may run it up to about 30 min apart: 65 + 30 stays inside 100, where 95 + 30 raised a false "child offline" alert (bug-review B-5).
-        val onlyTheJobSends = !(isNotificationListenerEnabledStatic(ctx) && cpNotifConnected)
-        val randomDelayMs = Random.Default.nextLong(30 * 60_000L, (if (onlyTheJobSends) 65 * 60_000L else LONGEST_HEARTBEAT_DELAY_MS) + 1L)
+        val randomDelayMs = Random.Default.nextLong(30 * 60_000L, LONGEST_HEARTBEAT_DELAY_MS + 1L)
         val nextAt = System.currentTimeMillis() + randomDelayMs
         prefs(ctx).edit()
             .putLong("next_heartbeat_at_ms", nextAt)
@@ -546,7 +560,7 @@ object GuardEngine {
         // A QR-paired child reports, inside the signed heartbeat, how its records wait for a parent receipt (DeliveryHealth).
         // A 5.2-paired child sends the 5.2 heartbeat unchanged.
         val eventId = UUID.randomUUID().toString()
-        val health = if (childQrPaired(ctx)) deliveryHealthFields(ctx, eventId, now) else null
+        val health = if (childQrPaired(ctx)) deliveryHealthFields(ctx, eventId, now).put("edition", ownEdition()) else null
         sendAlertFromChild(
             ctx,
             reason = reason,
@@ -581,7 +595,9 @@ object GuardEngine {
         if (queuedAt > expiredAt) check(prefs(ctx).edit().remove(DeliveryHealth.EXPIRED_AT_MS).commit())
     }
 
-    private const val HEARTBEAT_SENDER = "子女手機定時回報"
+    // The senders and texts of these records are fixed: every version writes them so, and the parent phone shows them in its own language (AlertText).
+    internal const val HEARTBEAT_SENDER = "子女手機定時回報"
+    internal const val OFFLINE_SENDER = "子女手機離線/解除安裝警告"
     private const val CHILD_REPORT_TEXT = "parent_child_report_text"
     private const val CHILD_REPORT_MS = "parent_child_report_ms"
     /** [report]: the child's own status report. Only that carries the pause marks, kept with its own time: a test or pairing record dated a moment later must not hide them. */
@@ -610,7 +626,7 @@ object GuardEngine {
 
     fun getLastChildHeartbeatInfo(ctx: Context): String {
         val txt = prefs(ctx).getString("parent_last_child_hb_text", null)
-        return txt?.removeSuffix(CAPTURE_HELD_MARK)?.removeSuffix(NOTICE_OFF_MARK)?.removeSuffix(NOTICE_OFF_UPLOAD_MARK) ?: L("等待子女手機首次回報（每 30–95 分鐘自動回報一次，時間隨機）", "Waiting for the child phone to report for the first time (it reports automatically every 30–95 minutes, at random times)")
+        return txt?.removeSuffix(CAPTURE_HELD_MARK)?.removeSuffix(NOTICE_OFF_MARK)?.removeSuffix(NOTICE_OFF_UPLOAD_MARK)?.let(AlertText::status) ?: L("等待子女手機首次回報（每 30–65 分鐘自動回報一次，時間隨機）", "Waiting for the child phone to report for the first time (it reports automatically every 30–65 minutes, at random times)")
     }
 
     /** The child's latest status report; before this version it was kept only in the last-contact text. */
@@ -1016,7 +1032,7 @@ object GuardEngine {
             ?.let{editor.putString(RETIRED_PASSWORD_VERIFIER,it)}
         for(key in listOf("parent_signing_private","pending_rotation_json","evidence_transition_json","control_state_json","last_control_ts_ms",
             "capture_policy_id","capture_local_ack_id","capture_child_ack_id","capture_sequence","parent_master_password","parent_share_verifier",
-            "parent_password_verifier","parent_command_public_key","trusted_csv","flagged_offenders_csv","child_self_handle","child_self_handle_ts_ms","sent_setup_ok",
+            "parent_password_verifier","parent_command_public_key","trusted_csv","flagged_offenders_csv","child_self_handle","child_self_handle_ts_ms",KNOWN_OWN_HANDLES,"sent_setup_ok",
             "parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,"parent_hb_missing_alerted","weekly_stats_json","parent_alerts_json",
             "synced_15m_code","synced_15m_exp","unlock_until_ms","synced_15m_rt","synced_15m_start_rt","synced_15m_boot",
             "unlock_until_rt","unlock_start_rt","unlock_boot","pw_lockout_rt","pw_lockout_start_rt","pw_lockout_boot")+parentChildKeys)editor.remove(key)
@@ -1145,7 +1161,7 @@ object GuardEngine {
         keepReleasedCommandIds(ctx, editor)
         for (key in listOf("family_uuid_token", "parent_command_public_key", "parent_password_verifier", "control_state_json", "last_control_ts_ms",
             "pending_rotation_json", "capture_policy_id", "capture_local_ack_id", "capture_child_ack_id", "capture_sequence",
-            "trusted_csv", "flagged_offenders_csv", "child_self_handle", "child_self_handle_ts_ms", "sent_setup_ok", "next_heartbeat_at_ms",
+            "trusted_csv", "flagged_offenders_csv", "child_self_handle", "child_self_handle_ts_ms", KNOWN_OWN_HANDLES, "sent_setup_ok", "next_heartbeat_at_ms",
             "synced_15m_code", "synced_15m_exp", "synced_15m_rt", "synced_15m_start_rt", "synced_15m_boot", CHILD_QR_PAIRED)) editor.remove(key)
         check(editor.commit())
         forgetChildKey(ctx)
@@ -1353,7 +1369,7 @@ object GuardEngine {
                         "pw_lockout_rt", "pw_lockout_start_rt", "pw_lockout_boot",
                         "capture_policy_id","capture_local_ack_id","capture_child_ack_id","capture_sequence",
                         "parent_master_password", "parent_share_verifier", "parent_password_verifier", "parent_command_public_key", "trusted_csv", "flagged_offenders_csv",
-                        "child_self_handle", "child_self_handle_ts_ms", "pw_failed_count", "pw_lockout_until_ms", "sent_setup_ok", "next_heartbeat_at_ms", "checkpoint_logs") + parentChildKeys) editor.remove(key)
+                        "child_self_handle", "child_self_handle_ts_ms", KNOWN_OWN_HANDLES, "pw_failed_count", "pw_lockout_until_ms", "sent_setup_ok", "next_heartbeat_at_ms", "checkpoint_logs") + parentChildKeys) editor.remove(key)
                     // A new family never keeps the previous family's child key; a QR pairing stores its own after this.
                     forgetChildKey(ctx)
                     editor.remove(CHILD_QR_PAIRED)
@@ -1580,7 +1596,7 @@ object GuardEngine {
     }
 
     /** What this parent knows about its pinned child: kept with a held family so that it can become the paired one again. */
-    private val heldChildKeys = listOf(PINNED_CHILD_KEY, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
+    private val heldChildKeys = listOf(CHILD_EDITION, PINNED_CHILD_KEY, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
         "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json") + DeliveryHealth.PARENT_KEYS
 
     /** Parent, after a verified record of the paired child: every held child phone gets its signed reset in its own room, signed only
@@ -1653,7 +1669,7 @@ object GuardEngine {
         } catch (_: Exception) { false }
         if (!ok) { try { FamilySecurity.deleteChildSigningKey(ctx, result.childKeyAlias) } catch (_: Exception) {}; return false }
         cpChildKeyRefused = false
-        sendAlertFromChild(ctx, "pairing_verified", Build.MODEL ?: "Child_Phone", "子女手機已用 QR 碼完成配對。", bypassDedupe = true)
+        sendAlertFromChild(ctx, "pairing_verified", Build.MODEL ?: "Child_Phone", "子女手機已用 QR 碼完成配對。", bypassDedupe = true, extra = JSONObject().put("edition", ownEdition()))
         return true
     }
 
@@ -1814,16 +1830,20 @@ object GuardEngine {
         return setChildSelfHandle(ctx, handle, minOf(recordTimeMs, System.currentTimeMillis()))
     }
 
+    private const val KNOWN_OWN_HANDLES = "child_known_own_handles"
     // Issue #1 Fix: Child phone automatically detects its own IG handle and syncs it to Parent phone!
     fun updateAutoDetectedChildHandle(ctx: Context, candidateHandle: String) {
         val clean = candidateHandle.trim().lowercase(Locale.US).removePrefix("@")
         if (clean.isEmpty() || clean in RESERVED_UI_HEADERS || !VALID_IG_HANDLE_REGEX.matches(clean)) return
         val existing = getChildSelfHandle(ctx)
         if (clean == existing) return
+        // The first name found is no change, and an account that was already reported is no news. Any other name is.
+        val known = ((prefs(ctx).getString(KNOWN_OWN_HANDLES, "") ?: "").split(",") + existing).filter { it.isNotEmpty() }
+        prefs(ctx).edit().putString(KNOWN_OWN_HANDLES, (known - clean + clean).distinct().takeLast(20).joinToString(",")).apply()
         setChildSelfHandle(ctx, clean)
         addCheckpointLog(ctx, "CP1-ID", L("已自動識別子女 IG 帳號", "Found the child's Instagram account automatically"))
         if (isChildMode(ctx)) {
-            sendAlertFromChild(ctx, "tamper_attempt", "Account Guard", "子女手機記錄的 Instagram 帳號已變更。", bypassDedupe = true)
+            if (existing.isNotEmpty() && clean !in known) sendAlertFromChild(ctx, "tamper_attempt", "Account Guard", "子女手機記錄的 Instagram 帳號已變更。", bypassDedupe = true)
             val token = getOrCreateFamilyToken(ctx)
             val topic = getChannelTopicForToken(token)
             val plain = JSONObject().apply {
@@ -2117,7 +2137,7 @@ object GuardEngine {
         val now = System.currentTimeMillis()
         val payload = JSONObject().put("type", "scores_mode_policy").put("policy_id", id).put("enabled", enabled).put("ts_ms", now)
         if (method != ScoresMethod.CAPTURE) payload.put("method", method)
-        payload.put("accepts_tags", true)
+        payload.put("accepts_tags", true).put("accepts_screen_only", true)
         if (postControlChecked(ctx, topic, token, payload) == null) return false
         return RiskLocal.saveParentPolicy(ctx, id, enabled, now, method)
     }
@@ -2178,6 +2198,8 @@ object GuardEngine {
             val commandId=payload.optString("command_id").ifEmpty{UUID.randomUUID().toString()}
             require(UUID.fromString(commandId).toString()==commandId)
             payload.put("scope",topic).put("command_id",commandId)
+            // This edition takes no message text in: the child phone then sends its alerts without it (an older one ignores the field).
+            if(parentCommand && !captureServicesAvailable)payload.put("text_free",true)
             val envelope=if(parentCommand)FamilySecurity.signCommand(payload,parentIdentity(ctx).privateKey) else payload
             val eventId="control:$commandId"
             // A QR-paired child's scores report waits for the parent's receipt (DeliveryHealth counts it; RiskReporter.confirmed).
@@ -2280,7 +2302,7 @@ object GuardEngine {
      */
     private fun markChildRemotelyReset(ctx:Context) {
         val editor=prefs(ctx).edit().putBoolean(CHILD_REMOTE_RESET,true)
-        for(key in listOf(PINNED_CHILD_KEY,PAIRING_PENDING_MS,CHILD_RECORD_STATE,REMOTE_RESET_EVENT,"parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,"parent_hb_missing_alerted")+DeliveryHealth.PARENT_KEYS)editor.remove(key)
+        for(key in listOf(CHILD_EDITION,PINNED_CHILD_KEY,PAIRING_PENDING_MS,CHILD_RECORD_STATE,REMOTE_RESET_EVENT,"parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,"parent_hb_missing_alerted")+DeliveryHealth.PARENT_KEYS)editor.remove(key)
         check(editor.commit())
         addCheckpointLog(ctx,"CP3-RESET",L("子女手機已遠端重設；已停止信任其金鑰，須用 QR 碼重新配對", "The child phone was reset remotely; its key is no longer trusted, so pair again with a QR code"))
     }
@@ -2488,6 +2510,7 @@ object GuardEngine {
             for (key in relayedIds.keys().asSequence().toList()) if (relayedIds.optLong(key) < System.currentTimeMillis() - FamilySecurity.RELAYED_COMMAND_LIFETIME_MS) relayedIds.remove(key)
             (if (msgType in FamilySecurity.relayedCommandTypes) relayedIds else ids).put(id, msgTs); state.put(msgType, msgTs)
             committedControlState=state.toString()
+            if (role == "child" && inner.optBoolean("text_free") && !RiskLocal.parentTextFree(ctx)) RiskLocal.setParentTextFree(ctx)
         }
 
         when (msgType) {
@@ -2503,7 +2526,7 @@ object GuardEngine {
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
-            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE),inner.optBoolean("accepts_tags",false))
+            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE),inner.optBoolean("accepts_tags",false),inner.optBoolean("accepts_screen_only",false))
             // Content-free: no field of it is read. Shown or ignored on the child's side; consumed either way.
             "import_request" -> if(role=="child")RiskLocal.receiveImportRequest(ctx)
             "scores_mode_report" -> if(role=="parent") {
@@ -2582,12 +2605,14 @@ object GuardEngine {
             "alert", "captured_message" -> {
                 if (role == "parent") {
                     if(msgType=="captured_message") {
-                        if(!ConversationCapture.valid(inner) || pendingCapturePolicy(ctx).isEmpty() || inner.optString("policy_id")!=pendingCapturePolicy(ctx)) {
+                        if(!captureServicesAvailable || !ConversationCapture.valid(inner) || pendingCapturePolicy(ctx).isEmpty() || inner.optString("policy_id")!=pendingCapturePolicy(ctx)) {
                             if (decoded.optString("type") == "alert_fragment") FamilyEvidence(ctx).use { it.discardFragments(getChannelTopicForToken(token), decoded.optString("event_id")) }
                             return RelayConsumption.REJECTED
                         }
                         prefs(ctx).edit().putString("capture_child_ack_id",inner.getString("policy_id")).apply()
                     }
+                    // The Google Play edition takes no message text in, also not from a child phone that does not know yet that it need not send any.
+                    if(!captureServicesAvailable && RiskLocal.aboutAContact(inner.optString("reason")) && inner.optString("text").isNotEmpty())inner.put("text","").put("content_free",true)
                     val inserted = recordParentAlert(ctx, inner, "relay:$msgId")
                     sendDeliveryReceipt(ctx,inner.optString("event_id"),inner.optBoolean("receipt_requested"))
                     if (!inserted) return RelayConsumption.CONSUMED
@@ -2601,6 +2626,8 @@ object GuardEngine {
                         recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs, report = inner.optString("sender") == HEARTBEAT_SENDER)
                     }
                     // Records-not-delivered warning: only from a VERIFIED heartbeat (never Legacy), whose fields are inside the signed text.
+                    val edition = inner.optString("edition")
+                    if (verified != null && edition in setOf("play", "full") && edition != childEdition(ctx)) prefs(ctx).edit().putString(CHILD_EDITION, edition).apply()
                     if (verified != null && reason in setOf("heartbeat_ok", "tamper_attempt")) noteDeliveryHealth(ctx, inner, onNewAlertForParent, deliveryClock())
                     val pending = try { JSONObject(prefs(ctx).getString("pending_rotation_json", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
                     if (token == pending.optString("new_token")) prefs(ctx).edit().remove("pending_rotation_json").apply()
@@ -2972,7 +2999,8 @@ class IgNotificationListener : NotificationListenerService() {
                     sender = resolvedSender,
                     text = if (ownName) "" else resolvedMessage,
                     fromNotification = true,
-                    expectedSession = observationSession
+                    expectedSession = observationSession,
+                    extra = JSONObject().apply { if (ownName) put("same_name", true); if (bundle == null) put("plain_notification", true) }
                 )
             }
             if (!done) GuardEngine.forgetNotificationMessage(tsSig)
@@ -3013,7 +3041,8 @@ class IgNotificationListener : NotificationListenerService() {
             if(author.isEmpty() || !(conversation.isBlank() || own(author) && !GuardEngine.outgoingCaptureAllowed(this)) || !GuardEngine.keywordMatch(text) ||
                 !GuardEngine.mayReadMessage(this,stamp,index==bundles!!.lastIndex,sbn.postTime))continue
             GuardEngine.reportOnce(this,"$author|${if(stamp>0)stamp else sbn.postTime}|$text",Long.MAX_VALUE) {
-                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",author,if(own(author))"" else text,fromNotification=true,expectedSession=observationSession)
+                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",author,if(own(author))"" else text,fromNotification=true,expectedSession=observationSession,
+                    extra=if(own(author))JSONObject().put("same_name",true) else null)
             }
         }
         if(conversation.isBlank())return
@@ -3036,7 +3065,7 @@ class IgNotificationListener : NotificationListenerService() {
             val text=(extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
             val direction=if(title.isNotBlank() && !title.equals("Instagram",true) && !own(title))"incoming" else "unknown"
             if(text.isNotBlank() && !GuardEngine.NON_MESSAGE_UI_PATTERN.matches(text.trim()) && !GuardEngine.isNotificationSummary(text))observed.add(CapturedText(conversation,text,direction,if(direction=="incoming")title else "",account,
-                "notification",0,JSONArray().put(sbn.key).put(sbn.postTime).put(text).toString(),true,conversationKind))
+                "notification",0,JSONArray().put(sbn.key).put(sbn.postTime).put(text).toString(),true,conversationKind,plainNotification=true))
         }
         observed.chunked(128).forEach{GuardEngine.captureMessages(this,it,expectedSession=observationSession)}
     }
@@ -3099,7 +3128,7 @@ class IgAccessibilityService : AccessibilityService() {
         if (!AppConsent.hasAccepted(this)) return
         GuardEngine.cpAccConnected = true
         GuardEngine.refreshMonitoringDisclosure(this)
-        GuardEngine.scheduleNextRandomHeartbeat(this)
+        GuardEngine.checkAndSendChildHeartbeatIfDue(this)   // keeps the time already drawn
         GuardEngine.addCheckpointLog(this, "CP1-ACC", L("Instagram 畫面保護已連接", "Instagram screen protection connected"))
     }
 
@@ -3410,7 +3439,7 @@ class ParentAlertService : Service() {
                 val missingAlert = JSONObject().apply {
                     put("reason", "tamper_attempt")
                     put("ts_ms", System.currentTimeMillis())
-                    put("sender", "子女手機離線/解除安裝警告")
+                    put("sender", GuardEngine.OFFLINE_SENDER)
                     put("text", "已超過 100 分鐘未收到子女手機的定時心跳回報！子女可能已熄機、斷網或解除安裝 Convoy。")
                     put("time", GuardEngine.nowDateTimeStr())
                 }
@@ -3424,6 +3453,13 @@ class ParentAlertService : Service() {
             }
             return true
         }
+        private const val MOST_SHOWN = 30
+        /** The parent is reading this part of the list ("message" or "device"). What came in the last seconds stays, so its sound is not cut off. */
+        internal fun Context.clearShownAlerts(list: String) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            nm.activeNotifications.filter { it.tag?.startsWith(GuardEngine.getChannelTopic(this) + ":") == true && it.notification.extras.getString("ig_list") == list && System.currentTimeMillis() - it.postTime > 10_000L }
+                .forEach { nm.cancel(it.tag, it.id) }
+        }
         internal fun Context.fireNativeParentNotification(alert: JSONObject) {
             if(!ConversationCapture.actionable(alert) && alert.optString("reason")!="test_alert")return
             val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -3431,10 +3467,18 @@ class ParentAlertService : Service() {
             val scope = GuardEngine.getChannelTopic(this)
             val eventId = alert.optString("_id").ifEmpty { alert.optString("event_id") }
             val conversation=alert.optString("conversation_key")
-            val tag=if(reason=="scores_threshold")"$scope:scores" else if(alert.optString("type")=="captured_message" && conversation.isNotEmpty())"$scope:conversation:$conversation" else "$scope:$eventId"
-            val previous=nm.activeNotifications.firstOrNull{it.tag==tag}?.notification
+            val captured=alert.optString("type")=="captured_message"
+            val tag=if(reason=="scores_threshold")"$scope:scores" else if(captured && conversation.isNotEmpty())"$scope:conversation:$conversation"
+                else "$scope:"+AlertFrames.digest("$reason|${alert.optString("sender").trim().lowercase(Locale.ROOT)}".toByteArray())
+            val shown=nm.activeNotifications.filter{it.tag?.startsWith("$scope:")==true}
+            val previous=shown.firstOrNull{it.tag==tag}?.notification
             val priority=ConversationCapture.priority(alert)
-            val elevate=previous==null || priority>previous.extras.getInt("ig_review_priority",0)
+            // An update is silent only where the repeat says nothing new: the scores, an ordinary follow-up, a check-in that reports the same state again.
+            val quiet=reason=="scores_threshold" || captured && reason!="sexual_or_grooming_content" || reason=="tamper_attempt" && alert.optString("sender").endsWith(GuardEngine.HEARTBEAT_SENDER)
+            val elevate=previous==null || !quiet || priority>previous.extras.getInt("ig_review_priority",0)
+            val count=(previous?.extras?.getInt("ig_count",1) ?: 0)+1
+            // Android shows only a limited number for one app (50 on current versions) and drops later ones: the oldest of the least urgent make room.
+            if(previous==null)shown.sortedWith(compareBy({it.notification.extras.getInt("ig_review_priority",0)},{it.postTime})).take((shown.size-MOST_SHOWN+1).coerceAtLeast(0)).forEach{nm.cancel(it.tag,it.id)}
             val open = if (reason == "scores_threshold") ScoresLink.intent(this, scope)
                 else Intent(this, MainActivity::class.java).setAction("app.family.igguard.OPEN_EVIDENCE")
                     .setData(Uri.Builder().scheme("igguard").authority("evidence").appendPath(scope).appendPath(eventId).build())
@@ -3444,14 +3488,17 @@ class ParentAlertService : Service() {
                 "sexual_or_grooming_content" -> L("偵測到需留意的關鍵字。開啟查看記錄及尋求協助建議。", "A keyword that needs attention matched. Open to see the record and get help advice.")
                 "scores_threshold" -> L("有對話的風險分數已達 50 或以上。開啟 App 查看分數。", "A conversation's risk score reached 50 or more. Open the app to see the score.")
                 else -> L("有新的家庭提醒，請開啟 App 查看。", "There is a new family alert. Open the app to see it.")
-            }
+            } + if(count>1)L("（共 $count 則）", " ($count alerts)") else ""
             val publicNotice = Notification.Builder(this, "ig_guard_alerts")
                 .setContentTitle(L("Convoy · 家庭提醒", "Convoy · Family alert")).setContentText(L("解鎖後開啟 App 查看。", "Unlock your phone, then open the app to see it."))
                 .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).build()
             val notif = Notification.Builder(this, "ig_guard_alerts")
                 .setContentTitle(if(reason == "sexual_or_grooming_content") L("Convoy · 有一則需要留意的對話", "Convoy · A conversation needs your attention") else L("Convoy · 家庭提醒", "Convoy · Family alert"))
                 .setContentText(generic).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicNotice)
-                .setOnlyAlertOnce(!elevate).addExtras(Bundle().apply{putInt("ig_review_priority",maxOf(priority,previous?.extras?.getInt("ig_review_priority",0)?:0))})
+                .setOnlyAlertOnce(!elevate).addExtras(Bundle().apply{
+                    putInt("ig_review_priority",maxOf(priority,previous?.extras?.getInt("ig_review_priority",0)?:0));putInt("ig_count",count)
+                    putString("ig_list",if(reason=="scores_threshold")"scores" else if(captured || reason in setOf("stranger_message","sexual_or_grooming_content"))"message" else "device")
+                })
                 .setSmallIcon(GuardEngine.notificationIcon(this)).setColor(GuardEngine.NOTIFICATION_COLOR).setContentIntent(openIntent).setAutoCancel(true).build()
             nm.notify(tag, 100, notif)
         }
@@ -4481,17 +4528,16 @@ class MainActivity : Activity() {
         if (!connected && trust == GuardEngine.ChildTrust.NO_CHILD) card.addView(textAction(L("加入子女 · Add a child", "Add a child")) { startParentPairing() })
         rootContainer.addView(card)
         renderChildTrust(trust, t)
-        if (!GuardEngine.captureServicesAvailable && (trust == GuardEngine.ChildTrust.VERIFIED || trust == GuardEngine.ChildTrust.NOT_VERIFIED) && GuardEngine.scoresModePolicy(this)?.enabled != true)
+        val policy = GuardEngine.scoresModePolicy(this); val childIsPlay = GuardEngine.childEdition(this) == "play"
+        if ((!GuardEngine.captureServicesAvailable || childIsPlay) && (trust == GuardEngine.ChildTrust.VERIFIED || trust == GuardEngine.ChildTrust.NOT_VERIFIED) && (policy?.enabled != true || childIsPlay && policy.method != ScoresMethod.UPLOAD))
             rootContainer.addView(noticeCard(t, cardTag = "play_edition_card").apply {
-                addView(label(ScoresUi.PLAY_EDITION, 14f, t.textPrimary, bottomPad = 4))
-                addView(textAction(ScoresUi.PLAY_EDITION_TURN_ON) {
+                addView(label(if (GuardEngine.captureServicesAvailable) ScoresUi.CHILD_HAS_PLAY else if (GuardEngine.childEdition(this@MainActivity) == "full") ScoresUi.CHILD_HAS_GITHUB else ScoresUi.PLAY_EDITION, 14f, t.textPrimary, bottomPad = 4))
+                if (policy?.enabled == true) addView(textAction(ScoresUi.METHOD_CHANGE) { showScoresMethodChange(t, policy.method) }) else addView(textAction(ScoresUi.PLAY_EDITION_TURN_ON) {
                     val state = try { FamilyEvidence(this@MainActivity).use { it.scoresModeState(GuardEngine.getChannelTopic(this@MainActivity)) } } catch (_: Exception) { null }
                     if (ScoresUi.canEnable(state)) showScoresOnPage(t) else navigateTo("family")
                 }.apply { tag = "play_edition_turn_on" })
             })
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-            rootContainer.addView(textAction(L("尚未授權系統通知 · 點按以允許", "System notifications are not allowed yet · tap to allow")) { requestAppNotifications() })
-        }
+        if (GuardEngine.parentAlertsBlocked(this)) rootContainer.addView(textAction(L("警報通知已關閉，新提醒不會彈出 · 點按以開啟", "Alert notifications are off, so new alerts do not pop up · tap to turn them on")) { requestAppNotifications() }.apply { tag = "parent_alerts_blocked" })
         rootContainer.addView(scoresOverviewRow(t))
         renderWeeklyCharts(t)
         GuardEngine.prepareParentArchive(this)
@@ -4593,6 +4639,8 @@ class MainActivity : Activity() {
                     GuardEngine.syncTrustedFromParent(this); renderUi()
                 }.show()
         })
+        rootContainer.addView(label(L("Convoy 只會比對 Instagram 顯示的名稱，不能核實對方身份：其他人可能使用相同的名稱，而好友顯示為另一個名稱時，須按顯示的名稱輸入。關鍵字提醒對名單內的好友同樣有效。",
+            "Convoy only compares the name that Instagram shows and cannot check who the person is: someone else could use the same name, and a friend who appears under another name must be entered as shown. Keyword alerts also work for friends on the list."), 13f, t.textSecondary, topPad = 8).apply { tag = "trusted_names_note" })
         rootContainer.addView(label(L("編輯信任名單", "Edit trusted list"), 14f, t.textPrimary, true, topPad = 22, bottomPad = 10))
         val handles = inputBox(t, L("輸入好友帳號，以逗號分隔", "Enter friends' accounts, separated by commas"), current.joinToString(", ")); rootContainer.addView(handles)
         rootContainer.addView(actionButton(L("儲存並加密同步", "Save and sync encrypted"), t.btnPrimaryBg, t.btnPrimaryText) {
@@ -4995,19 +5043,22 @@ class MainActivity : Activity() {
         return clean.substring(0,end)+(if(end<clean.length)"…" else "")
     }
     private fun evidenceSpeaker(message:JSONObject):String {
-        val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")L("作者未確認", "Author not confirmed") else message.optString("sender",L("未識別來源", "Unknown source"))}
+        val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")L("作者未確認", "Author not confirmed") else AlertText.sender(message).ifEmpty{L("未識別來源", "Unknown source")}}
         return when(message.optString("direction","unknown")) {
             "incoming"->L("對方 · $author", "Other person · $author")
             "outgoing"->L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
             else->if(message.optBoolean("content_free"))L("帳戶 · $author", "Account · $author") else L("方向未能判斷 · $author", "Direction unclear · $author")
         }
     }
-    private val NO_TEXT_NOTE get()=L("此提醒不含訊息文字：僅分數模式不分享訊息內容。", "This alert has no message text: scores-only mode does not share message content.")
+    private val SAME_NAME_NOTE get()=L("這則訊息以子女自己的名稱顯示：可能是子女的回覆，也可能是使用相同名稱的人，因此不附訊息文字。", "This message was shown under your child's own name. It may be your child's reply or someone who uses the same name, so its text is not included.")
+    private val NO_TEXT_NOTE get()=if(!GuardEngine.captureServicesAvailable)L("此提醒不含訊息文字：Google Play 版的家長手機不會接收訊息文字。", "This alert has no message text: a parent phone with the Google Play edition does not take message text in.") else L("此提醒不含訊息文字：僅分數模式不分享訊息內容。", "This alert has no message text: scores-only mode does not share message content.")
     private fun evidenceBody(message:JSONObject):String =
-        message.optString("text").ifBlank{
-            if(message.optBoolean("content_free"))NO_TEXT_NOTE else if(message.optString("type")!="captured_message")ScoresUi.NO_TEXT_PLAIN else ""
+        AlertText.text(message).ifBlank{
+            if(message.optBoolean("same_name"))SAME_NAME_NOTE else if(message.optBoolean("content_free"))NO_TEXT_NOTE else if(message.optString("type")!="captured_message")ScoresUi.NO_TEXT_PLAIN else ""
         }
-    private fun evidenceSource(message:JSONObject):String=when(message.optString("source_context")) {
+    private fun evidenceSource(message:JSONObject):String=if(message.optBoolean("plain_notification"))
+        L("通知擷取 · Instagram 沒有標明這是訊息，也可能是追蹤、讚好或其他通知", "Notification capture · Instagram did not mark this as a message; it may be a follow, a like or another notification")
+        else when(message.optString("source_context")) {
         "notification"->if(message.optString("conversation_kind")=="group")L("群組通知擷取", "Group notification capture") else L("通知擷取", "Notification capture")
         "visible_dm"->L("畫面擷取 · 方向按介面資訊及版面辨識", "Screen capture · direction worked out from the screen layout")
         "comment_story_draft"->L("舊版留言 / 限時動態草稿 · 未確認送出", "Old comment / story draft · not confirmed as sent")
@@ -5036,6 +5087,7 @@ class MainActivity : Activity() {
     }
     private fun renderParentAlerts(t: ThemeColors) {
         GuardEngine.prepareParentArchive(this)
+        if(activityVisible)with(ParentAlertService){clearShownAlerts(if(evidenceSection=="device")"device" else "message")}
         val inConversation=evidenceSender!=null
         heading(evidenceSender ?: when(evidenceSection){"review"->L("需要跟進", "Needs follow-up");"device"->L("裝置與傳送", "Device and sending");else->L("對話記錄", "Conversation records")},
             if(inConversation)L("只顯示實際擷取內容，按可確認的先後順序整理。", "Only what was actually captured is shown, arranged in an order that can be confirmed.") else L("按對話對象整理。一般訊息與需要跟進的內容分開。", "Arranged by who the conversation is with. Ordinary messages are kept apart from items that need follow-up."),t)
@@ -5047,7 +5099,7 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(0,0,if(key=="device")0 else dp(8),0)})
             }
             rootContainer.addView(tabs)
-            if(GuardEngine.captureServicesAvailable)rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))L("雙向擷取已確認 · 查看範圍", "Two-way capture confirmed · view scope") else L("雙向擷取尚未確認 · 前往設定", "Two-way capture not confirmed yet · go to Settings")){showFullCaptureSetup(t)})
+            if(GuardEngine.captureOffered(this))rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))L("雙向擷取已確認 · 查看範圍", "Two-way capture confirmed · view scope") else L("雙向擷取尚未確認 · 前往設定", "Two-way capture not confirmed yet · go to Settings")){showFullCaptureSetup(t)})
         }
         if(inConversation)rootContainer.addView(textAction(L("排序與擷取說明", "About ordering and capture")) {
             showSheet(L("排序與擷取說明", "About ordering and capture")) { dialog ->
@@ -5190,7 +5242,7 @@ class MainActivity : Activity() {
             }
             actions(actionButton(if(stored.optBoolean("_saved"))L("取消儲存", "Remove from saved") else L("儲存此訊息", "Save this message"),t.btnSecondaryBg,t.btnSecondaryText) {
                 FamilyEvidence(this@MainActivity).use{it.save(scope,id,!stored.optBoolean("_saved"))};dialog.dismiss();renderUi()
-            },actionButton(L("複製完整記錄", "Copy the full record"),t.btnSecondaryBg,t.btnSecondaryText) { copyText(L("Convoy 證據", "Convoy evidence"),L("對話：$sender\n作者：${evidenceSpeaker(stored)}\n時間：${evidenceClock(stored)}\n來源：${evidenceSource(stored)}\n\n${stored.optString("text")}", "Conversation: $sender\nAuthor: ${evidenceSpeaker(stored)}\nTime: ${evidenceClock(stored)}\nSource: ${evidenceSource(stored)}\n\n${stored.optString("text")}")) })
+            },actionButton(L("複製完整記錄", "Copy the full record"),t.btnSecondaryBg,t.btnSecondaryText) { copyText(L("Convoy 證據", "Convoy evidence"),L("對話：${AlertText.sender(stored)}\n作者：${evidenceSpeaker(stored)}\n時間：${evidenceClock(stored)}\n來源：${evidenceSource(stored)}\n\n${AlertText.text(stored)}", "Conversation: ${AlertText.sender(stored)}\nAuthor: ${evidenceSpeaker(stored)}\nTime: ${evidenceClock(stored)}\nSource: ${evidenceSource(stored)}\n\n${AlertText.text(stored)}")) })
             addView(actionButton(L("明確保留供檢視（一次，90 天）", "Keep for review on purpose (once, 90 days)"),t.btnSecondaryBg,t.btnSecondaryText){
                 val kept=FamilyEvidence(this@MainActivity).use{it.preserveForReview(scope,id)}
                 Toast.makeText(this@MainActivity,if(kept)L("已限期保留 90 天。", "Kept for 90 days.") else L("已保留或已到期；不會延長既有期限。", "Already kept, or already expired. The existing time limit is not extended."),Toast.LENGTH_LONG).show()
@@ -5912,7 +5964,7 @@ class MainActivity : Activity() {
             val method = policy!!.method
             rootContainer.addView(label(ScoresUi.methodLine(method), 13f, t.textSecondary, bottomPad = 4).apply { tag = "scores_method_line" })
             if (method == ScoresMethod.UPLOAD) rootContainer.addView(label(ScoresUi.METHOD_UPLOAD_BODY, 13f, t.textSecondary, bottomPad = 4).apply { tag = "scores_method_note" })
-            if (GuardEngine.captureServicesAvailable) rootContainer.addView(textAction(ScoresUi.METHOD_CHANGE) { showScoresMethodChange(t, method) }.apply { tag = "scores_method_change" })
+            if (GuardEngine.captureOffered(this) || method != ScoresMethod.UPLOAD) rootContainer.addView(textAction(ScoresUi.METHOD_CHANGE) { showScoresMethodChange(t, method) }.apply { tag = "scores_method_change" })
         }
         rootContainer.addView(textAction(L("查看對話風險分數", "See conversation risk scores")) { navigateTo("scores") })
     }
@@ -5944,7 +5996,7 @@ class MainActivity : Activity() {
         fun draw() {
             choice.removeAllViews()
             choice.addView(label(ScoresUi.METHOD_TITLE, 15f, t.textPrimary, true, bottomPad = 6))
-            for (m in if (GuardEngine.captureServicesAvailable) listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE) else listOf(ScoresMethod.UPLOAD)) {
+            for (m in if (GuardEngine.captureOffered(this)) listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE) else listOf(ScoresMethod.UPLOAD)) {
                 val selected = m == method
                 choice.addView(choiceButton(ScoresUi.chooserLabel(m), selected, t) {
                     method = m; acked = false; draw()
@@ -6056,7 +6108,8 @@ class MainActivity : Activity() {
                 addView(label(AppConsent.reviewText(this@MainActivity), 14f, t.textPrimary).apply { setTextIsSelectable(true) })
             }
         }.apply { tag = "terms_review" })
-        rootContainer.addView(row("bell-simple", if (GuardEngine.isParentMode(this)) L("家長警報通知", "Parent alert notifications") else L("監察狀態通知", "Monitoring status notice"), if (!GuardEngine.isParentMode(this) && GuardEngine.capturePausedByNotice(this)) GuardEngine.noticeOffStatus(this) else L("管理系統通知的顯示方式", "Manage how system notifications appear"), t) { requestAppNotifications() })
+        rootContainer.addView(row("bell-simple", if (GuardEngine.isParentMode(this)) L("家長警報通知", "Parent alert notifications") else L("監察狀態通知", "Monitoring status notice"), if (!GuardEngine.isParentMode(this) && GuardEngine.capturePausedByNotice(this)) GuardEngine.noticeOffStatus(this)
+            else if (GuardEngine.isParentMode(this) && GuardEngine.parentAlertsBlocked(this)) L("已關閉：新提醒不會彈出", "Off: new alerts do not pop up") else L("管理系統通知的顯示方式", "Manage how system notifications appear"), t) { requestAppNotifications() })
         rootContainer.addView(row("shield", L("權限與相容性", "Permissions and compatibility"), L("了解 Android 授權及銀行 App 提醒", "Learn about Android permissions and banking app warnings"), t) {
             showSheet(L("清楚了解，每一份授權。", "Understand every permission clearly.")) { dialog ->
                 addView(label(L("通知存取、無障礙服務及系統通知是不同權限，正式授權由 Android 處理。\n\n子女模式會讀取 Instagram 通知及已顯示的 DM；未送出草稿不會讀取。已確認的擴展模式按子女的選項包含已送出的傳出訊息及信任對象的一般脈絡。", "Notification access, the accessibility service and system notifications are different permissions, and Android handles the actual permission.\n\nChild mode reads Instagram notifications and DMs shown on the screen; unsent drafts are not read. In the confirmed extended mode, sent outgoing messages and general context from trusted contacts are included, depending on the child's options. ") + (if (scoresContentFree()) ScoresChildCopy.MODE_PERMISSIONS_CLAUSE else L("記錄會加密傳至配對家長；新封存預設 30 天，待傳記錄最多 72 小時。", "Records are sent encrypted to the paired parent; new archives are kept for 30 days by default, and queued records for up to 72 hours.")) + L("可在「你的擷取範圍」停止新擷取與待傳送及捨棄佇列；已送達副本須另行刪除。本 App 未獲 Meta 授權，也未整合官方資料轉移機制。銀行 App 或 Play Protect 仍可能提示風險，允許受限設定不代表這些服務已認可本 App。家長模式不啟用子女監察服務。\n\n若遇到封鎖，請保留完整警告及版本資料，交由開發者向 Google 提交審查。", " You can stop new capture and queued sending, and discard the queue, under “Your capture scope”. Copies that already arrived must be deleted separately. This app is not authorized by Meta and does not use any official data-transfer mechanism. Banking apps or Play Protect may still show a warning, and allowing restricted settings does not mean those services have accepted this app. Parent mode does not turn on the child monitoring service.\n\nIf it gets blocked, keep the full warning and the version details and give them to the developer to send to Google for review."), 14f, t.textSecondary, bottomPad = 18))

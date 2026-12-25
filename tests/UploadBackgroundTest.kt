@@ -31,27 +31,34 @@ class UploadBackgroundTest : UploadTestBase() {
         }
     }
     @Test fun theLongestHeartbeatGapPlusTheJobDelayStaysInsideTheParentsLimit() {
-        // Bug-review B-5: the 15-minute job may run up to about 30 minutes apart, so a 95-minute interval could reach the parent's 100 minutes.
-        // Only the job sends: Notification access is off here and no listener is connected.
+        // The 15-minute job may run up to about 30 minutes apart, and a sleeping phone's own loop is late as well.
         val jobSpread = 30 * 60_000L
         GuardEngine.cpNotifConnected = false; assertFalse(GuardEngine.isNotificationListenerEnabledStatic(ctx))
         val longest = longestInterval()
-        assertTrue("longest interval ${longest / 60_000} min", longest <= 65 * 60_000L)
+        assertTrue("longest interval ${longest / 60_000} min", longest in 55 * 60_000L..65 * 60_000L)
         GuardEngine.setRole(ctx, "parent")
         prefs.edit().putLong("parent_last_child_hb_ms", System.currentTimeMillis() - 65 * 60_000L - jobSpread).commit()
         assertFalse("a healthy phone must not look offline", GuardEngine.isChildHeartbeatOverdue(ctx))
     }
-    @Test fun withAConnectedNotificationListenerTheIntervalKeepsThePublished30To95Minutes() {
+    @Test fun aConnectedNotificationListenerDoesNotLengthenTheInterval() {
         val name = android.content.ComponentName(ctx, IgNotificationListener::class.java)
         org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.NotificationManager::class.java)).setNotificationListenerAccessGranted(name, true)
         GuardEngine.cpNotifConnected = true
         try {
             val longest = longestInterval()
-            assertTrue("longest interval ${longest / 60_000} min", longest in (65 * 60_000L + 1)..(95 * 60_000L))
+            assertTrue("longest interval ${longest / 60_000} min", longest in 55 * 60_000L..65 * 60_000L)
         } finally {
             GuardEngine.cpNotifConnected = false
             org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.NotificationManager::class.java)).setNotificationListenerAccessGranted(name, false)
         }
+    }
+    @Test fun aReconnectingScreenServiceKeepsTheDrawnTimeAndSendsADueReport() {
+        val later = System.currentTimeMillis() + 7 * 60_000L; prefs.edit().putLong("next_heartbeat_at_ms", later).commit()
+        fun connect() = Robolectric.buildService(IgAccessibilityService::class.java).create().let { s ->
+            IgAccessibilityService::class.java.getDeclaredMethod("onServiceConnected").apply { isAccessible = true }.invoke(s.get()); s.destroy() }
+        connect(); assertEquals("the time already drawn stays", later, prefs.getLong("next_heartbeat_at_ms", 0L)); assertEquals(0, heartbeats().size)
+        prefs.edit().putLong("next_heartbeat_at_ms", System.currentTimeMillis() - 1_000L).commit()
+        connect(); assertEquals("a due report goes out", 1, heartbeats().size); assertTrue(prefs.getLong("next_heartbeat_at_ms", 0L) > System.currentTimeMillis())
     }
     private fun longestInterval(): Long {
         var longest = 0L

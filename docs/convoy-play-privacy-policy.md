@@ -34,6 +34,8 @@ For each one-to-one chat, only:
 
 The parent never receives message text, even in an emergency. The parent also sees notices without content, for example that a record failed its signature check.
 
+This also holds when only the parent's phone has this edition and the teen's phone has another edition of Convoy that is not distributed on Google Play. That edition has its own privacy policy and can read Instagram notifications. That phone is told to send its alerts about keywords and unapproved contacts without the message text, and the parent's phone removes any text that still arrives before it is stored or shown.
+
 ## What the teen can see and control
 
 - **What my parent sees** shows the scores, account names and risk labels last sent.

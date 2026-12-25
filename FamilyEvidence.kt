@@ -738,6 +738,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 if(!c.isNull(4))JSONArray(open(scope,"risk_results",c.getString(0),"tags",c.getString(4))).let{t->tagsByThread.getOrPut(c.getString(0)){mutableSetOf()}.addAll((0 until t.length()).map{t.getString(it)})}
             }
         }
+        val named=readableDatabase.rawQuery("SELECT DISTINCT thread_index FROM risk_store WHERE scope=? AND (source<>'visible_dm' OR matched=1)",arrayOf(scope)).use{c->buildSet{while(c.moveToNext())add(c.getString(0))}}
         return readableDatabase.rawQuery("SELECT thread_index,label,sent_sig FROM risk_threads WHERE scope=?",arrayOf(scope)).use { c ->
             buildList {
                 while(c.moveToNext()) {
@@ -745,7 +746,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val best=results.mapNotNull{it.first}.maxOrNull();val latest=results.last()
                     val reason=if(best!=null)null else latest.second
                     val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third)
-                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2),tags=tagsByThread[c.getString(0)].orEmpty()))
+                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2),tags=tagsByThread[c.getString(0)].orEmpty(),screenOnly=c.getString(0) !in named))
                 }
             }
         }.sortedBy{it.scoredAt}
@@ -786,7 +787,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
                 var first=old?.second ?: tomb?.second
                 if(row.score!=null && row.score>=50.0 && (first==null || first<row.scoredAt-RiskLimits.DAYS*DAY)){first=row.scoredAt;reached++}
-                val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).toString()
+                val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).toString()
                 val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",row.scoredAt);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
                     if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)
@@ -820,7 +821,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 add(RiskScoreRow(open(scope,"risk_scores",key,"label",c.getString(1)),if(result.isNull("score"))null else result.getDouble("score"),
                     if(result.isNull("review_reason"))null else result.getString("review_reason"),c.getLong(3),
                     // Older versions left the labels sealed for the previous family at a key change: that row then has no labels. Label and result stay strict.
-                    if(c.isNull(4))emptySet() else try{JSONArray(open(scope,"risk_scores",key,"tags",c.getString(4))).let{t->(0 until t.length()).map{t.getString(it)}.toSet()}}catch(_:Exception){emptySet()}))
+                    if(c.isNull(4))emptySet() else try{JSONArray(open(scope,"risk_scores",key,"tags",c.getString(4))).let{t->(0 until t.length()).map{t.getString(it)}.toSet()}}catch(_:Exception){emptySet()},result.optBoolean("screen_only")))
             }
         }
     }

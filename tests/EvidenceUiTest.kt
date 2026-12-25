@@ -96,7 +96,7 @@ class EvidenceUiTest {
     @Test fun notificationsHavePrivateContentAndDistinctEvidenceLinks(){
         val service=Robolectric.buildService(ParentAlertService::class.java).create()
         val channels=ParentAlertService::class.java.getDeclaredMethod("ensureChannels").apply{isAccessible=true};channels.invoke(service.get())
-        for(i in 1..2){val row=event(i,text="private secret $i",reason="sexual_or_grooming_content");GuardEngine.recordParentAlert(ctx,row,"event-$i");with(ParentAlertService){service.get().fireNativeParentNotification(row)}}
+        for(i in 1..2){val row=event(i,text="private secret $i",reason="sexual_or_grooming_content").put("sender","person_$i");GuardEngine.recordParentAlert(ctx,row,"event-$i");with(ParentAlertService){service.get().fireNativeParentNotification(row)}}
         val notifications=shadowOf(ctx.getSystemService(android.app.NotificationManager::class.java)).allNotifications
         assertEquals(2,notifications.size)
         assertTrue(notifications.all{it.visibility==android.app.Notification.VISIBILITY_PRIVATE})

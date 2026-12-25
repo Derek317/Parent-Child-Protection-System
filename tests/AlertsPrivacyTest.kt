@@ -38,7 +38,7 @@ class AlertsPrivacyTest : UploadTestBase() {
     }
     private fun main() = shadowOf(Looper.getMainLooper()).idle()
     private fun settle(ms: Long) { val until = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < until) { main(); Thread.sleep(25) } }
-    private fun waitUntil(what: String, cond: () -> Boolean) { val until = System.currentTimeMillis() + 40_000; while (System.currentTimeMillis() < until) { main(); if (cond()) return; Thread.sleep(25) }; fail("timed out: $what") }
+    private fun waitUntil(what: String, cond: () -> Boolean) { val until = System.currentTimeMillis() + 40_000; while (System.currentTimeMillis() < until) { main(); if (try { cond() } catch (_: android.database.sqlite.SQLiteDatabaseLockedException) { false }) return; Thread.sleep(25) }; fail("timed out: $what") }
     private var n = 0
     private fun msg(text: String) = CapturedText("invented_friend", text, "incoming", "invented_friend", "", "notification", System.currentTimeMillis() - 60_000 + ++n, "k$n", false, "direct")
     private fun capture(text: String) = GuardEngine.captureMessages(ctx, listOf(msg(text)))
@@ -166,6 +166,13 @@ class AlertsPrivacyTest : UploadTestBase() {
             db.acknowledge(scope, "old:0"); db.acknowledge(scope, "new:0"); db.enqueue(scope, "refused:0", "x"); db.refusedAsExpired(scope, "refused:0", now); db.relayReachable(scope)
             assertTrue(row("refused") > now); db.enqueue(scope, "later:0", "x"); assertEquals(0L, row("later"))
         }
+    }
+
+    @Test fun theWaitEndsWhenTheRelayAnswers() {
+        capture("invented first"); idleWorker(); online()   // the first try met no relay
+        val later = System.currentTimeMillis() + 15 * 60_000L; FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE outbox SET attempts=9,retry_at=?,relay_kind='urgent'", arrayOf<Any>(later)) }
+        capture("send me a pic"); assertTrue("nothing is due yet", FamilyEvidence(ctx).use { it.due(scope, System.currentTimeMillis()) }.isEmpty())
+        GuardEngine.pollChannelOnce(ctx); waitUntil("both records arrive") { texts().toSet() == setOf("invented first", "send me a pic") }
     }
 
     // ---- parent phone ----

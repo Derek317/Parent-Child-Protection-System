@@ -20,7 +20,7 @@
 
 此模式可選，預設關閉。子女手機回報已有有效模型（見2C）後，父母才可開啟。子女須在自己的手機同意；父母不能代子女同意。子女同意之前，一切不變；選擇「暫時不要」不會儲存或分析任何內容。此同意與第7節三項確認分開。父母每次開啟、關閉或更改此模式，均須在父母手機重新通過裝置驗證。
 
-**做什麼。** 一對一對話由子女手機上的本機模型分析，只在手機充電時進行。從畫面讀取的對話未必能與群組聊天區分，所以在手機上打開的群組聊天也可能被分析；已知是群組的對話不會被分析，只計算數目。子女手機的加密儲存每個對話只保留最新60則訊息，不保留超過14天的訊息；每個對話以最新30則評分。
+**做什麼。** 一對一對話由子女手機上的本機模型分析，只在手機充電時進行。從畫面讀取的對話未必能與群組聊天區分，所以在手機上打開的群組聊天也可能被分析，父母的分數頁會註明哪些對話只從畫面讀取；已知是群組的對話不會被分析，只計算數目。子女手機的加密儲存每個對話只保留最新60則訊息，不保留超過14天的訊息；每個對話以最新30則評分。
 
 **父母會收到。** 每個對話對象的帳戶標籤、0至100的分數或「需要檢視」及時間；不含訊息文字的提醒；以及分析是否開啟、暫停或撤回和模型狀態。此模式下，父母不會收到訊息文字，即使在緊急情況亦然。分數報告與其他記錄一樣加密經中繼傳送。
 
@@ -42,7 +42,7 @@
 
 父母選擇收集方式，子女須在自己的手機同意；更改方式須子女重新同意。子女同意前，原先已同意的方式繼續；從未同意則不會為分析收集任何內容。
 
-**自動擷取。** App 讀取子女手機上的 Instagram 通知及對話畫面（通知存取及無障礙）。父母須勾選以下警告才能送出此選擇，子女的同意頁亦會重複：
+**自動擷取。** App 讀取子女手機上的 Instagram 通知及對話畫面（通知存取及無障礙）。如 Instagram 的其他通知（例如追蹤或讚好）外觀與訊息相同，也可能被當作訊息處理；父母的提醒會註明 Instagram 沒有標明那是訊息。父母須勾選以下警告才能送出此選擇，子女的同意頁亦會重複：
 
 > **自動擷取可能違反 Instagram 使用條款**
 > 此方式會讀取子女手機上的 Instagram 通知及對話畫面。Instagram 的使用條款禁止未經其許可以自動方式取得資料。子女的 Instagram 帳戶可能因此被限制或停用。Convoy 與 Meta 無關，亦未獲 Meta 批准。選擇此方式即表示你明白上述風險，並由你自行決定及承擔使用此方式的責任。如不接受，請改用「手動上載」。
@@ -77,7 +77,7 @@
 
 **此版本之前的配對。** 之前已配對的手機繼續運作至 2027 年 3 月 31 日；父母手機會持續顯示「未核實」提示，直至兩部手機再以 QR 碼配對。由 2027 年 4 月 1 日（香港時間）起，父母手機不再接收這類配對的記錄，須以 QR 碼重新配對。
 
-**子女手機的簽署金鑰。** 子女手機在 Android Keystore 建立自己的簽署金鑰，不可匯出。子女手機傳給父母的每一則記錄（心跳、提醒、擷取的訊息、分數報告、確認回覆）都以此金鑰簽署。父母手機以此方式核實某部子女手機後，沒有該金鑰有效簽署的記錄會被拒絕，其內容不會儲存，父母會收到一則不含內容的通知（最多每小時一則）。簽署有效但過舊、日期設在太遠的未來或類型不符的記錄，會被靜默丟棄。子女手機的已簽署心跳另帶兩個計數、一個旗標及一個發送時間，說明有多少回報仍未確認送達父母手機、最舊的一則已等候多久，以及是否曾有回報逾期仍未送達（不含內容，不含發送者）；父母手機據此顯示一則不含內容的提醒，但由回報停止送達起計，提醒通常最長約 2.5 小時後才出現（心跳每 30 至 95 分鐘一次，另加 60 分鐘的等候規則）；如父母手機本身的連線不斷中斷，最長約 3 小時再加一次心跳的間隔。
+**子女手機的簽署金鑰。** 子女手機在 Android Keystore 建立自己的簽署金鑰，不可匯出。子女手機傳給父母的每一則記錄（心跳、提醒、擷取的訊息、分數報告、確認回覆）都以此金鑰簽署。父母手機以此方式核實某部子女手機後，沒有該金鑰有效簽署的記錄會被拒絕，其內容不會儲存，父母會收到一則不含內容的通知（最多每小時一則）。簽署有效但過舊、日期設在太遠的未來或類型不符的記錄，會被靜默丟棄。子女手機的已簽署心跳另帶兩個計數、一個旗標及一個發送時間，說明有多少回報仍未確認送達父母手機、最舊的一則已等候多久，以及是否曾有回報逾期仍未送達（不含內容，不含發送者），並註明子女手機使用哪個版本（GitHub 或 Google Play）；父母手機據此顯示一則不含內容的提醒，但由回報停止送達起計，提醒通常最長約 2.5 小時後才出現（心跳每 30 至 65 分鐘一次，另加 60 分鐘的等候規則）；如父母手機本身的連線不斷中斷，最長約 3 小時再加一次心跳的間隔。
 
 **中繼站儲存甚麼。** 對以 QR 碼配對的家庭，中繼站儲存子女手機的公鑰（不含內容，不含私鑰），並只接受能證明持有該金鑰的子女連線。未以此方式配對的家庭，處理方式不變。
 
@@ -87,7 +87,7 @@
 
 ### 2E. Google Play 版本
 
-經 Google Play 發佈的版本只有手動上載。它不含通知存取及無障礙服務，不會讀取 Instagram 的通知或畫面，亦無法開啟自動擷取或雙向擷取。因此在該版本：第2節所述的訊息文字轉傳、第2B節的「自動擷取」及「擷取暫停」、以及第4節中關於停止擷取及撤銷擷取權限的部分均不適用；父母任何時候都不會收到訊息文字，只會收到第2A節所列的分數、帳戶標籤、風險標籤、時間、不含文字的狀態通知及心跳。即時的關鍵字提醒及非核准聯絡人提醒在該版本不存在。模型隨安裝一併提供（見2C）。子女手機配對後會一直顯示監察通知。其餘各節同樣適用。在 GitHub Releases 發佈的版本則包含本條款所述的全部功能。
+經 Google Play 發佈的版本只有手動上載。它不含通知存取及無障礙服務，不會讀取 Instagram 的通知或畫面，亦無法開啟自動擷取或雙向擷取。因此在該版本：第2節所述的訊息文字轉傳、第2B節的「自動擷取」及「擷取暫停」、以及第4節中關於停止擷取及撤銷擷取權限的部分均不適用；父母任何時候都不會收到訊息文字，只會收到第2A節所列的分數、帳戶標籤、風險標籤、時間、不含文字的狀態通知及心跳。即時的關鍵字提醒及非核准聯絡人提醒在該版本不存在。模型隨安裝一併提供（見2C）。子女手機配對後會一直顯示監察通知。其餘各節同樣適用。在 GitHub Releases 發佈的版本則包含本條款所述的全部功能。兩部手機使用不同版本時：如只有父母手機使用 Google Play 版，子女手機的關鍵字及非核准聯絡人提醒仍會送達，但不含訊息文字；如只有子女手機使用 Google Play 版，父母手機不會收到即時的關鍵字或非核准聯絡人提醒，亦不能使用自動擷取或雙向擷取。
 
 ### 3. 加密及保留
 
@@ -137,7 +137,7 @@ A child phone checks in in the background about every 15 minutes: it sends a hea
 
 This mode is optional and off by default. The parent can switch it on only after the child's phone has reported a valid model (see 2C). The child must agree on their own phone; the parent cannot agree for them. Nothing changes before the child agrees, and choosing "Not now" stores and analyses nothing. This agreement is separate from the three confirmations in section 7. Every parent change to this mode (on, off or method) needs a fresh device authentication on the parent phone.
 
-**What happens.** One-to-one conversations are analysed on the child's phone by a local model, only while the phone is charging. Chats read from the screen cannot always be told apart from group chats, so a group chat opened on the phone may be analysed; a chat known to be a group is not analysed and is only counted. The child phone's encrypted store keeps the latest 60 messages per conversation and nothing older than 14 days. Each conversation is scored on its latest 30 messages.
+**What happens.** One-to-one conversations are analysed on the child's phone by a local model, only while the phone is charging. Chats read from the screen cannot always be told apart from group chats, so a group chat opened on the phone may be analysed, and the parent's scores page marks chats that were read from the screen only; a chat known to be a group is not analysed and is only counted. The child phone's encrypted store keeps the latest 60 messages per conversation and nothing older than 14 days. Each conversation is scored on its latest 30 messages.
 
 **What the parent receives.** For each conversation: the other person's account label, a score from 0 to 100 or "needs review", and the time. Also alerts without message text, whether analysis is on, paused or withdrawn, and the model's state. In this mode the parent does not receive message text, even in an emergency. Score reports travel encrypted through the relay like other records.
 
@@ -159,7 +159,7 @@ This mode is optional and off by default. The parent can switch it on only after
 
 The parent chooses the method, and the child must agree on their own phone. A change of method needs the child's fresh agreement. Until then the previously agreed method stays in effect; with no earlier agreement, nothing is collected for analysis.
 
-**Automatic capture.** The app reads Instagram notifications and conversation screens on the child's phone (Notification access and Accessibility). The parent must tick this warning before the choice is sent, and the child's consent page repeats it:
+**Automatic capture.** The app reads Instagram notifications and conversation screens on the child's phone (Notification access and Accessibility). Other Instagram notifications that look like a message, such as a follow or a like, may be handled as messages; the parent's alert then says that Instagram did not mark it as a message. The parent must tick this warning before the choice is sent, and the child's consent page repeats it:
 
 > **Automatic capture may breach Instagram's Terms of Use**
 > This method reads Instagram notifications and conversation screens on your child's phone. Instagram's Terms of Use prohibit collecting information in an automated way without its permission. Your child's Instagram account could be restricted or disabled as a result. Convoy is independent of Meta and has no Meta approval. By choosing this method you confirm that you understand this risk and that the decision to use it, and the responsibility for it, are yours. If you do not accept this, choose Manual upload.
@@ -194,7 +194,7 @@ The model can be wrong in both directions. It cannot reliably tell sexual conver
 
 **Pairings made before this version.** They keep working until 31 March 2027. The parent phone shows a permanent "not verified" (未核實) notice until the two phones are paired again with the QR code. From 1 April 2027 (Hong Kong time) the parent phone takes no record from such a pairing, and the phones must be paired again with the QR code.
 
-**The child phone's signing key.** The child phone creates its own signing key in the Android Keystore; it cannot be exported. Every record the child phone sends to the parent (heartbeats, alerts, captured messages, scores reports, acknowledgements) is signed with it. Once the parent phone has verified a child phone this way, a record without a valid signature from that key is refused, its content is not stored, and the parent gets a notice without content (at most one per hour). A correctly signed record that is too old, dated too far ahead, or of an unexpected kind is dropped quietly. The child phone's signed heartbeat also carries two counters and one flag about reports not yet confirmed as delivered to the parent phone (how many, how long the oldest has waited, and whether one ever expired undelivered), with no content and no sender; the parent phone uses them to show a notice without content, which normally can take up to about 2.5 hours after delivery stops (a heartbeat every 30 to 95 minutes plus the 60-minute rule), and at most about 3 hours plus one heartbeat interval if the parent phone's own connection keeps dropping.
+**The child phone's signing key.** The child phone creates its own signing key in the Android Keystore; it cannot be exported. Every record the child phone sends to the parent (heartbeats, alerts, captured messages, scores reports, acknowledgements) is signed with it. Once the parent phone has verified a child phone this way, a record without a valid signature from that key is refused, its content is not stored, and the parent gets a notice without content (at most one per hour). A correctly signed record that is too old, dated too far ahead, or of an unexpected kind is dropped quietly. The child phone's signed heartbeat also carries two counters and one flag about reports not yet confirmed as delivered to the parent phone (how many, how long the oldest has waited, and whether one ever expired undelivered), with no content and no sender, and names the edition of the app (GitHub or Google Play); the parent phone uses the counters to show a notice without content, which normally can take up to about 2.5 hours after delivery stops (a heartbeat every 30 to 65 minutes plus the 60-minute rule), and at most about 3 hours plus one heartbeat interval if the parent phone's own connection keeps dropping.
 
 **What the relay stores.** For a family paired by QR code, the relay stores the child phone's public key (no content, no private key) and admits a child connection only with proof of that key. Families that were not paired this way are handled exactly as before.
 
@@ -204,7 +204,7 @@ The model can be wrong in both directions. It cannot reliably tell sexual conver
 
 ### 2E. The Google Play edition
 
-The edition distributed on Google Play has manual upload only. It contains no Notification access and no Accessibility service, does not read Instagram notifications or screens, and cannot switch on automatic capture or two-way capture. In that edition the forwarding of message text in section 2, "Automatic capture" and "Capture hold" in section 2B, and the parts of section 4 about stopping capture and revoking capture permissions do not apply. The parent never receives message text, only what section 2A lists: scores, account labels, risk labels, times, status notices without text, and heartbeats. Real-time keyword and unapproved-contact alerts do not exist in that edition. The model arrives with the install (see 2C). A paired child phone always shows the monitoring notification. All other sections apply in the same way. The edition released on GitHub Releases has every function these Terms describe.
+The edition distributed on Google Play has manual upload only. It contains no Notification access and no Accessibility service, does not read Instagram notifications or screens, and cannot switch on automatic capture or two-way capture. In that edition the forwarding of message text in section 2, "Automatic capture" and "Capture hold" in section 2B, and the parts of section 4 about stopping capture and revoking capture permissions do not apply. The parent never receives message text, only what section 2A lists: scores, account labels, risk labels, times, status notices without text, and heartbeats. Real-time keyword and unapproved-contact alerts do not exist in that edition. The model arrives with the install (see 2C). A paired child phone always shows the monitoring notification. All other sections apply in the same way. The edition released on GitHub Releases has every function these Terms describe. When the two phones have different editions: if only the parent's phone has the Google Play edition, the child phone's keyword and unapproved-contact alerts still arrive, but without message text; if only the child's phone has the Google Play edition, the parent's phone gets no real-time keyword or unapproved-contact alerts, and automatic and two-way capture cannot be used.
 
 ### 3. Encryption and retention
 
