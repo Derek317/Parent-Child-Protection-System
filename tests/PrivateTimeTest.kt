@@ -153,21 +153,23 @@ class PrivateTimeTest : UploadTestBase() {
         try {
             val room = synchronized(relay) { relay.room(FamilyRelay.room(prefs.getString("parent_command_public_key", "")!!, scope)).apply { registered = true; childKey = r.childKey.trimEnd('=') } }
             waitFor { CloudRelay.retryNow(ctx); synchronized(relay) { room.sockets.containsKey("child") } }
-            // Queued with the connection open, and many of them: they wait, and do not stand in the way of the check-in.
-            fun wire(record: JSONObject) = GuardEngine.encryptPayload(token, record.toString())
-            FamilyEvidence(ctx).use { db ->
-                db.enqueue(scope, "before-1:0", wire(JSONObject().put("type", "alert").put("event_id", "before-1").put("reason", "stranger_message").put("text", "from before")))
-                repeat(40) { db.enqueue(scope, "before-more-$it:0", wire(JSONObject().put("type", "captured_message"))) }
-            }
+            // What was queued before waits, and however much it is, it does not stand in the way of the check-in.
             GuardEngine.setPrivateTime(ctx, 15 * minute)
+            fun wire(record: JSONObject) = GuardEngine.encryptPayload(token, record.toString())
+            val before = wire(JSONObject().put("type", "alert").put("event_id", "before-1").put("reason", "stranger_message").put("text", "from before"))
+            FamilyEvidence(ctx).use { db ->
+                db.enqueue(scope, "before-1:0", before); repeat(40) { db.enqueue(scope, "before-more-$it:0", wire(JSONObject().put("type", "captured_message"))) }
+            }
             GuardEngine.sendAlertFromChild(ctx, "heartbeat_ok", "x", "running", bypassDedupe = true, eventId = "beat-1")
             fun sent() = synchronized(relay) { room.published.map { it.second.substringBeforeLast(':') } }
-            // The first try may meet a connection that is not open yet: ask again, as the app does later.
-            waitFor { GuardEngine.retryPendingAlerts(ctx, force = true); "beat-1" in sent() }; Thread.sleep(500); assertFalse(sent().toString(), sent().any { it.startsWith("before-") })
+            waitFor { GuardEngine.retryPendingAlerts(ctx, force = true); "beat-1" in sent() }
+            assertFalse("handed to the connection just before it began", CloudRelay.publishBlocking(ctx, token, "before-1:0", before, "urgent").accepted)
+            Thread.sleep(500); assertFalse(sent().toString(), sent().any { it.startsWith("before-") })
             advance(16 * minute); waitFor { GuardEngine.retryPendingAlerts(ctx, force = true); "before-1" in sent() }
         } finally { CloudRelay.disconnect(); relay.server.shutdown() }
     }
-    private fun waitFor(done: () -> Boolean) { val end = System.currentTimeMillis() + 30_000; while (System.currentTimeMillis() < end) { shadowOf(Looper.getMainLooper()).idle(); if (done()) return; Thread.sleep(50) }; fail("timed out") }
+    /** Longer than the 30 seconds the app waits after a first connection that failed. */
+    private fun waitFor(done: () -> Boolean) { val end = System.currentTimeMillis() + 90_000; while (System.currentTimeMillis() < end) { shadowOf(Looper.getMainLooper()).idle(); if (done()) return; Thread.sleep(50) }; fail("timed out") }
 
     private fun page(section: String): List<String> {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()

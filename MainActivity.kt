@@ -2302,7 +2302,7 @@ object GuardEngine {
         return outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
     }
     /** What carries or comes from messages waits while the child has private time; check-ins, notices and settings do not. */
-    private fun waitsForPrivateTime(ctx:Context,scope:String,frame:PendingEvidence):Boolean {
+    internal fun waitsForPrivateTime(ctx:Context,scope:String,frame:PendingEvidence):Boolean {
         if(!isChildMode(ctx) || !isTemporarilyUnlocked(ctx))return false
         if(frame.kind=="control")return frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx,scope)
         val record=queuedRecord(ctx,scope,frame) ?: return true
@@ -4577,7 +4577,7 @@ class MainActivity : Activity() {
         body.addView(shown); body.addView(show)
         body.addView(label(L("請先記下密碼再儲存。Convoy 只保存核對密碼的資料，之後不能再顯示密碼。", "Write the password down before you save it. Convoy keeps only the data that checks the password and cannot show it later."), 13f, t.textPrimary, true, bottomPad = 8).apply { tag = "write_password_down" })
         val error = label("", 13f, t.warmCoral); body.addView(error)
-        body.addView(label(L("建議使用下方產生的高強度密碼。配對邀請帶有由密碼推算的驗證資料，簡短或常見的密碼較易被猜中。", "Use the strong password generated below. A pairing invitation carries verification data worked out from the password, so a short or common password is easier to guess."), 13f, t.textSecondary, bottomPad = 8).apply { tag = "password_recommendation" })
+        body.addView(label(L("建議使用下方產生的高強度密碼。子女手機會保存由密碼推算的驗證資料，簡短或常見的密碼較易被猜中。", "Use the strong password generated below. The child phone keeps verification data worked out from the password, so a short or common password is easier to guess."), 13f, t.textSecondary, bottomPad = 8).apply { tag = "password_recommendation" })
         body.addView(textAction(L("產生高強度密碼", "Generate a strong password")) {
             password.setText(GuardEngine.generateRandomStrongPassword()); show.isChecked = true; error.text = ""; password.error = null
         })

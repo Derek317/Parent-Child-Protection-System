@@ -296,11 +296,13 @@ object CloudRelay {
                 if(delay>0){flush?.cancel(false);flush=executor.schedule({sendNext()},delay,TimeUnit.MILLISECONDS);return}
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
-                val eligible=route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
-                    catch(_:Exception){fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
+                // Private time may have begun since this record was handed over.
+                val waits=route==null && GuardEngine.waitsForPrivateTime(ctx,GuardEngine.getChannelTopicForToken(token),PendingEvidence(id,item.json.getString("wire"),false,item.json.getString("kind")))
+                val eligible=!waits && (route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
+                    catch(_:Exception){fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return})
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)
-                    item.callback(PublishResult(false,L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent.")))
+                    item.callback(PublishResult(false,if(waits)L("私人時間 · 記錄保留，結束後傳送", "Private time · The record is kept and sent afterwards") else L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent.")))
                     if(temporary && pending.isEmpty()){stop();return}
                     continue
                 }
