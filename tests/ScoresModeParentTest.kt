@@ -421,4 +421,46 @@ class ScoresModeParentTest {
         deliver(report(listOf(tagged("alice", at + 1, "image_request"))))
         assertEquals(setOf("image_request"), scores().single().tags)
     }
+    private fun storedTags(scope: String) = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT tags FROM risk_scores WHERE scope=? ORDER BY scored_at", arrayOf(scope)).use { c ->
+        buildList { while (c.moveToNext()) add(if (c.isNull(0)) null else c.getString(0)) }
+    } }
+    @Test fun labelsSurviveTwoKeyChanges() {
+        val at = System.currentTimeMillis() - 5000
+        deliver(report(listOf(tagged("alice", at, "secrecy", "meet_up"), row("bob", 20.0, at + 1))))
+        FamilyEvidence(ctx).use { db ->
+            db.rotate(scope, "second") { it }; db.rotate("second", "third") { it }
+            val rows = db.riskScores("third").associateBy { it.accountLabel }
+            assertEquals(setOf("alice", "bob"), rows.keys)
+            assertEquals(70.0, rows.getValue("alice").score!!, 0.0001)
+            assertEquals(setOf("secrecy", "meet_up"), rows.getValue("alice").tags); assertEquals(emptySet<String>(), rows.getValue("bob").tags)
+        }
+    }
+    @Test fun labelsLeftSealedForAnEarlierFamilyCostOnlyTheLabelsAndTheNextKeyChangeWorks() {
+        val at = System.currentTimeMillis() - 5000
+        deliver(report(listOf(tagged("alice", at, "secrecy"), tagged("bob", at + 1, "meet_up"))))
+        val earlier = storedTags(scope).first()!!
+        FamilyEvidence(ctx).use { db ->
+            db.rotate(scope, "second") { it }
+            // What a key change in an older version left behind: the row moved, its labels still sealed for the family before.
+            db.writableDatabase.execSQL("UPDATE risk_scores SET tags=? WHERE scored_at=?", arrayOf(earlier, at))
+            fun check(where: String) {
+                val rows = db.riskScores(where).associateBy { it.accountLabel }
+                assertEquals(setOf("alice", "bob"), rows.keys); assertEquals(70.0, rows.getValue("alice").score!!, 0.0001)
+                assertEquals(emptySet<String>(), rows.getValue("alice").tags); assertEquals(setOf("meet_up"), rows.getValue("bob").tags)
+            }
+            check("second"); db.rotate("second", "third") { it }; check("third")
+        }
+        assertNull("the unreadable labels are not carried along", storedTags("third").first())
+    }
+    @Test fun aDamagedNameOrScoreStillFailsVisibly() {
+        for (damage in listOf("result=label", "label=result")) {
+            reset()
+            deliver(report(listOf(tagged("alice", System.currentTimeMillis() - 5000, "secrecy"))))
+            FamilyEvidence(ctx).use { db ->
+                db.writableDatabase.execSQL("UPDATE risk_scores SET $damage")
+                assertThrows(damage, SecurityException::class.java) { db.riskScores(scope) }
+                assertThrows(damage, SecurityException::class.java) { db.rotate(scope, "second") { it } }
+            }
+        }
+    }
 }

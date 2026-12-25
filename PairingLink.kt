@@ -97,6 +97,7 @@ internal class ParentPairingLink(
 
     /** Only after the typed digits matched and the parent's fresh authentication: stores the pairing (GuardEngine.completeParentPairing). */
     fun accept(): Boolean {
+        if (GuardEngine.newPasswordNeeded(ctx)) { cancel(); return false }
         val result = machine.accept(GuardEngine.parentPasswordVerifier(ctx), clock())
         if (result == null) { if (ended) finish() else onChange(); return false }
         val token = start!!.rendezvous.token

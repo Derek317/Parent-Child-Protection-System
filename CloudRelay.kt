@@ -222,7 +222,10 @@ object CloudRelay {
                 // Only a child that proves its own key (v2) can be told apart: 409 = its parent has not registered the key yet.
                 val keyedChild=route==null && origin.first=="child" && GuardEngine.childKeyAlias(ctx)!=null
                 socket=client.newWebSocket(request,object:WebSocketListener(){
-                    override fun onMessage(ws:WebSocket,text:String){executor.execute{incoming(ws,text)}}
+                    override fun onMessage(ws:WebSocket,text:String) {
+                        if(parentFamily)GuardEngine.parentFrameArrived()
+                        executor.execute{try{incoming(ws,text)}finally{if(parentFamily)GuardEngine.parentFrameHandled()}}
+                    }
                     override fun onFailure(ws:WebSocket,error:Throwable,response:Response?){
                         val staleTime=response?.code==401 && try{JSONObject(response.peekBody(1024).string()).optJSONObject("error")?.optString("code")=="stale_time"}catch(_:Exception){false}
                         executor.execute{

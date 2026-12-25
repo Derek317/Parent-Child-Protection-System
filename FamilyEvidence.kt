@@ -772,7 +772,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 val key=c.getString(0);val result=JSONObject(open(scope,"risk_scores",key,"result",c.getString(2)))
                 add(RiskScoreRow(open(scope,"risk_scores",key,"label",c.getString(1)),if(result.isNull("score"))null else result.getDouble("score"),
                     if(result.isNull("review_reason"))null else result.getString("review_reason"),c.getLong(3),
-                    if(c.isNull(4))emptySet() else JSONArray(open(scope,"risk_scores",key,"tags",c.getString(4))).let{t->(0 until t.length()).map{t.getString(it)}.toSet()}))
+                    // Older versions left the labels sealed for the previous family at a key change: that row then has no labels. Label and result stay strict.
+                    if(c.isNull(4))emptySet() else try{JSONArray(open(scope,"risk_scores",key,"tags",c.getString(4))).let{t->(0 until t.length()).map{t.getString(it)}.toSet()}}catch(_:Exception){emptySet()}))
             }
         }
     }
@@ -787,11 +788,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
      * Child: discards queued data and urgent events for which [carriesText] is true of any of their frames; every other
      * pending record (tamper, unlock, pairing, heartbeat, control) is kept. Same tombstoning as [discardPending].
      */
-    fun discardPendingMatching(scope:String,carriesText:(String)->Boolean):Int {
+    fun discardPendingMatching(scope:String,carriesText:(String)->Boolean):Int = discardPendingMatching(scope,"child",carriesText)
+    /** The same for the parent's queued commands ([role] "parent"). */
+    fun discardPendingMatching(scope:String,role:String,matches:(String)->Boolean):Int {
         val db=writableDatabase;db.beginTransaction()
         try {
-            val events=db.rawQuery("SELECT event_id,wire FROM outbox WHERE scope=? AND role='child' AND relay_kind IN ('data','urgent')",arrayOf(scope)).use { c ->
-                buildSet{while(c.moveToNext())if(carriesText(c.getString(1)))add(c.getString(0))}
+            val events=db.rawQuery("SELECT event_id,wire FROM outbox WHERE scope=? AND role=? AND relay_kind IN (${if(role=="parent")"'control'" else "'data','urgent'"})",arrayOf(scope,role)).use { c ->
+                buildSet{while(c.moveToNext())if(matches(c.getString(1)))add(c.getString(0))}
             }
             for(event in events) {
                 db.execSQL("INSERT OR IGNORE INTO capture_seen(scope,id) VALUES(?,?)",arrayOf(scope,event))
@@ -928,7 +931,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             for(row in pending)db.insertWithOnConflict("outbox",null,row,SQLiteDatabase.CONFLICT_IGNORE)
             db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires,blocked) SELECT ?,id,expires,blocked FROM outbox_lifetimes WHERE scope=?",arrayOf(new,old))
             db.execSQL("UPDATE outbox_lifetimes SET expires=MIN(expires,COALESCE((SELECT expires FROM outbox_lifetimes old WHERE old.scope=? AND old.id=outbox_lifetimes.id),expires)),blocked=MAX(blocked,COALESCE((SELECT blocked FROM outbox_lifetimes old WHERE old.scope=? AND old.id=outbox_lifetimes.id),blocked)) WHERE scope=?",arrayOf(old,old,new))
-            db.execSQL("INSERT OR IGNORE INTO retention_settings(scope,days) SELECT ?,days FROM retention_settings WHERE scope=?",arrayOf(new,old))
+            // A family can return to an earlier scope: the newest choice counts, not what that scope had.
+            db.execSQL("INSERT OR REPLACE INTO retention_settings(scope,days) SELECT ?,days FROM retention_settings WHERE scope=?",arrayOf(new,old))
+            db.delete("retention_settings","scope=?",arrayOf(old))
             db.delete("outbox","scope=? AND role='child'",arrayOf(old))
             // Authenticate with the old scope before moving any row; failures roll back the move.
             transformRows(db,"evidence",old) { c ->
@@ -951,7 +956,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 val key=c.string("label_index")
                 val label=open(old,"risk_scores",key,"label",c.string("label"))
                 val result=open(old,"risk_scores",key,"result",c.string("result"))
-                protectScore(new,label,result).apply{put("scope",new)}
+                val tags=if(c.isNull(c.getColumnIndexOrThrow("tags")))null else try{open(old,"risk_scores",key,"tags",c.string("tags"))}catch(_:Exception){null}
+                protectScore(new,label,result).apply{put("scope",new)
+                    if(tags==null)putNull("tags") else put("tags",seal(new,"risk_scores",getAsString("label_index"),"tags",tags))}
             }
             transformRows(db,"risk_tombstones",old) { c ->
                 val key=c.string("label_index")

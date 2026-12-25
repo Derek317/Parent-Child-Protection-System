@@ -57,7 +57,9 @@ class InteractionClarityTest {
             val row=views(a).single{it.isClickable && it.contentDescription?.toString()?.startsWith("連接與診斷。")==true}
             assertEquals("android.widget.Button",row.createAccessibilityNodeInfo().className.toString())
             assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null))
-            assertTrue(ShadowDialog.getLatestDialog().isShowing)
+            val sheet=ShadowDialog.getLatestDialog();assertTrue(sheet.isShowing)
+            all(sheet.window!!.decorView).filterIsInstance<Button>().single{it.text.toString()=="檢查系統背景電池限制"}.performClick()
+            assertEquals("the parent phone can check them too",android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,shadowOf(a).nextStartedActivity.action)
         }finally{c.stop().destroy()}
     }
     @Test fun roleCardsExposeTheirChoiceAndSelectionToAccessibility(){

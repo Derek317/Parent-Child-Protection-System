@@ -64,6 +64,18 @@ class QrPairingUiTest {
     }
     private fun suffix(bright: Boolean) = if (bright) "light" else "dark"
 
+    @Test fun theNewPasswordPromptRendersInBothThemes() {
+        for (bright in listOf(true, false)) {
+            prefs.edit().clear().commit()
+            GuardEngine.setRole(ctx, "parent"); GuardEngine.createFreshFamilyForRecovery(ctx); GuardEngine.setBrightTheme(ctx, bright)
+            val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+            try {
+                call(a, "showParentPairingSheet")
+                assertNotNull(all(sheet(a).window!!.decorView).firstOrNull { it.tag == "new_parent_password" })
+                save(sheet(a), "new-parent-password-${suffix(bright)}")
+            } finally { c.pause().stop().destroy() }
+        }
+    }
     @Test fun parentPairingSheetStatesRenderInBothThemes() {
         for (bright in listOf(true, false)) {
             prefs.edit().clear().commit()
@@ -388,11 +400,11 @@ class QrPairingUiTest {
     }
 
     /** The overview for a parent state with no paired child: [tag]'s banner, [card] on the child card, nothing that looks verified or waiting. */
-    private fun unpairedOverview(mark: String, tag: String, card: String, banner: List<String>) {
+    private fun unpairedOverview(mark: String, tag: String, card: String, banner: List<String>, held: String? = null) {
         for (bright in listOf(true, false)) {
             prefs.edit().clear().commit()
             GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD); GuardEngine.setBrightTheme(ctx, bright)
-            prefs.edit().putBoolean(mark, true).commit()
+            prefs.edit().putBoolean(mark, true).putString("held_families_json", held).commit()
             val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
             try {
                 call(a, "navigateTo", "overview")
@@ -521,4 +533,23 @@ class QrPairingUiTest {
         unpairedOverview("child_pairing_failed", "child_pairing_failed", "未與任何子女手機配對 · Not paired with any child phone",
             listOf("上次配對未完成", "此手機現時沒有與任何子女手機配對", "之前的配對亦已結束", "請用 QR 碼重新配對",
                 "This phone is now not paired with any child phone", "any earlier pairing has ended", "Pair again with the QR code"))
+
+    @Test fun parentOverviewSaysThatAnEarlierUnverifiedChildIsNotReleasedYet() =
+        unpairedOverview("child_pairing_failed", "child_pairing_failed", "未與任何子女手機配對 · Not paired with any child phone",
+            listOf("上次配對未完成", "之前的子女手機尚未解除", "The earlier child phone is not released yet", "Pair again with the QR code"), held = """[{"token":"${java.util.UUID.randomUUID()}"}]""")
+
+    @Test fun parentOverviewSaysThatThePreviousChildIsStillPairedUntilGotIt() {
+        GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
+        prefs.edit().putString("pinned_child_key", FamilySecurity.canonicalKeyText(FamilySecurity.newSigningIdentity().publicKey)).putBoolean("child_pairing_restored", true).commit()
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+        try {
+            call(a, "navigateTo", "overview")
+            fun note() = (field(a, "screenShell").get(a) as View).findViewWithTag<View>("child_pairing_restored")
+            val text = all(note()).filterIsInstance<TextView>().joinToString { it.text.toString() }
+            assertTrue(text, text.contains("新的配對未有完成") && text.contains("之前的配對已保留") && text.contains("the previous pairing is kept"))
+            val buttons = all(note()).filterIsInstance<Button>(); assertTrue("a phone that was reset can be paired again", buttons.any { it.text.contains("Pair again") })
+            buttons.single { it.text.contains("知道了") }.performClick(); idle()
+            assertNull(note()); assertFalse(GuardEngine.previousChildRestored(ctx)); assertNotNull(GuardEngine.pinnedChildKey(ctx))
+        } finally { c.pause().stop().destroy() }
+    }
 }

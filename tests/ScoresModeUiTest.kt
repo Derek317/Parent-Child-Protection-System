@@ -278,6 +278,19 @@ class ScoresParentUiTest {
             } finally { c.pause().stop().destroy() }
         }
     }
+    @Test fun aFailedScoreReadNeverShowsAModeThatIsOnAsOff() {
+        enable(); report(rows = listOf(row("amy", 60.0, System.currentTimeMillis() - 1000)))
+        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE risk_scores SET result=label") }
+        val c = launch()
+        try {
+            val sw = family(c).single { it.tag == "scores_mode_switch" }
+            assertTrue(sw.isEnabled); assertTrue(sw.createAccessibilityNodeInfo().isChecked)
+            assertTrue(UiSupport.texts(sw).any { it.contains("已開啟") && it.contains("未能讀取") })
+            sw.performClick()
+            ShadowAlertDialog.getLatestAlertDialog().getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); shadowOf(Looper.getMainLooper()).idle(); approveFreshAuth(c)
+            assertEquals("the parent can still turn it off", false, GuardEngine.scoresModePolicy(ctx)?.enabled)
+        } finally { c.pause().stop().destroy() }
+    }
     @Test fun enablingGoesThroughTheChangeOfModePageThenSendsThePolicy() {
         report(policyId = null)
         val c = launch()
