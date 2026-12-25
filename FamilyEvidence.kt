@@ -19,13 +19,15 @@ data class EvidenceQuery(val text: String = "", val filter: String = "all", val 
 data class EvidenceCursor(val stamp:Long,val order:Long,val id:String)
 data class ConversationSummary(val key:String,val label:String,val account:String,val count:Int,val unreviewed:Int,val latest:Long,val preview:String,val categories:List<String> = emptyList(),val kind:String="unknown",val unidentified:Boolean=false,val contentFree:Boolean=false)
 data class PendingEvidence(val id: String, val wire: String, val waitForReceipt: Boolean, val kind:String="urgent")
+/** Child: what may not leave the outbox now. Without [only]: message text, scores and alerts about a contact. With it: everything but that event. */
+data class OutboxHold(val only:String?=null)
 data class SentEntry(val kind:String,val sentAt:Long)
 data class CaptureWindow(val tokens:List<String> = emptyList(),val anchor:Long=0,val start:Long=0)
 data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacyExpiredCount:Int,
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 13), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 14), java.io.Closeable {
     companion object {
         private val openLock=Any()
         private const val DAY=86_400_000L
@@ -34,6 +36,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         private const val SENT_LOG_CAP=200
         private const val SENT_LOG_DAYS=30
         private val SENT_KINDS=setOf("heartbeat","score_report","alert","message","control")
+        /** Longer than any message is met again on the way back through a chat; every sighting starts the time anew. */
+        private const val CAPTURE_SEEN_KEEP=180*DAY
         private const val SEEN_KEEP=2*FamilySecurity.CONTENT_RECORD_WINDOW_MS
     }
     private val app=ctx.applicationContext
@@ -106,6 +110,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         riskSchema(db)
         sentLogSchema(db)
         riskTagsSchema(db)
+        contentFreeSchema(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2)upgradeConversationSchema(db)
@@ -131,6 +136,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(oldVersion<11)addColumn(db,"seen","stored_at","INTEGER")
         if(oldVersion<12)sentLogSchema(db)
         if(oldVersion<13)riskTagsSchema(db)
+        if(oldVersion<14) {
+            contentFreeSchema(db)
+            db.execSQL("UPDATE risk_tombstones SET label='',up_to=deleted_at")
+            db.execSQL("INSERT OR IGNORE INTO archive_maintenance VALUES(1)")   // so the removed labels leave the file as well
+        }
         if(oldVersion<9) {
             // Before schema 9 a thread was keyed by account, label and kind and risk_unknown meant "counted, not stored".
             // From 9 a thread is keyed by its label alone and risk_unknown means "set aside as a group", so nothing carries over.
@@ -140,6 +150,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 LocalVault.preferences(app).edit().remove("scores_last_scored").remove("scores_last_review").putBoolean("scores_report_due",true).commit()
             }
         }
+    }
+    /** 14: outbox rows know whether they carry content (unknown counts as content), handled message ids get an age, and a deletion keeps no account label. */
+    private fun contentFreeSchema(db:SQLiteDatabase) {
+        addColumn(db,"outbox","content","INTEGER NOT NULL DEFAULT 1")
+        addColumn(db,"capture_seen","stored_at","INTEGER")
+        addColumn(db,"risk_tombstones","up_to","INTEGER")
+        db.execSQL("CREATE TABLE IF NOT EXISTS risk_deleted(scope TEXT PRIMARY KEY,up_to INTEGER NOT NULL)")
     }
     private fun sentLogSchema(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS sent_log(scope TEXT NOT NULL,kind TEXT NOT NULL,sent_at INTEGER NOT NULL)")
@@ -155,7 +172,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
     }
-    fun sentLog(scope:String,limit:Int=50):List<SentEntry> = readableDatabase.rawQuery("SELECT kind,sent_at FROM sent_log WHERE scope=? ORDER BY sent_at DESC,rowid DESC LIMIT ?",arrayOf(scope,limit.toString()))
+    fun sentLog(scope:String,limit:Int=50,now:Long=System.currentTimeMillis()):List<SentEntry> = readableDatabase.rawQuery("SELECT kind,sent_at FROM sent_log WHERE scope=? AND sent_at>=? ORDER BY sent_at DESC,rowid DESC LIMIT ?",arrayOf(scope,(now-SENT_LOG_DAYS*DAY).toString(),limit.toString()))
         .use{c->buildList{while(c.moveToNext())add(SentEntry(c.getString(0),c.getLong(1)))}}
     fun clearSentLog(scope:String) { writableDatabase.delete("sent_log","scope=?",arrayOf(scope)) }
     private fun retentionSchema(db:SQLiteDatabase) {
@@ -215,7 +232,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     /** When [id] was first queued here (its lifetime started then), or null. */
     fun enqueuedAt(scope:String,id:String):Long? = readableDatabase.rawQuery("SELECT expires FROM outbox_lifetimes WHERE scope=? AND id=?",arrayOf(scope,id))
         .use{if(it.moveToFirst())it.getLong(0)-PENDING_TTL else null}
-    fun pruneExpired(scope:String,now:Long=System.currentTimeMillis(),pruneSeen:Boolean=false):Int {
+    fun pruneExpired(scope:String,now:Long=System.currentTimeMillis(),pruneSeen:Boolean=false,seenKeep:Long=SEEN_KEEP):Int {
         val db=writableDatabase;db.beginTransaction()
         try {
             // Child: a record that waited for a parent receipt and leaves by its deadline was never confirmed delivered (heartbeats aside).
@@ -225,7 +242,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             if(undelivered)check(LocalVault.preferences(app).edit().putLong(DeliveryHealth.EXPIRED_AT_MS,now).commit())
             db.execSQL("INSERT OR IGNORE INTO seen(scope,id) SELECT scope,id FROM evidence WHERE scope=? AND expires<=?",arrayOf(scope,now))
             db.execSQL("INSERT OR IGNORE INTO seen(scope,id) SELECT scope,id FROM fragments WHERE scope=? AND expires<=?",arrayOf(scope,now))
-            db.execSQL("INSERT OR IGNORE INTO capture_seen SELECT scope,id FROM outbox_lifetimes WHERE scope=? AND expires<=?",arrayOf(scope,now))
+            db.execSQL("INSERT OR IGNORE INTO capture_seen(scope,id) SELECT scope,id FROM outbox_lifetimes WHERE scope=? AND expires<=?",arrayOf(scope,now))
             db.execSQL("INSERT OR IGNORE INTO seen(scope,id) SELECT l.scope,l.id FROM outbox_lifetimes l WHERE l.scope=? AND l.expires<=? AND NOT EXISTS(SELECT 1 FROM evidence e WHERE e.scope=l.scope AND e.id=l.id)",arrayOf(scope,now))
             db.execSQL("UPDATE outbox_lifetimes SET expires=MIN(expires,?) WHERE scope=? AND id IN (SELECT id FROM evidence WHERE scope=? AND expires<=? UNION SELECT id FROM fragments WHERE scope=? AND expires<=?)",arrayOf(now,scope,scope,now,scope,now))
             db.execSQL("UPDATE outbox_lifetimes SET blocked=1 WHERE scope=? AND expires<=?",arrayOf(scope,now))
@@ -238,13 +255,25 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 if(evidence+fragments+outbox>0)arrayOf(scope) else arrayOf(scope,(now-PENDING_TTL).toString()))
             if(pruneSeen) {
                 db.execSQL("UPDATE seen SET stored_at=? WHERE scope=? AND stored_at IS NULL",arrayOf(now,scope))
-                db.execSQL("DELETE FROM seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM evidence e WHERE e.scope=seen.scope AND e.id=seen.id)",arrayOf(scope,now-SEEN_KEEP))
+                db.execSQL("DELETE FROM seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM evidence e WHERE e.scope=seen.scope AND e.id=seen.id)",arrayOf(scope,now-seenKeep))
             }
+            db.execSQL("UPDATE capture_seen SET stored_at=? WHERE scope=? AND stored_at IS NULL",arrayOf(now,scope))
+            db.execSQL("DELETE FROM capture_seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.scope=capture_seen.scope AND o.event_id=capture_seen.id)",arrayOf(scope,now-CAPTURE_SEEN_KEEP))
             pruneRisk(db,scope,now)
             db.execSQL("DELETE FROM sent_log WHERE scope=? AND sent_at<?",arrayOf(scope,now-SENT_LOG_DAYS*DAY))
             db.setTransactionSuccessful();return evidence+fragments+outbox+windows
         }finally{db.endTransaction()}
     }
+    /** Child: forgets the handled message ids of every family but [current], unless records of that family still wait to be sent. */
+    fun forgetOtherCaptures(current:String) {
+        val db=writableDatabase;db.beginTransaction()
+        try {
+            for(table in listOf("capture_seen","seen","outbox_lifetimes"))db.execSQL("DELETE FROM $table WHERE scope<>? AND scope NOT IN (SELECT scope FROM outbox)",arrayOf(current))
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    /** Child: how long handled ids are kept in both lists. */
+    fun pruneChild(scope:String,now:Long):Int = pruneExpired(scope,now,pruneSeen=true,seenKeep=CAPTURE_SEEN_KEEP)
     private fun transformRows(db:SQLiteDatabase,table:String,scope:String?=null,transform:(Cursor)->ContentValues) {
         var after=Long.MIN_VALUE
         while(true) {
@@ -529,10 +558,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         val has=db.rawQuery("PRAGMA table_info($table)",null).use{c->var found=false;while(c.moveToNext())if(c.getString(1)==column)found=true;found}
         if(!has)db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
     }
-    /** Remembers the deletion of score rows (all of a scope's, or those scored at or before [upTo]). */
+    /**
+     * Remembers the deletion of score rows (all of a scope's, or those scored at or before [upTo]), by blind index only: the name goes with
+     * the score. The index belongs to one family key, so [rotate] turns the rows into one time per family, up to which no score is taken.
+     */
     private fun tombstoneScores(db:SQLiteDatabase,scope:String,now:Long,upTo:Long?=null) {
-        db.execSQL("INSERT OR REPLACE INTO risk_tombstones(scope,label_index,label,deleted_at,notified_at) SELECT scope,label_index,label,?,first_reached_50 FROM risk_scores WHERE scope=?"+(if(upTo!=null)" AND scored_at<=?" else ""),
-            if(upTo!=null)arrayOf(now,scope,upTo) else arrayOf(now,scope))
+        db.execSQL("INSERT OR REPLACE INTO risk_tombstones(scope,label_index,label,deleted_at,notified_at,up_to) SELECT scope,label_index,'',?,first_reached_50,? FROM risk_scores WHERE scope=?"+(if(upTo!=null)" AND scored_at<=?" else ""),
+            if(upTo!=null)arrayOf(now,upTo,scope,upTo) else arrayOf(now,now,scope))
     }
     private fun scoreLabelKey(scope:String,label:String):String = index(scope,"score_label",label.trim().removePrefix("@").lowercase(Locale.ROOT))
     private fun protectScore(scope:String,label:String,result:String):ContentValues {
@@ -551,13 +583,15 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         tombstoneScores(db,scope,now,now-retentionDays(scope)*DAY)
         db.execSQL("DELETE FROM risk_scores WHERE scope=? AND scored_at<=?",arrayOf(scope,retention))
         db.execSQL("DELETE FROM risk_tombstones WHERE scope=? AND deleted_at<?",arrayOf(scope,(now-30*DAY).toString()))
+        db.execSQL("DELETE FROM risk_deleted WHERE scope=? AND up_to<?",arrayOf(scope,(now-60*DAY).toString()))
         db.execSQL("DELETE FROM risk_replay WHERE scope=? AND stored_at<?",arrayOf(scope,(now-RiskLimits.REPLAY_KEEP_MS).toString()))
         db.execSQL("DELETE FROM risk_state WHERE scope=? AND received_at<=?",arrayOf(scope,retention))
     }
     /** Child: content-free marker so a re-read message is neither stored nor alerted twice. True when [id] is new. */
-    fun captured(scope:String,id:String):Boolean = readableDatabase.rawQuery("SELECT 1 FROM capture_seen WHERE scope=? AND id=?",arrayOf(scope,id)).use{it.moveToFirst()}
-    fun markCaptured(scope:String,id:String):Boolean =
-        writableDatabase.insertWithOnConflict("capture_seen",null,ContentValues().apply{put("scope",scope);put("id",id)},SQLiteDatabase.CONFLICT_IGNORE)!=-1L
+    fun captured(scope:String,id:String,now:Long=System.currentTimeMillis()):Boolean = readableDatabase.rawQuery("SELECT 1 FROM capture_seen WHERE scope=? AND id=?",arrayOf(scope,id)).use{it.moveToFirst()}
+        .also{if(it)writableDatabase.execSQL("UPDATE capture_seen SET stored_at=? WHERE scope=? AND id=? AND (stored_at IS NULL OR stored_at<?)",arrayOf(now,scope,id,now-DAY))}
+    fun markCaptured(scope:String,id:String,now:Long=System.currentTimeMillis()):Boolean = !captured(scope,id,now) &&
+        writableDatabase.insertWithOnConflict("capture_seen",null,ContentValues().apply{put("scope",scope);put("id",id);put("stored_at",now)},SQLiteDatabase.CONFLICT_IGNORE)!=-1L
     /**
      * Child: stores one message of a one-to-one thread (caller's transaction) and enforces 60 messages per thread and 14 days.
      * [threadKey] is the normalised conversation label. The same message read through two routes is kept once, one to one:
@@ -731,7 +765,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             // Ids are kept 30 days (see pruneRisk), capped per scope.
             db.execSQL("DELETE FROM risk_replay WHERE scope=? AND seq NOT IN (SELECT seq FROM risk_replay WHERE scope=? ORDER BY seq DESC LIMIT 5000)",arrayOf(scope,scope))
             var reached=0
+            val deletedUpTo=db.rawQuery("SELECT up_to FROM risk_deleted WHERE scope=?",arrayOf(scope)).use{if(it.moveToFirst())it.getLong(0) else 0L}
             for(row in report.conversations) {
+                if(row.scoredAt<=deletedUpTo)continue
                 val key=scoreLabelKey(scope,row.label)
                 val old=db.rawQuery("SELECT scored_at,first_reached_50 FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(old!=null && row.scoredAt<old.first)continue
@@ -807,7 +843,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.setTransactionSuccessful();return events.size
         }finally{db.endTransaction()}
     }
-    fun enqueue(scope: String,id: String,wire: String,role:String="child",kind:String="urgent") {
+    /** [content]: the record holds message text, scores or an alert about a contact. [dueNow]: goes out at the next chance whatever older records wait for. */
+    fun enqueue(scope: String,id: String,wire: String,role:String="child",kind:String="urgent",content:Boolean=true,dueNow:Boolean=false) {
         require(role in setOf("parent","child") && kind in setOf("data","urgent","receipt","control"))
         val db=writableDatabase
         db.beginTransaction()
@@ -819,17 +856,17 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires) VALUES(?,?,?)",arrayOf(scope,event,now+PENDING_TTL))
         val expired=db.rawQuery("SELECT 1 FROM outbox_lifetimes WHERE scope=? AND id=? AND (expires<=? OR blocked=1)",arrayOf(scope,event,now.toString())).use{it.moveToFirst()}
         if(expired){db.setTransactionSuccessful();return}
-        val retry=db.rawQuery("SELECT retry_at,attempts FROM outbox WHERE scope=? AND role=? AND relay_kind=? AND relay_version=1 AND accepted=0 AND attempts>0 ORDER BY retry_at LIMIT 1",arrayOf(scope,role,kind)).use{if(it.moveToFirst())it.getLong(0) to it.getInt(1) else 0L to 0}
-        db.insertWithOnConflict("outbox",null,ContentValues().apply{put("scope",scope);put("id",id);put("event_id",id.substringBeforeLast(':',id));put("wire",wire);put("retry_at",retry.first);put("attempts",retry.second);put("role",role);put("relay_kind",kind);put("relay_version",1)},SQLiteDatabase.CONFLICT_IGNORE)
+        val retry=if(dueNow)0L to 0 else db.rawQuery("SELECT retry_at,attempts FROM outbox WHERE scope=? AND role=? AND relay_kind=? AND relay_version=1 AND accepted=0 AND attempts>0 ORDER BY retry_at LIMIT 1",arrayOf(scope,role,kind)).use{if(it.moveToFirst())it.getLong(0) to it.getInt(1) else 0L to 0}
+        db.insertWithOnConflict("outbox",null,ContentValues().apply{put("scope",scope);put("id",id);put("event_id",id.substringBeforeLast(':',id));put("wire",wire);put("retry_at",retry.first);put("attempts",retry.second);put("role",role);put("relay_kind",kind);put("relay_version",1);put("content",if(content)1 else 0)},SQLiteDatabase.CONFLICT_IGNORE)
         db.setTransactionSuccessful()
         }finally{db.endTransaction()}
     }
-    fun enqueueBatch(scope: String,frames: List<Pair<String,String>>,waitForReceipt: Boolean = false,role:String="child",kind:String="urgent") {
+    fun enqueueBatch(scope: String,frames: List<Pair<String,String>>,waitForReceipt: Boolean = false,role:String="child",kind:String="urgent",content:Boolean=true,dueNow:Boolean=false) {
         require(frames.isNotEmpty() && frames.all { it.first.isNotBlank() && it.second.toByteArray(Charsets.UTF_8).size < 4096 })
         val db=writableDatabase;db.beginTransaction()
         try {
             for((id,wire) in frames){
-                enqueue(scope,id,wire,role,kind)
+                enqueue(scope,id,wire,role,kind,content,dueNow)
                 if(waitForReceipt)db.execSQL("UPDATE outbox SET receipt=1 WHERE scope=? AND id=?",arrayOf(scope,id))
             }
             db.setTransactionSuccessful()
@@ -840,8 +877,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         val db=writableDatabase;db.beginTransaction()
         try {
             if(hasSeen(scope,id) && find(scope,id)==null){db.setTransactionSuccessful();return false}
-            val inserted=db.insertWithOnConflict("capture_seen",null,ContentValues().apply{put("scope",scope);put("id",id)},SQLiteDatabase.CONFLICT_IGNORE)
-            if(inserted == -1L){db.setTransactionSuccessful();return false}
+            if(!markCaptured(scope,id)){db.setTransactionSuccessful();return false}
             enqueueBatch(scope,frames,waitForReceipt,kind=if(priority>0)"urgent" else "data")
             db.execSQL("UPDATE outbox SET priority=? WHERE scope=? AND event_id=?",arrayOf(priority.coerceIn(0,3),scope,id))
             db.setTransactionSuccessful();return true
@@ -865,16 +901,22 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         "SELECT COUNT(*),SUM(CASE WHEN accepted=0 THEN 1 ELSE 0 END) FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst();it.getInt(0)>0 && it.getInt(1)==0}
     fun hasQueuedEvent(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst()}
-    fun due(scope: String,now: Long,role:String="child"): List<PendingEvidence> {
+    /** The scope is the child's own; [hold] is null when nothing is held. */
+    private fun mayLeave(hold:OutboxHold?):String = when {
+        hold==null -> ""
+        hold.only==null -> " AND content=0"
+        else -> " AND event_id='${hold.only.filter{it.isLetterOrDigit() || it=='-'}}'"
+    }
+    fun due(scope: String,now: Long,role:String="child",hold:OutboxHold?=null): List<PendingEvidence> {
         // now is the caller's retry horizon (including Long.MAX_VALUE in archive/export callers).
         val expiryNow=System.currentTimeMillis()
-        fun rows(condition:String,limit:Int)=readableDatabase.rawQuery("SELECT id,wire,receipt,relay_kind FROM outbox WHERE scope=? AND role=? AND retry_at<=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0) AND $condition ORDER BY accepted ASC,priority DESC,rowid LIMIT ?",arrayOf(scope,role,now.toString(),expiryNow.toString(),limit.toString())).use { c -> buildList { while(c.moveToNext())add(PendingEvidence(c.getString(0),c.getString(1),c.getInt(2)==1,c.getString(3))) } }
+        fun rows(condition:String,limit:Int)=readableDatabase.rawQuery("SELECT id,wire,receipt,relay_kind FROM outbox WHERE scope=? AND role=? AND retry_at<=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0) AND $condition${mayLeave(hold)} ORDER BY accepted ASC,priority DESC,rowid LIMIT ?",arrayOf(scope,role,now.toString(),expiryNow.toString(),limit.toString())).use { c -> buildList { while(c.moveToNext())add(PendingEvidence(c.getString(0),c.getString(1),c.getInt(2)==1,c.getString(3))) } }
         val high=rows("priority>0",24);val context=rows("priority=0",32-high.size)
         return if(context.isEmpty())rows("priority>0",32) else high+context
     }
-    fun nextRetry(scope: String,role: String,now: Long): Long? = readableDatabase.rawQuery("SELECT MIN(retry_at) FROM outbox WHERE scope=? AND role=? AND retry_at>? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)",arrayOf(scope,role,now.toString(),now.toString())).use{if(it.moveToFirst() && !it.isNull(0))it.getLong(0) else null}
+    fun nextRetry(scope: String,role: String,now: Long,hold:OutboxHold?=null): Long? = readableDatabase.rawQuery("SELECT MIN(retry_at) FROM outbox WHERE scope=? AND role=? AND retry_at>? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)${mayLeave(hold)}",arrayOf(scope,role,now.toString(),now.toString())).use{if(it.moveToFirst() && !it.isNull(0))it.getLong(0) else null}
     fun pendingCount(scope: String): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM outbox WHERE scope=?",arrayOf(scope)).use{it.moveToFirst();it.getInt(0)}
-    fun pendingEvent(scope:String,id:String):Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND id=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)",arrayOf(scope,id,System.currentTimeMillis().toString())).use{it.moveToFirst()}
+    fun pendingEvent(scope:String,id:String,hold:OutboxHold?=null):Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND id=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)${mayLeave(hold)}",arrayOf(scope,id,System.currentTimeMillis().toString())).use{it.moveToFirst()}
     fun controlConsumed(scope:String,id:String) {
         val db=writableDatabase;db.beginTransaction()
         try{db.execSQL("INSERT OR IGNORE INTO seen(scope,id) VALUES(?,?)",arrayOf(scope,id));db.delete("fragments","scope=? AND id=?",arrayOf(scope,id));db.setTransactionSuccessful()}
@@ -895,10 +937,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         writableDatabase.execSQL("UPDATE outbox SET accepted=1,retry_at=?+MIN(3600000,30000*(1 << MIN(attempts,7))),attempts=attempts+1 WHERE scope=? AND id=?",arrayOf(now,scope,id))
     }
     fun acknowledgeEvent(scope: String,id: String) { writableDatabase.delete("outbox","scope=? AND event_id=?",arrayOf(scope,id)) }
-    fun eventDue(scope: String,id: String,now: Long): Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND event_id=? AND accepted=0 AND retry_at<=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0) LIMIT 1",arrayOf(scope,id,now.toString(),System.currentTimeMillis().toString())).use{it.moveToFirst()}
+    fun eventDue(scope: String,id: String,now: Long,hold:OutboxHold?=null): Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND event_id=? AND accepted=0 AND retry_at<=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)${mayLeave(hold)} LIMIT 1",arrayOf(scope,id,now.toString(),System.currentTimeMillis().toString())).use{it.moveToFirst()}
     fun failed(scope: String,id: String,now: Long,role:String="child",kindOnly:String?=null) { writableDatabase.execSQL("UPDATE outbox SET retry_at=?+MIN(900000,30000*(1 << MIN(attempts,5))),attempts=attempts+1 WHERE scope=? AND role=? AND retry_at<=? AND (? IS NULL OR relay_kind=?) AND EXISTS(SELECT 1 FROM outbox WHERE scope=? AND id=?)",arrayOf(now,scope,role,now,kindOnly,kindOnly,scope,id)) }
     /** The relay refused this one record for good: back off it alone, never the alerts queued behind it. */
-    fun refusedAsExpired(scope: String,id: String,now: Long) { writableDatabase.execSQL("UPDATE outbox SET retry_at=?+900000,attempts=attempts+1 WHERE scope=? AND id=?",arrayOf(now,scope,id)) }
+    fun refusedAsExpired(scope: String,id: String,now: Long) { writableDatabase.execSQL("UPDATE outbox SET retry_at=?+900000,attempts=attempts+1,relay_version=2 WHERE scope=? AND id=?",arrayOf(now,scope,id)) }
+    /** The relay is reachable again: what it has not taken yet is due now, except ordinary conversation context (its mailbox may be full) and records it refused for good. */
+    fun relayReachable(scope: String) { writableDatabase.execSQL("UPDATE outbox SET retry_at=0 WHERE scope=? AND accepted=0 AND relay_version=1 AND relay_kind<>'data'",arrayOf(scope)) }
     // A manual first attempt must never cancel an issued backoff or a parent-receipt wait.
     fun retryNow(scope: String) { writableDatabase.execSQL("UPDATE outbox SET retry_at=0 WHERE scope=? AND accepted=0 AND attempts=0",arrayOf(scope)) }
     fun discardPending(scope:String) { discardPendingRows(scope,null,null) }
@@ -925,8 +969,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(old==new)return
         val db=writableDatabase;db.beginTransaction()
         try {
-            val pending=db.rawQuery("SELECT id,wire,receipt,event_id,priority,role,relay_kind,relay_version FROM outbox WHERE scope=? AND role='child'",arrayOf(old)).use { c -> buildList {
-                while(c.moveToNext())add(ContentValues().apply{put("scope",new);put("id",c.getString(0));put("wire",rekey(c.getString(1)));put("attempts",0);put("retry_at",0);put("receipt",c.getInt(2));put("accepted",0);put("event_id",c.getString(3));put("priority",c.getInt(4));put("role",c.getString(5));put("relay_kind",c.getString(6));put("relay_version",c.getInt(7))})
+            val pending=db.rawQuery("SELECT id,wire,receipt,event_id,priority,role,relay_kind,MIN(relay_version,1),content FROM outbox WHERE scope=? AND role='child'",arrayOf(old)).use { c -> buildList {
+                while(c.moveToNext())add(ContentValues().apply{put("scope",new);put("id",c.getString(0));put("wire",rekey(c.getString(1)));put("attempts",0);put("retry_at",0);put("receipt",c.getInt(2));put("accepted",0);put("event_id",c.getString(3));put("priority",c.getInt(4));put("role",c.getString(5));put("relay_kind",c.getString(6));put("relay_version",c.getInt(7));put("content",c.getInt(8))})
             } }
             for(row in pending)db.insertWithOnConflict("outbox",null,row,SQLiteDatabase.CONFLICT_IGNORE)
             db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires,blocked) SELECT ?,id,expires,blocked FROM outbox_lifetimes WHERE scope=?",arrayOf(new,old))
@@ -960,13 +1004,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 protectScore(new,label,result).apply{put("scope",new)
                     if(tags==null)putNull("tags") else put("tags",seal(new,"risk_scores",getAsString("label_index"),"tags",tags))}
             }
-            transformRows(db,"risk_tombstones",old) { c ->
-                val key=c.string("label_index")
-                val label=open(old,"risk_scores",key,"label",c.string("label"))
-                val moved=protectScore(new,label,"{}")
-                ContentValues().apply{put("scope",new);put("label_index",moved.getAsString("label_index"));put("label",moved.getAsString("label"))}
-            }
-            db.delete("risk_tombstones","scope=?",arrayOf(old))
+            db.execSQL("INSERT OR REPLACE INTO risk_deleted(scope,up_to) SELECT ?,latest FROM (SELECT MAX(up_to) AS latest FROM (SELECT up_to FROM risk_tombstones WHERE scope=? UNION ALL SELECT up_to FROM risk_deleted WHERE scope IN (?,?))) WHERE latest IS NOT NULL",arrayOf(new,old,old,new))
+            for(table in listOf("risk_tombstones","risk_deleted"))db.delete(table,"scope=?",arrayOf(old))
             db.execSQL("UPDATE OR IGNORE risk_state SET scope=? WHERE scope=?",arrayOf(new,old))
             db.execSQL("UPDATE OR IGNORE risk_replay SET scope=? WHERE scope=?",arrayOf(new,old))
             db.delete("risk_replay","scope=?",arrayOf(old))

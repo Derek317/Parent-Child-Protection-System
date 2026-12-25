@@ -216,24 +216,44 @@ object GuardEngine {
     }
     fun capturePausedByNotice(ctx: Context): Boolean = collectionAllowed(ctx) && !monitoringNoticeAllowed(ctx)
     fun transferAllowed(ctx: Context): Boolean = AppConsent.hasAccepted(ctx) && (getRole(ctx) != "child" || collectionAllowed(ctx))
+    /** Child: set while a stop is carried out: only the notice about the stop may still leave, and nothing new is captured. */
+    @Volatile private var stopping: OutboxHold? = null
     /**
-     * The child may always stop collection. With [noticeWaitMs] > 0 (UI path, background thread) one content-free
-     * "stopped by the child" notice is queued first and given that long to reach the relay, because afterwards nothing is sent.
+     * What this phone keeps in its queue now, whatever the state of the connection: on a child phone everything after a stop, and
+     * content while the monitoring notice cannot show. Heartbeats and safety notices go on in the second case, so the parent sees the pause.
      */
-    fun withdrawCollection(ctx: Context, discardPending: Boolean = true, noticeWaitMs: Long = 0L) {
+    internal fun outboxHold(ctx: Context): OutboxHold? = if (!isChildMode(ctx)) null else stopping ?: when {
+        !collectionAllowed(ctx) -> OutboxHold("")
+        !monitoringNoticeAllowed(ctx) -> OutboxHold()
+        else -> null
+    }
+    /**
+     * The child may always stop collection. From this call on nothing is captured and no queued record leaves. With [noticeWaitMs] > 0
+     * (UI path, background thread) one content-free "stopped by the child" notice alone is given that long to reach the relay.
+     * True when the relay took it; otherwise the teen is asked to tell the parent.
+     */
+    fun withdrawCollection(ctx: Context, discardPending: Boolean = true, noticeWaitMs: Long = 0L): Boolean {
+        var told = false
         // The stop must always take effect: nothing about the notice may prevent or crash it.
         try {
-            if (noticeWaitMs > 0L && isChildMode(ctx) && transferAllowed(ctx) && withdrawNoticeDue(ctx))
-                noticeToParent(ctx, "Capture Control", "子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。", noticeWaitMs)
+            if (noticeWaitMs > 0L && isChildMode(ctx) && transferAllowed(ctx) && withdrawNoticeDue(ctx)) {
+                val event = UUID.randomUUID().toString()
+                synchronized(pollLock) {
+                    stopping = OutboxHold(event)
+                    if (discardPending) discardPendingKeepingScores(ctx)
+                    relayGeneration++; CloudRelay.disconnect()   // ends a delivery that is running
+                }
+                told = noticeToParent(ctx, "Capture Control", "子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。", noticeWaitMs, event)
+                if (told) prefs(ctx).edit().putLong("withdraw_notice_rt", monotonicClock()).putString("withdraw_notice_boot", bootMarker(ctx)).apply()
+            }
         } catch (_: Exception) { }
-        withdrawNow(ctx, discardPending)
+        try { withdrawNow(ctx, discardPending) } finally { stopping = null }
+        return told
     }
-    /** At most one "collection stopped" notice per hour (monotonic), so resume then stop again cannot spam the parent. */
+    /** At most one delivered "collection stopped" notice per hour (monotonic), so resume then stop again cannot spam the parent. */
     private fun withdrawNoticeDue(ctx: Context): Boolean {
-        val p = prefs(ctx); val now = monotonicClock(); val boot = bootMarker(ctx); val last = p.getLong("withdraw_notice_rt", 0L)
-        if (last != 0L && p.getString("withdraw_notice_boot", "") == boot && now >= last && now - last < 60 * 60_000L) return false
-        p.edit().putLong("withdraw_notice_rt", now).putString("withdraw_notice_boot", boot).apply()
-        return true
+        val p = prefs(ctx); val now = monotonicClock(); val last = p.getLong("withdraw_notice_rt", 0L)
+        return last == 0L || p.getString("withdraw_notice_boot", "") != bootMarker(ctx) || now < last || now - last >= 60 * 60_000L
     }
     /** Test hook: simulates a failure while applying the stop. */
     @Volatile internal var withdrawFault: (() -> Unit)? = null
@@ -1629,14 +1649,16 @@ object GuardEngine {
     fun announceChildLeaving(ctx: Context, waitMs: Long) {
         if (isChildMode(ctx)) noticeToParent(ctx, "Role Guard", "子女手機已用家長主密碼確認，離開目前的家庭，回到未設定狀態。", waitMs)
     }
-    /** Queues one content-free alert and, off the main thread, waits up to [waitMs] for the relay to take it. */
-    private fun noticeToParent(ctx: Context, sender: String, text: String, waitMs: Long) {
-        val delivered = java.util.concurrent.CountDownLatch(1)
-        sendAlertFromChild(ctx, "tamper_attempt", sender, text, bypassDedupe = true) { _, _ -> delivered.countDown() }
+    /** Queues one content-free alert and, off the main thread, waits up to [waitMs] for the relay to take it. True when it did in that time. */
+    private fun noticeToParent(ctx: Context, sender: String, text: String, waitMs: Long, eventId: String = UUID.randomUUID().toString()): Boolean {
+        val delivered = java.util.concurrent.CountDownLatch(1); val told = AtomicBoolean(false)
+        sendAlertFromChild(ctx, "tamper_attempt", sender, text, bypassDedupe = true, eventId = eventId, dueNow = true) { ok, _ -> told.set(ok); delivered.countDown() }
+        CloudRelay.retryNow(ctx)   // a person is waiting: the phone's own back-off does not count now
         if (waitMs > 0L && android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             try { delivered.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         }
         beforeFamilySwitch?.invoke(ctx)
+        return told.get()
     }
 
     fun hasSecureParentCommands(ctx: Context): Boolean = FamilySecurity.validPublicKey(prefs(ctx).getString("parent_command_public_key", "") ?: "")
@@ -1670,10 +1692,10 @@ object GuardEngine {
 
     /** Queue observations and their content-free screen window atomically; network stays outside pollLock. */
     fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null):List<JSONObject> {
-        val accepted=mutableListOf<JSONObject>()
+        val accepted=mutableListOf<JSONObject>();var tellTeen=false
         try {
             synchronized(pollLock) {
-                if(!fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
+                if(stopping!=null || !fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
                 val token=getOrCreateFamilyToken(ctx);val scope=getChannelTopicForToken(token)
                 require(observations.size<=128){"Capture batch exceeds 128 observations"}
                 val rows=observations;val now=System.currentTimeMillis()
@@ -1725,12 +1747,15 @@ object GuardEngine {
                         sql.setTransactionSuccessful()
                     } finally {sql.endTransaction()}
                 }
+                // Alerts without text tell the teen where they are queued.
+                tellTeen=riskMode==RiskCapture.NORMAL && accepted.any{it.optString("reason")=="sexual_or_grooming_content"}
                 RiskLocal.sendContentFreeAlerts(ctx,contentFreeAlerts,expectedSession)
             }
         } catch(e:Exception) {
             accepted.clear();cpLastHttpStatus=L("未能保留對話 · ${e.javaClass.simpleName} · 請保持畫面並重試", "Could not keep the conversation · ${e.javaClass.simpleName} · keep the screen open and try again")
             return emptyList()
         }
+        if(tellTeen)TeenNotice.tell(ctx,TeenNotice.Kind.ALERT)
         if(accepted.isNotEmpty()){retryPendingAlerts(ctx,justQueued=true);ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))}
         return accepted
     }
@@ -1892,9 +1917,11 @@ object GuardEngine {
         /** Extra fields inside the record (signed with it after a QR pairing), and its event id: the heartbeat's delivery counters. */
         extra: JSONObject? = null,
         eventId: String = UUID.randomUUID().toString(),
+        /** A notice someone waits for: it does not take over the retry time of older records. */
+        dueNow: Boolean = false,
         onComplete: ((Boolean, String) -> Unit)? = null
     ) {
-        if (!transferAllowed(ctx)) {
+        if (!transferAllowed(ctx) || stopping.let { it != null && it.only != eventId }) {
             completeAlertCallback(onComplete, false, L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off")); return
         }
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
@@ -1934,7 +1961,7 @@ object GuardEngine {
             extra?.keys()?.forEach { put(it, extra.get(it)) }
         }.toString()
 
-        postEncryptedToChannel(ctx, topic, token, plain, onComplete,expectedSession)
+        postEncryptedToChannel(ctx, topic, token, plain, onComplete,expectedSession,dueNow)
         if (!bypass && !runCatching { FamilyEvidence(ctx).use { it.hasQueuedEvent(topic, eventId) } }.getOrDefault(false)) recentAlerts.remove(dedupeKey)
     }
 
@@ -2031,7 +2058,8 @@ object GuardEngine {
         token: String,
         plainJson: String,
         onComplete: ((Boolean, String) -> Unit)?,
-        expectedSession: Triple<String,String,Int>? = null
+        expectedSession: Triple<String,String,Int>? = null,
+        dueNow: Boolean = false
     ) {
         if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,L("擷取與待傳送已停止", "Capture and queued sending are stopped"));return}
         val payload = JSONObject(plainJson)
@@ -2047,7 +2075,7 @@ object GuardEngine {
                         // Signed after the scrub, so the signature covers exactly what leaves the phone; the receipt flag stays outside it.
                         val outer=signedForParent(ctx,payload.toString(),payload.getString("event_id"),receiptRequested) ?: payload.put("receipt_requested",receiptRequested)
                         val outgoing=AlertFrames.split(outer).mapIndexed { index,frame -> "${payload.getString("event_id")}:$index" to encryptPayload(token,frame.toString()) }
-                        FamilyEvidence(ctx).use { it.enqueueBatch(topic,outgoing,waitForReceipt=receiptRequested) };true
+                        FamilyEvidence(ctx).use { it.enqueueBatch(topic,outgoing,waitForReceipt=receiptRequested,content=RiskLocal.aboutAContact(payload.optString("reason")),dueNow=dueNow) };true
                     }
                 }
                 if(!queued){completeAlertCallback(onComplete,false,L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped"));return}
@@ -2083,7 +2111,7 @@ object GuardEngine {
             val frames=AlertFrames.split(wrapped).mapIndexed{index,frame->"$eventId:$index" to encryptPayload(token,frame.toString())}
             synchronized(pollLock) {
                 check(captureRelaySession(ctx)==origin)
-                FamilyEvidence(ctx).use{it.enqueueBatch(topic,frames,waitForReceipt=waits,role=origin.first,kind=if(type=="alert_receipt")"receipt" else "control")}
+                FamilyEvidence(ctx).use{it.enqueueBatch(topic,frames,waitForReceipt=waits,role=origin.first,kind=if(type=="alert_receipt")"receipt" else "control",content=(payload.optJSONArray("conversations")?.length() ?: 0)>0)}
                 if(onComplete!=null)deliveryCallbacks[topic to eventId]=DeliveryCallback(origin){success,message->
                     val same=captureRelaySession(ctx)==origin
                     completeAlertCallback(onComplete,same && success,if(same)message else L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped"))
@@ -2108,7 +2136,7 @@ object GuardEngine {
             val active=captureRelaySession(ctx)==callback.origin
             if(!active){if(deliveryCallbacks.remove(key,callback))completeAlertCallback(callback.complete,false,L("家庭配對已變更，原傳送已停止", "The family pairing changed, so the earlier sending was stopped"));continue}
             var accepted=false;var due=false
-            try { FamilyEvidence(ctx).use { db -> accepted=db.unacceptedEventCount(scope,key.second)==0;due=db.eventDue(scope,key.second,System.currentTimeMillis()) } }
+            try { FamilyEvidence(ctx).use { db -> accepted=db.unacceptedEventCount(scope,key.second)==0;due=db.eventDue(scope,key.second,System.currentTimeMillis(),outboxHold(ctx)) } }
             catch (_: Exception) {}
             if(!active || accepted || !due) {
                 if(deliveryCallbacks.remove(key,callback))completeAlertCallback(callback.complete,active && accepted,
@@ -2179,6 +2207,17 @@ object GuardEngine {
         check(editor.commit())
         addCheckpointLog(ctx,"CP3-RESET",L("子女手機已遠端重設；已停止信任其金鑰，須用 QR 碼重新配對", "The child phone was reset remotely; its key is no longer trusted, so pair again with a QR code"))
     }
+    /** Scope and monotonic time of the last [relayReady] that dropped the waits. */
+    @Volatile private var waitsDropped = "" to 0L
+    /** The family connection is ready: records the relay has not taken yet no longer wait. At most every five minutes, so a connection that fails right after it is ready cannot turn into a fast loop. */
+    fun relayReady(ctx: Context) {
+        val scope = getChannelTopic(ctx); val now = monotonicClock(); val last = waitsDropped
+        if (last.first != scope || now - last.second !in 0 until 5 * 60_000L) {
+            waitsDropped = scope to now
+            try { FamilyEvidence(ctx).use { it.relayReachable(scope) } } catch (_: Exception) { }   // the worker below meets and reports it
+        }
+        retryPendingAlerts(ctx)
+    }
     fun retryPendingAlerts(ctx: Context, force: Boolean = false, justQueued: Boolean = false) {
         if (!AppConsent.hasAccepted(ctx) || getRole(ctx)=="unconfigured") return
         try{prepareRelayOutbox(ctx)}catch(error:Exception){
@@ -2209,12 +2248,12 @@ object GuardEngine {
                 deliveryLoop@ while(transferAllowed(app) && captureRelaySession(app)==session) {
                     val next=relayRouteTokens(app).firstNotNullOfOrNull{token->
                         val scope=getChannelTopicForToken(token)
-                        val batch=FamilyEvidence(app).use{it.due(scope,System.currentTimeMillis(),session.first)}
+                        val batch=FamilyEvidence(app).use{it.due(scope,System.currentTimeMillis(),session.first,outboxHold(app))}
                         if(batch.isEmpty())null else Triple(token,scope,batch)
                     } ?: break
                     for(frame in next.third) {
                         if(!transferAllowed(app) || captureRelaySession(app)!=session)break@deliveryLoop
-                        if(!FamilyEvidence(app).use{it.pendingEvent(next.second,frame.id)})continue
+                        if(!FamilyEvidence(app).use{it.pendingEvent(next.second,frame.id,outboxHold(app))})continue
                         val result=CloudRelay.publishBlocking(app,next.first,frame.id,frame.wire,frame.kind)
                         if(result.written)lastResetEvent?.takeIf{it==next.second to frame.id.substringBeforeLast(':')}?.let{lastResetWritten=it}
                         synchronized(pollLock) {
@@ -2242,8 +2281,8 @@ object GuardEngine {
                 app.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(app.packageName))
                 // A new capture arriving as the worker exits must not be stranded.
                 try { if(!failed) {
-                    if(transferAllowed(app) && captureRelaySession(app)==session && relayRouteTokens(app).any{token->FamilyEvidence(app).use{it.due(getChannelTopicForToken(token),System.currentTimeMillis(),session.first).isNotEmpty()}})retryPendingAlerts(app)
-                    if(transferAllowed(app) && captureRelaySession(app)==session)relayRouteTokens(app).mapNotNull{token->FamilyEvidence(app).use{it.nextRetry(getChannelTopicForToken(token),session.first,System.currentTimeMillis())}}.minOrNull()?.let{wakeWhenNextRetryIsDue(app,it,session)}
+                    if(transferAllowed(app) && captureRelaySession(app)==session && relayRouteTokens(app).any{token->FamilyEvidence(app).use{it.due(getChannelTopicForToken(token),System.currentTimeMillis(),session.first,outboxHold(app)).isNotEmpty()}})retryPendingAlerts(app)
+                    if(transferAllowed(app) && captureRelaySession(app)==session)relayRouteTokens(app).mapNotNull{token->FamilyEvidence(app).use{it.nextRetry(getChannelTopicForToken(token),session.first,System.currentTimeMillis(),outboxHold(app))}}.minOrNull()?.let{wakeWhenNextRetryIsDue(app,it,session)}
                 } } catch(_:Exception) { failed=true }
                 // A lasting error is retried slowly, never in a loop.
                 if(failed && transferAllowed(app) && captureRelaySession(app)==session)wakeWhenNextRetryIsDue(app,System.currentTimeMillis()+DELIVERY_ERROR_RETRY_MS,session)
@@ -5160,15 +5199,18 @@ class MainActivity : Activity() {
         GuardEngine.pendingCapturePolicy(this).isNotEmpty()->L("只擷取傳入警報 · 已收到家長設定，點按此處閱讀及確認雙向範圍。", "Incoming alerts only · parent settings received. Tap here to read and confirm the two-way scope.")
         else->L("只擷取傳入警報 · 請家長先傳送雙向擷取設定，點按查看步驟。", "Incoming alerts only · ask your parent to send the two-way capture settings first. Tap to see the steps.")
     }
+    private val PARENT_NOT_TOLD get() = L("這次未能通知家長，請自行告訴他們你已停止。\nYour parent could not be told this time. Please tell them yourself that you stopped.", "Your parent could not be told this time. Please tell them yourself that you stopped.")
     private fun withdrawWithNotice(discard: Boolean, dialog: Dialog) {
         Toast.makeText(this, L("正在通知家長手機，然後停止…", "Telling the parent phone, then stopping…"), Toast.LENGTH_SHORT).show()
         thread {
-            val failed = try { GuardEngine.withdrawCollection(applicationContext, discard, noticeWaitMs = 6_000L); false } catch (_: Exception) { true }
+            var told = false
+            val failed = try { told = GuardEngine.withdrawCollection(applicationContext, discard, noticeWaitMs = 6_000L); false } catch (_: Exception) { true }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 if (failed) Toast.makeText(this, L("未能完成停止擷取；目前的設定保持不變，請重試。", "Could not finish stopping capture. The current settings are unchanged. Please try again."), Toast.LENGTH_LONG).show()
                 else dialog.dismiss()
                 renderUi()
+                if (!failed && !told) alert().setTitle(L("已停止", "Stopped")).setMessage(PARENT_NOT_TOLD).setPositiveButton(L("知道了", "OK"), null).show()
             }
         }
     }

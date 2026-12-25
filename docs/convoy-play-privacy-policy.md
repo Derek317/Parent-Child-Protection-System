@@ -39,7 +39,7 @@ The parent never receives message text, even in an emergency. The parent also se
 - **What my parent sees** shows the scores, account names and risk labels last sent.
 - **Sent log** lists the type and time of each record sent to the parent, without content, for at most 200 entries and 30 days.
 - The teen can **pause** (storing and analysis stop at once, stored messages are kept, the parent is told) or **withdraw** (the stored chat text on the teen's phone is deleted and the parent is told) at any time.
-- When an alert or a score of 50 or more goes to the parent, the teen's phone says so, says it can be wrong, and links to a help page (999 and the Anti-Scam Helpline 18222).
+- When a chat's score reaches 50 for the first time and goes to the parent, the teen's phone says so, says it can be wrong, and links to a help page (999 and the Anti-Scam Helpline 18222). A later score of the same chat is only listed in the Sent log.
 - The teen's phone checks in about every 15 minutes in the background to send a heartbeat when one is due and to ask the relay for parent commands. Android may delay this under battery saving.
 
 ## Pairing

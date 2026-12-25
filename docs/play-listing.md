@@ -31,7 +31,7 @@ What the teen controls
 - "What my parent sees" shows the teen exactly what the parent receives.
 - "Sent log" lists everything the phone has sent, by type and time.
 - The teen can pause or withdraw at any time. The parent is told.
-- When the parent is told about a risky chat, the teen is told too, with a help page.
+- When a chat's score first reaches 50 and goes to the parent, the teen is told too, with a help page.
 
 Languages: English and Traditional Chinese.
 

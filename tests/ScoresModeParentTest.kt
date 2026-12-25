@@ -302,7 +302,7 @@ class ScoresModeParentTest {
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); assertNotEquals(id, GuardEngine.scoresModePolicy(ctx)!!.policyId)
     }
     @Test fun schemaIsVersionEleven() {
-        FamilyEvidence(ctx).use { assertEquals(13, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(14, it.readableDatabase.version) }
     }
 
     // ---------- second review ----------
@@ -369,9 +369,10 @@ class ScoresModeParentTest {
         FamilyEvidence(ctx).use { db ->
             db.pruneExpired(scope, now + 8 * day); assertEquals(0, count("risk_scores")); assertEquals(1, count("risk_tombstones"))
             db.rotate(scope, "moved") { it }
-            assertEquals(1, count("risk_tombstones"))
-            db.readableDatabase.rawQuery("SELECT scope,label FROM risk_tombstones", null).use { c -> assertTrue(c.moveToFirst()); assertEquals("moved", c.getString(0)); assertFalse(c.getString(1).contains("alice")) }
-            db.pruneExpired("moved", now + 39 * day); assertEquals(0, count("risk_tombstones"))
+            // The index belongs to the old key: one time without a name takes over.
+            assertEquals(0, count("risk_tombstones"))
+            db.readableDatabase.rawQuery("SELECT scope,up_to FROM risk_deleted", null).use { c -> assertTrue(c.moveToFirst()); assertEquals("moved", c.getString(0)); assertEquals(now + 1 * day, c.getLong(1)) }
+            db.pruneExpired("moved", now + 62 * day); assertEquals(0, count("risk_deleted"))
         }
     }
     @Test fun aRowNotifiedWithinFourteenDaysDoesNotNotifyAgainEvenAfterDeletion() {
@@ -416,7 +417,7 @@ class ScoresModeParentTest {
             sql.execSQL("INSERT INTO risk_scores SELECT scope,label_index,label,result,scored_at,first_reached_50 FROM risk_scores_new")
             sql.execSQL("DROP TABLE risk_scores_new"); sql.version = 12
         }
-        FamilyEvidence(ctx).use { assertEquals(13, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(14, it.readableDatabase.version) }
         assertEquals(listOf("alice" to 42.0), scores().map { it.accountLabel to it.score })
         deliver(report(listOf(tagged("alice", at + 1, "image_request"))))
         assertEquals(setOf("image_request"), scores().single().tags)

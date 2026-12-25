@@ -280,7 +280,7 @@ object CloudRelay {
                 if(delay>0){flush?.cancel(false);flush=executor.schedule({sendNext()},delay,TimeUnit.MILLISECONDS);return}
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
-                val eligible=route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
+                val eligible=route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id,GuardEngine.outboxHold(ctx))}}
                     catch(_:Exception){fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)
@@ -308,7 +308,7 @@ object CloudRelay {
                         if(parentFamily)GuardEngine.parentRelayReady(true)
                         state(L("加密中繼已連線 · 家長收妥需另行確認", "Encrypted relay connected · The parent's receipt is confirmed separately"))
                         if(route!=null){route.onReady(message);sendNext();return}
-                        sendNext();if(!temporary)GuardEngine.retryPendingAlerts(ctx)
+                        sendNext();if(!temporary)GuardEngine.relayReady(ctx)
                     }
                     "accepted" -> {
                         require(message.optString("mode") in setOf("forwarded","buffered"))

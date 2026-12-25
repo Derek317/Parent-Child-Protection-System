@@ -376,6 +376,8 @@ internal object RiskLocal {
     /** Only meaningful once [contentFree] holds, i.e. a receipt is present: no agreed method then means the receipt cannot be read, which must fail closed (read nothing) rather than re-enable capture. */
     private fun readsNothing(ctx: Context): Boolean = agreedMethod(ctx).let { it == null || it == ScoresMethod.UPLOAD }
 
+    /** Alerts about a message or a contact, as opposed to the phone's own state. */
+    fun aboutAContact(reason: String): Boolean = reason in messageReasons
     /** Reasons whose alert text is message content; in content-free mode their text is dropped. */
     fun scrubsText(ctx: Context, reason: String): Boolean = reason in messageReasons && contentFree(ctx)
 
@@ -1220,6 +1222,8 @@ class RiskScoringJob : JobService() {
         }
         ownedJob = params.jobId; stoppedBySystem = false
         Thread({
+            // Back on screen before anything is analysed or sent (a restart or a swipe removes it).
+            try { GuardEngine.refreshMonitoringDisclosure(applicationContext) } catch (_: Exception) {}
             try { RiskBatch.run(applicationContext, scorerFactory) { RiskRunGuard.stopRequested() } }
             catch (e: Throwable) {
                 if (e is LinkageError) RiskModelStore.markNativeUnavailable(applicationContext)

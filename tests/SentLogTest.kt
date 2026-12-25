@@ -81,12 +81,13 @@ class SentLogTest {
     }
 
     @Test fun theLogKeepsTheNewest200EntriesPerScope() {
+        val base = System.currentTimeMillis() - 1000
         FamilyEvidence(ctx).use { db ->
-            for (n in 1..205) db.logSent("a", "heartbeat", n.toLong())
-            db.logSent("b", "alert", 1L)
+            for (n in 1..205) db.logSent("a", "heartbeat", base + n)
+            db.logSent("b", "alert", base)
             assertEquals(200, db.sentLog("a", 1000).size)
-            assertEquals(205L, db.sentLog("a", 1000).first().sentAt)
-            assertEquals(6L, db.sentLog("a", 1000).last().sentAt)
+            assertEquals(base + 205, db.sentLog("a", 1000).first().sentAt)
+            assertEquals(base + 6, db.sentLog("a", 1000).last().sentAt)
             assertEquals(1, db.sentLog("b").size)
         }
     }
@@ -102,7 +103,7 @@ class SentLogTest {
 
     @Test fun theNewestEntryComesFirstAndTheDefaultLimitIs50() {
         FamilyEvidence(ctx).use { db ->
-            for (n in 1..60) db.logSent("a", if (n == 60) "alert" else "heartbeat", n.toLong())
+            for (n in 1..60) db.logSent("a", if (n == 60) "alert" else "heartbeat", System.currentTimeMillis() - 1000 + n)
             assertEquals(50, db.sentLog("a").size)
             assertEquals("alert", db.sentLog("a").first().kind)
         }
@@ -117,7 +118,7 @@ class SentLogTest {
             val sql = db.writableDatabase; sql.execSQL("DROP TABLE sent_log"); sql.version = 11
         }
         FamilyEvidence(ctx).use { db ->
-            assertEquals(13, db.readableDatabase.version)
+            assertEquals(14, db.readableDatabase.version)
             assertEquals(1, count("risk_store")); assertEquals(1, count("seen")); assertEquals(1, count("outbox"))
             db.logSent("a", "alert", now)
             assertEquals(listOf("alert"), db.sentLog("a").map { it.kind })
@@ -126,7 +127,7 @@ class SentLogTest {
 
     @Test fun aFamilyPurgeClearsTheLog() {
         pairedChild()
-        FamilyEvidence(ctx).use { it.logSent(scope, "alert", 1L); it.logSent("other", "alert", 1L) }
+        FamilyEvidence(ctx).use { val now = System.currentTimeMillis(); it.logSent(scope, "alert", now); it.logSent("other", "alert", now) }
         RiskLocal.resetFamily(ctx)
         assertEquals(emptyList<SentEntry>(), log())
         assertEquals(1, FamilyEvidence(ctx).use { it.sentLog("other").size })
