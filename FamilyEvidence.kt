@@ -325,7 +325,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 put("sender",label.trim().removePrefix("@").lowercase(Locale.ROOT))
                 put("conversation_key",if(captured)alert.getString("conversation_key") else "legacy:"+label.trim().removePrefix("@").lowercase(Locale.ROOT))
                 put("conversation_label",label);put("account_label",alert.optString("account_label"))
-                put("direction",if(captured)alert.optString("direction","unknown") else "unknown")
+                // A content-free alert says which side wrote the message; other alerts do not know.
+                put("direction",alert.optString("direction").takeIf{captured || alert.optBoolean("content_free") && it in setOf("incoming","outgoing")} ?: "unknown")
                 put("kind",if(captured || alert.optString("reason") in setOf("stranger_message","sexual_or_grooming_content"))"message" else "device")
                 put("actionable",if(ConversationCapture.actionable(alert))1 else 0)
                 put("capture_order",if(captured)alert.optLong("capture_order") else 0)
@@ -624,33 +625,28 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         db.insertWithOnConflict("risk_authors",null,ContentValues().apply{put("scope",scope);put("thread_index",thread);put("author_index",index(scope,"risk_author",author));put("seen_at",now)},SQLiteDatabase.CONFLICT_REPLACE)
         return db.rawQuery("SELECT COUNT(*) FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",arrayOf(scope,thread,(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst();it.getInt(0)}
     }
+    /** Child: a notification said that [threadKey] is a one-to-one chat. Blind index only, forgotten 14 days after it was last said. */
+    fun noteRiskDirect(scope:String,threadKey:String,now:Long) {
+        writableDatabase.insertWithOnConflict("risk_authors",null,ContentValues().apply{put("scope",scope);put("thread_index",index(scope,"direct_thread",threadKey));put("author_index","direct");put("seen_at",now)},SQLiteDatabase.CONFLICT_REPLACE)
+    }
+    private fun riskDirect(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",
+        arrayOf(scope,index(scope,"direct_thread",threadKey),(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst()}
     /**
      * Child: sets a thread aside as a group chat (a group record, or a second incoming author): marks it first, then deletes
      * what was kept. True if it was not already marked. The marker is a blind index only and expires 14 days after last seen.
+     * A label a notification also gave to a one-to-one chat names two chats: only what was read from the screen, which may be
+     * the group's, is deleted. What notifications brought of the one-to-one chat stays, with its score; false then.
      */
     fun excludeRiskThread(scope:String,threadKey:String,now:Long):Boolean {
         val db=writableDatabase;val thread=index(scope,"conversation",threadKey)
         val fresh=!riskExcluded(scope,threadKey,now)
         noteRiskUnknown(scope,threadKey,now)
-        for(table in listOf("risk_store","risk_results","risk_threads","risk_authors"))db.delete(table,"scope=? AND thread_index=?",arrayOf(scope,thread))
-        return fresh
-    }
-    /**
-     * Child, import (caller's transaction): the conversation stored under [fromKey] continues as [toKey], as one thread. Its messages
-     * and results move to [toKey] (message ids, and so their sealing, are unchanged); its scoring state moves too unless [toKey] has
-     * its own; its author markers go. Nothing is deleted that is not moved, so the conversation keeps the score it had.
-     */
-    fun moveRiskThread(scope:String,fromKey:String,toKey:String) {
-        val db=writableDatabase;val from=index(scope,"conversation",fromKey);val to=index(scope,"conversation",toKey)
-        if(from==to)return
-        for(table in listOf("risk_store","risk_results"))db.execSQL("UPDATE $table SET thread_index=? WHERE scope=? AND thread_index=?",arrayOf(to,scope,from))
-        val hasOwn=db.rawQuery("SELECT 1 FROM risk_threads WHERE scope=? AND thread_index=?",arrayOf(scope,to)).use{it.moveToFirst()}
-        if(!hasOwn)db.rawQuery("SELECT label,scored_seq,sent_sig FROM risk_threads WHERE scope=? AND thread_index=?",arrayOf(scope,from)).use {
-            // The label is sealed to its thread, so it is opened and sealed again for the new one.
-            if(it.moveToFirst())db.insertOrThrow("risk_threads",null,ContentValues().apply{put("scope",scope);put("thread_index",to)
-                put("label",seal(scope,"risk_threads",to,"label",open(scope,"risk_threads",from,"label",it.getString(0))));put("scored_seq",it.getLong(1));put("sent_sig",it.getString(2))})
+        if(riskDirect(scope,threadKey,now)) {
+            db.delete("risk_store","scope=? AND thread_index=? AND source='visible_dm' AND matched=0",arrayOf(scope,thread))
+            return false
         }
-        for(table in listOf("risk_threads","risk_authors"))db.delete(table,"scope=? AND thread_index=?",arrayOf(scope,from))
+        for(table in listOf("risk_store","risk_results","risk_threads","risk_authors","risk_partial"))db.delete(table,"scope=? AND thread_index=?",arrayOf(scope,thread))
+        return fresh
     }
     /**
      * Child, import (caller's transaction): a chat whose two people the file does not tell apart. No text is kept and nothing is

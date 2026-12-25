@@ -254,7 +254,7 @@ internal enum class RiskCapture { NORMAL, CONTENT_FREE, ACTIVE, UPLOAD }
  */
 internal object RiskLocal {
     /** Bump when the consent wording changes: a child who agreed to older wording is asked again. */
-    private const val WORDING_VERSION = "2026-11-30-scores-v4"
+    private const val WORDING_VERSION = "2026-12-25-scores-v5"
     private const val RECEIPT_PURPOSE = "scores_consent_receipt"
     private const val POLICY_ID = "scores_policy_id"
     private const val POLICY_ENABLED = "scores_policy_enabled"
@@ -388,7 +388,8 @@ internal object RiskLocal {
 
     // ---------------- capture hooks (called from GuardEngine.captureMessages) ----------------
     /** The thread identity: the conversation label alone (no account, no kind), so every route to one conversation shares it. */
-    fun threadLabel(r: JSONObject): String = r.optString("conversation_label").trim().removePrefix("@").lowercase(Locale.ROOT)
+    fun threadLabel(r: JSONObject): String = r.optString("conversation_label").let { nameKey(it).ifEmpty { it.trim() } }   // a name of only "@" is still a name
+    private fun nameKey(name: String) = name.trim().removePrefix("@").lowercase(Locale.ROOT)
 
     private val background = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "Risk report").apply { isDaemon = true } }
     /** Test hook: waits for report work started after an exclusion. */
@@ -421,7 +422,8 @@ internal object RiskLocal {
      * While the child's agreement is current (also when paused) the thread's kind and incoming authors are tracked by blind index
      * only, no text: kind `group` sets the thread aside; kind `unknown` (screen reads, whose incoming messages carry no author)
      * is one-to-one until a second distinct incoming author shows; kind `direct` is one-to-one. A thread is identified by its
-     * label alone, so a group seen by notification is also set aside when the same title is read from the screen.
+     * label alone, so a group seen by notification is also set aside when the same title is read from the screen. A group with the
+     * title of a one-to-one chat does not end that chat's analysis: what a notification calls `direct` is always kept.
      */
     fun captureContentFree(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject, store: Boolean, now: Long): Boolean {
         if (!db.markCaptured(scope, r.getString("event_id"))) return false
@@ -433,13 +435,14 @@ internal object RiskLocal {
             val direction = r.optString("direction")
             if (kind == "group") {
                 // An untitled group is titled by its sender's name; that name must not set a one-to-one chat aside.
-                if (label != r.optString("author").trim().removePrefix("@").lowercase(Locale.ROOT) && db.excludeRiskThread(scope, label, now)) afterExclusion(ctx, db)
+                if (label != nameKey(r.optString("author")) && db.excludeRiskThread(scope, label, now)) afterExclusion(ctx, db)
                 return true
             }
             // Only group and unknown records keep a marker alive; a direct record never does, so a wrong marker can lapse.
-            if (db.riskExcluded(scope, label, now)) { if (kind != "direct") db.noteRiskUnknown(scope, label, now); return true }
+            if (kind == "direct") db.noteRiskDirect(scope, label, now)
+            else if (db.riskExcluded(scope, label, now)) { db.noteRiskUnknown(scope, label, now); return true }
             if (kind == "unknown" && direction == "incoming") {
-                val author = r.optString("author").trim().removePrefix("@").lowercase(Locale.ROOT)
+                val author = nameKey(r.optString("author"))
                 // The child's own handle is not "another person".
                 if (author.isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, author) && db.noteRiskAuthor(scope, label, author, now) > 1) {
                     if (db.excludeRiskThread(scope, label, now)) afterExclusion(ctx, db)
@@ -454,9 +457,31 @@ internal object RiskLocal {
         return true
     }
 
-    /** Sends a category-only alert (no text) for each record; the text is also dropped inside sendAlertFromChild. */
+    val GROUP_NAME get() = L("群組聊天 · group chat", "group chat")
+
+    /**
+     * Whom a content-free alert names: the person who wrote, when known, else the chat. Never the title of a known group: members
+     * choose it, it can name other people, and the parent would read it as one account.
+     */
+    private fun alertName(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject): String {
+        val author = r.optString("author").trim()
+        if (r.optString("direction") == "incoming" && nameKey(author).isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, nameKey(author))) return author
+        val kind = r.optString("conversation_kind", "unknown")
+        if (kind == "group" || kind != "direct" && db.riskExcluded(scope, threadLabel(r), System.currentTimeMillis())) return GROUP_NAME
+        return r.optString("conversation_label").ifBlank { "unknown" }
+    }
+
+    /**
+     * Sends a category-only alert (no text) for each record; the text is also dropped inside sendAlertFromChild. It says which side
+     * wrote the message, so the other person is not taken for the writer of the child's words; only under the agreement that says so.
+     */
     fun sendContentFreeAlerts(ctx: Context, records: List<JSONObject>, session: Triple<String, String, Int>?) {
-        for (r in records) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), r.optString("conversation_label").ifBlank { "unknown" }, "",
+        if (records.isEmpty()) return
+        val scope = GuardEngine.getChannelTopic(ctx)
+        val names = FamilyEvidence(ctx).use { db -> records.map { alertName(ctx, db, scope, it) } }
+        val agreed = consentState(ctx) == "accepted"
+        for ((r, name) in records.zip(names)) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), name, "",
+            extra = r.optString("direction").takeIf { agreed && it in setOf("incoming", "outgoing") }?.let { JSONObject().put("direction", it) },
             bypassDedupe = true, fromNotification = r.optString("capture_source") == "notification", expectedSession = session)
     }
 
@@ -814,7 +839,11 @@ internal object RiskMessages {
 internal object RiskReporter {
     const val FULL_RESEND_MS = 24L * 3_600_000L
     private const val IDS = "scores_report_ids"
-    private const val LAST_REPORT = "scores_last_report_ms"
+    internal const val LAST_REPORT = "scores_last_report_ms"
+    /** Child: blind indexes of the chats at 50 or above that the child was already told about. */
+    internal const val TOLD = "scores_told_threads"
+    /** A chat whose other person has no usable name still gets its row. */
+    private const val NO_NAME = "（沒有名稱 · no name）"
     /** QR-paired child: report id -> the (thread, signature) rows it carried, until the parent's receipt for it (or a purge). */
     private const val AWAITING = "scores_report_awaiting"
     /** QR-paired child: when the first scores report went out after a send that found none still waiting. */
@@ -832,13 +861,15 @@ internal object RiskReporter {
     }
 
     internal data class Merged(val row: RiskReportRow, val members: List<RiskReportRow>, val changed: Boolean)
-    private fun key(label: String) = label.take(RiskLimits.MAX_LABEL).trim().removePrefix("@").lowercase()
+    /** The name as sent, cut in one place so that names equal after the cut are one row. */
+    private fun sentLabel(label: String) = cutText(label, RiskLimits.MAX_LABEL).takeIf { it.trim().removePrefix("@").isNotBlank() } ?: NO_NAME
+    private fun key(label: String) = sentLabel(label).trim().removePrefix("@").lowercase()
 
     /** One row per normalised label: highest score; with none scored, the review reason of the latest; the latest time. */
-    internal fun merge(rows: List<RiskReportRow>): List<Merged> = rows.filter { key(it.label).isNotEmpty() }.groupBy { key(it.label) }.values.map { group ->
+    internal fun merge(rows: List<RiskReportRow>): List<Merged> = rows.groupBy { key(it.label) }.values.map { group ->
         val best = group.mapNotNull { it.score }.maxOrNull()
         val latest = group.maxByOrNull { it.scoredAt }!!
-        Merged(RiskReportRow("", latest.label.take(RiskLimits.MAX_LABEL), best, if (best != null) null else latest.reason, latest.scoredAt, tags = group.flatMap { it.tags }.toSet()), group, group.any { it.changed })
+        Merged(RiskReportRow("", sentLabel(latest.label), best, if (best != null) null else latest.reason, latest.scoredAt, tags = group.flatMap { it.tags }.toSet()), group, group.any { it.changed })
     }.sortedBy { it.row.scoredAt }
 
     /** Entries "scope|id" (older entries also carry a send time, ignored). */

@@ -2822,7 +2822,9 @@ class IgNotificationListener : NotificationListenerService() {
             }
 
             if (resolvedSender.isEmpty()) {
-                val candidateHeader = cleanTitle.ifEmpty { convHeader }
+                // Scores-only mode never sends a group's title.
+                val group = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION) && RiskLocal.contentFree(this)
+                val candidateHeader = if (group) RiskLocal.GROUP_NAME else cleanTitle.ifEmpty { convHeader }
                 if (selfDisplayName.isNotEmpty() && candidateHeader.equals(selfDisplayName, ignoreCase = true)) continue
                 resolvedSender = candidateHeader
             }
@@ -4882,8 +4884,8 @@ class MainActivity : Activity() {
         val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")L("作者未確認", "Author not confirmed") else message.optString("sender",L("未識別來源", "Unknown source"))}
         return when(message.optString("direction","unknown")) {
             "incoming"->L("對方 · $author", "Other person · $author")
-            "outgoing"->L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
-            else->if(message.optBoolean("content_free"))L("帳戶 · $author", "Account · $author") else L("方向未能判斷 · $author", "Direction unclear · $author")
+            "outgoing"->if(message.optBoolean("content_free"))L("子女寫的 · 與 $author 的聊天", "Written by your child · in the chat with $author") else L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
+            else->if(message.optBoolean("content_free"))L("帳戶 · $author（未說明誰寫）", "Account · $author (writer not stated)") else L("方向未能判斷 · $author", "Direction unclear · $author")
         }
     }
     private val NO_TEXT_NOTE get()=L("此提醒不含訊息文字：僅分數模式不分享訊息內容。", "This alert has no message text: scores-only mode does not share message content.")

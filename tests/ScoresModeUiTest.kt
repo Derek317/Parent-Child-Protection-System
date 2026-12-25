@@ -741,8 +741,8 @@ class ScoresChildUiTest {
         try {
             tag(c, "scores_consent_open").single().performClick()
             val text = UiSupport.texts(c.get().window.decorView).joinToString("\n")
-            for (needle in listOf("一對一對話", "最新 60 則", "14 天", "充電", "帳戶名稱", "風險分數", "不含訊息文字", "家長不會收到你的訊息", "PAN-12", "兩個方向都可能出錯", "隨時暫停", "撤回", "刪除", "未獲 Meta 批准",
-                "One-to-one Instagram chats that this app already reads are analysed", "cannot be told apart from group chats", "latest 60 messages", "trained and tested on invented chats", "cannot reliably tell sexual conversation","wrong in both directions", "Not approved by Meta")) assertTrue(needle, text.contains(needle))
+            for (needle in listOf("一對一對話", "最多 600 則", "每段最多 30 則", "最高分數", "你自己寫的訊息也一樣", "14 天", "充電", "帳戶名稱", "風險分數", "不含訊息文字", "家長不會收到你的訊息", "PAN-12", "兩個方向都可能出錯", "隨時暫停", "撤回", "刪除", "未獲 Meta 批准",
+                "One-to-one Instagram chats that this app already reads are analysed", "cannot be told apart from group chats", "Up to 600 messages", "up to 30 messages", "trained and tested on invented chats", "cannot reliably tell sexual conversation","wrong in both directions", "Not approved by Meta")) assertTrue(needle, text.contains(needle))
             assertFalse("no pre-ticked box", v(c).any { it is android.widget.CheckBox })
             assertEquals(0, tag(c, "scores_agree").count { !it.isEnabled })
             tag(c, "scores_not_now").single().performClick()

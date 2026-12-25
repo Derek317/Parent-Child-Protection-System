@@ -933,7 +933,7 @@ class ScoresModeChildTest {
         assertNotNull(ScoresReportCodec.parse(reports().last(), scope, System.currentTimeMillis()))
         assertTrue(RiskLocal.accept(ctx)); assertEquals("accepted", RiskLocal.consentState(ctx)); assertTrue(RiskLocal.active(ctx))
         val fresh = JSONObject(LocalVault.open(ctx, "scores_consent_receipt", ctx.getSharedPreferences("ig_guard_scores_consent", Context.MODE_PRIVATE).getString("receipt", "")!!))
-        assertEquals("2026-11-30-scores-v4", fresh.getString("version"))
+        assertEquals("2026-12-25-scores-v5", fresh.getString("version"))
     }
     @Test fun agreementFromBeforeRiskLabelsIsAskedForAgainOnAPageThatListsEveryLabel() {
         activate()
@@ -1300,9 +1300,9 @@ class ScoresModeChildTest {
         FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE risk_unknown SET seen_at=?", arrayOf(old)) }
         fun seen() = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT seen_at FROM risk_unknown", null).use { it.moveToFirst(); it.getLong(0) } }
         capture(note("Pal", "direct ${secret}", "incoming", 2000, kind = "direct"))
-        assertEquals("a direct record does not refresh the marker", old, seen()); assertEquals(0, count("risk_store"))
+        assertEquals("a direct record does not refresh the marker", old, seen()); assertEquals("and is kept: a notification that says one-to-one is believed", 1, count("risk_store"))
         capture(note("Pal", "unknown ${secret}", "incoming", 1000, kind = "unknown"))
-        assertTrue("an unknown-kind record does", seen() > old)
+        assertTrue("an unknown-kind record does", seen() > old); assertEquals("and is left out", 1, count("risk_store"))
     }
     @Test fun anUntitledGroupNamedAfterItsSenderDoesNotSetThatPersonsChatAside() {
         activate()
