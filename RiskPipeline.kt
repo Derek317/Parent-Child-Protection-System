@@ -265,6 +265,8 @@ internal object RiskLocal {
     private const val CHANGE_NOTICE = "scores_change_notice"
     /** Set when the parent switches the mode off after the child had agreed to manual upload: capture stays off until the child agrees to it. */
     private const val CAPTURE_HELD = "scores_capture_held"
+    /** The family ended while the child's agreement was in force ("off"), or while nothing may be read ("held"): the next pairing says so and holds again. */
+    private const val ENDED_BY_PAIRING = "scores_ended_by_pairing"
     private const val RECONSENT_WIPED = "scores_reconsent_wiped"
     internal const val REPORT_DUE = "scores_report_due"
     private const val PARENT_POLICY_ID = "scores_parent_policy_id"
@@ -480,6 +482,10 @@ internal object RiskLocal {
 
     /** Leaving the child role, a new family, or a remote reset: data plus all mode state and the consent receipt. */
     fun resetFamily(ctx: Context) {
+        // Not contentFree(): the child role may already be gone here. A second reset finds nothing in force and keeps the first mark.
+        val agreed = policyEnabled(ctx) && receiptPrefs(ctx).contains("receipt")
+        val ended = if (captureHeld(ctx) || agreed && readsNothing(ctx)) "held" else if (agreed) "off" else null
+        if (ended != null) prefs(ctx).edit().putString(ENDED_BY_PAIRING, ended).commit()
         wipeData(ctx)
         // The family ended: its queued reports could never be delivered. The chat text is already gone, so a failure here leaves nothing private behind.
         retrying("report") { RiskReporter.purgeQueued(ctx, GuardEngine.getChannelTopic(ctx)) }
@@ -538,6 +544,8 @@ internal object RiskLocal {
         val hold = !enabled && receiptPrefs(ctx).contains("receipt") && agreedMethod(ctx) != ScoresMethod.CAPTURE
         if (hold) editor.putBoolean(CAPTURE_HELD, true)
         if (!enabled) {
+            // A two-way confirmation given on the scores-only sheet never covered message text: the normal sheet has to ask again.
+            if (!prefs(ctx).getBoolean(GuardEngine.CAPTURE_ACK_TEXT, false)) editor.remove("capture_local_ack_id")
             editor.remove(PAUSED_AT).commit()
             receiptPrefs(ctx).edit().clear().commit()
             wipeData(ctx)
@@ -549,12 +557,22 @@ internal object RiskLocal {
         changed(ctx)
     }
 
+    /** Child: called when a new pairing is stored. An agreement that ended with the old pairing ends as openly as when the parent switches the mode off. */
+    fun applyEndedByPairing(ctx: Context) {
+        val ended = prefs(ctx).getString(ENDED_BY_PAIRING, null) ?: return
+        val editor = prefs(ctx).edit().remove(ENDED_BY_PAIRING).putString(CHANGE_NOTICE, "off")
+        if (ended == "held") editor.putBoolean(CAPTURE_HELD, true)
+        editor.commit()
+        postSwitchOffNotice(ctx, ended == "held", newPairing = true)
+        changed(ctx)
+    }
+
     /** "on" after the child agreed, "off" after the parent switched the mode off, until [acknowledgeChangeNotice]. */
     fun pendingChangeNotice(ctx: Context): String? = prefs(ctx).getString(CHANGE_NOTICE, null)?.takeIf { it == "on" || it == "off" }
     fun acknowledgeChangeNotice(ctx: Context) { prefs(ctx).edit().remove(CHANGE_NOTICE).commit() }
 
     /** One notification at the moment the parent's switch-off applies, on the monitoring-disclosure channel. */
-    private fun postSwitchOffNotice(ctx: Context, held: Boolean) {
+    private fun postSwitchOffNotice(ctx: Context, held: Boolean, newPairing: Boolean = false) {
         try {
             val manager = ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
             manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), android.app.NotificationManager.IMPORTANCE_LOW))
@@ -563,7 +581,7 @@ internal object RiskLocal {
             val text = if (held) L("你之前選擇手動上載，Convoy 不會讀取 Instagram 的通知或對話畫面，除非你在 App 內同意。\nYou chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.", "You chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.")
                 else L("先前的模式再次適用：如已啟用完整擷取，訊息會再傳送給家長。\nThe earlier mode applies again: if full capture is on, messages are sent to your parent again.", "The earlier mode applies again: if full capture is on, messages are sent to your parent again.")
             val notice = android.app.Notification.Builder(ctx, "child_disclosure").setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
-                .setContentTitle(L("Convoy · 家長已關閉「只傳分數」模式 (scores-only mode turned off)", "Convoy · Your parent turned off scores-only mode"))
+                .setContentTitle(if (newPairing) L("Convoy · 重新配對後，「只傳分數」模式已結束 (scores-only mode ended)", "Convoy · Scores-only mode ended with the new pairing") else L("Convoy · 家長已關閉「只傳分數」模式 (scores-only mode turned off)", "Convoy · Your parent turned off scores-only mode"))
                 .setContentText(text.replace("\n", " "))
                 .setStyle(android.app.Notification.BigTextStyle().bigText(text))
                 .setContentIntent(open).setAutoCancel(true).build()

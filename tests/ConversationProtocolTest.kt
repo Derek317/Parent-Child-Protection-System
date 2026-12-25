@@ -56,7 +56,7 @@ class ConversationProtocolTest {
         }}
         deliver(commands,"child")
         assertEquals(id,GuardEngine.pendingCapturePolicy(ctx));assertFalse(GuardEngine.fullCaptureEnabled(ctx))
-        assertTrue(GuardEngine.confirmFullCapture(ctx));assertTrue(GuardEngine.fullCaptureEnabled(ctx))
+        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true));assertTrue(GuardEngine.fullCaptureEnabled(ctx))
         val acks=FamilyEvidence(ctx).use{it.due(scope,Long.MAX_VALUE,"child")}
         assertTrue(acks.isNotEmpty())
         GuardEngine.setRole(ctx,"parent")
@@ -65,16 +65,16 @@ class ConversationProtocolTest {
         assertTrue(GuardEngine.parentFullCaptureConfirmed(ctx));assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))
     }
     @Test fun signedPolicyRequiresLocalAcknowledgmentAndNewFamilyClearsIt(){
-        assertFalse(GuardEngine.fullCaptureEnabled(ctx));assertFalse(GuardEngine.confirmFullCapture(ctx))
+        assertFalse(GuardEngine.fullCaptureEnabled(ctx));assertFalse(GuardEngine.confirmFullCapture(ctx,textWording=true))
         val p=policy();receive(p)
         assertEquals(p.getString("policy_id"),GuardEngine.pendingCapturePolicy(ctx));assertFalse(GuardEngine.fullCaptureEnabled(ctx))
-        assertTrue(GuardEngine.confirmFullCapture(ctx));assertTrue(GuardEngine.fullCaptureEnabled(ctx))
+        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true));assertTrue(GuardEngine.fullCaptureEnabled(ctx))
         GuardEngine.setFamilyToken(ctx,UUID.randomUUID().toString())
         assertFalse(GuardEngine.fullCaptureEnabled(ctx));assertEquals("",GuardEngine.pendingCapturePolicy(ctx))
     }
     @Test fun unsignedWrongScopeAndMalformedPolicyCannotBroadenCapture(){
         receive(policy(),signed=false);receive(policy().put("scope","other"));receive(policy().put("mode","anything"));receive(policy().put("schema_version",999))
-        assertEquals("",GuardEngine.pendingCapturePolicy(ctx));assertFalse(GuardEngine.confirmFullCapture(ctx))
+        assertEquals("",GuardEngine.pendingCapturePolicy(ctx));assertFalse(GuardEngine.confirmFullCapture(ctx,textWording=true))
     }
     @Test fun ordinaryCapturedRecordsAreArchivedWithoutAlertCallbackOrChartCount(){
         GuardEngine.setRole(ctx,"parent")
@@ -91,7 +91,7 @@ class ConversationProtocolTest {
         assertEquals(2,GuardEngine.getParentAlerts(ctx).size)
     }
     @Test fun capturePreservesBothSidesAndSourceIdentityAcrossReplay(){
-        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx))
+        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         val rows=listOf(CapturedText("friend","same words","incoming",author="friend",source="notification",messageTime=1000,sourceKey="one"),
             CapturedText("friend","same words","outgoing",author="child",source="notification",messageTime=1001,sourceKey="two"))
         assertEquals(2,GuardEngine.captureMessages(ctx,rows).size)
@@ -100,12 +100,12 @@ class ConversationProtocolTest {
         assertEquals(1,risk.size);assertFalse(GuardEngine.isFlaggedOffender(ctx,"friend"))
     }
     @Test fun realNotificationTextMatchingAStatusWordIsNotDiscarded(){
-        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx))
+        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         val rows=GuardEngine.captureMessages(ctx,listOf(CapturedText("friend","Seen","incoming",author="friend",source="notification",sourceKey="real-message")))
         assertEquals(1,rows.size);assertEquals("Seen",rows.single().getString("text"))
     }
     @Test fun scrollingOlderMessagesUsesObservedThreadOrderWithoutChangingTimestamps(){
-        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx))
+        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         val key=ConversationCapture.key("","friend")
         fun snapshot(vararg text:String)=GuardEngine.captureMessages(ctx,text.map{CapturedText("friend",it,"incoming")},key)
         val initial=snapshot("b","c")
@@ -120,7 +120,7 @@ class ConversationProtocolTest {
         }
     }
     @Test fun rollingNotificationBundleCommitsNewMessageAlongsidePreviouslySeenMessage(){
-        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx))
+        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         val a=CapturedText("friend","earlier message","incoming",author="friend",source="notification",messageTime=1000,sourceKey="event-a")
         val b=a.copy(text="newer message",messageTime=1001,sourceKey="event-b")
         GuardEngine.captureMessages(ctx,listOf(a))
@@ -134,7 +134,7 @@ class ConversationProtocolTest {
         }
     }
     @Test fun keyRotationKeepsAcknowledgedScopeAndDoesNotRequeueAnObservedSourceMessage(){
-        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx))
+        receive(policy());assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         val c=CapturedText("friend","same source","incoming",author="friend",source="notification",sourceKey="fixed-source",messageTime=1000)
         assertEquals(1,GuardEngine.captureMessages(ctx,listOf(c)).size)
         GuardEngine.setFamilyToken(ctx,UUID.randomUUID().toString(),preserveFamilyHistory=true)

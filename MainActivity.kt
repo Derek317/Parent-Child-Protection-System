@@ -1308,7 +1308,7 @@ object GuardEngine {
             // A QR pairing (design 2.5 C6): from now on every record to the parent is signed with this key.
             if (childKeyAlias != null) { forgetChildKey(ctx); editor.putString(CHILD_KEY_ALIAS, childKeyAlias).putBoolean(CHILD_QR_PAIRED, true) }
             check(editor.commit())
-            setRole(ctx, "child"); scheduleNextRandomHeartbeat(ctx)
+            setRole(ctx, "child"); RiskLocal.applyEndedByPairing(ctx); scheduleNextRandomHeartbeat(ctx)
             true
         }
     }
@@ -1485,6 +1485,8 @@ object GuardEngine {
 
     fun hasSecureParentCommands(ctx: Context): Boolean = FamilySecurity.validPublicKey(prefs(ctx).getString("parent_command_public_key", "") ?: "")
 
+    /** True only when the confirmed sheet said that message text can reach the parent (see [RiskLocal.receivePolicy]). */
+    internal const val CAPTURE_ACK_TEXT = "capture_ack_text_wording"
     fun pendingCapturePolicy(ctx:Context):String = prefs(ctx).getString("capture_policy_id","") ?: ""
     fun fullCaptureEnabled(ctx:Context):Boolean = captureServicesAvailable && isChildMode(ctx) && collectionAllowed(ctx) && hasSecureParentCommands(ctx) &&
         pendingCapturePolicy(ctx).isNotEmpty() && prefs(ctx).getString("capture_local_ack_id","")==pendingCapturePolicy(ctx)
@@ -1499,9 +1501,11 @@ object GuardEngine {
         val token=getOrCreateFamilyToken(ctx)
         postEncryptedToChannel(ctx,getChannelTopicForToken(token),token,payload.toString(),onComplete)
     }
-    fun confirmFullCapture(ctx:Context):Boolean = synchronized(pollLock) {
+    /** [textWording]: the sheet that was confirmed said the parent can receive messages. A confirmation of the scores-only wording counts only in that mode. */
+    fun confirmFullCapture(ctx:Context,textWording:Boolean):Boolean = synchronized(pollLock) {
         if(!isChildMode(ctx) || !hasSecureParentCommands(ctx) || pendingCapturePolicy(ctx).isEmpty())return@synchronized false
-        if(!prefs(ctx).edit().putString("capture_local_ack_id",pendingCapturePolicy(ctx)).commit())return@synchronized false
+        if(!textWording && !RiskLocal.contentFree(ctx))return@synchronized false
+        if(!prefs(ctx).edit().putString("capture_local_ack_id",pendingCapturePolicy(ctx)).putBoolean(CAPTURE_ACK_TEXT,textWording).commit())return@synchronized false
         val token=getOrCreateFamilyToken(ctx)
         postEncryptedToChannel(ctx,getChannelTopicForToken(token),token,JSONObject().put("type","capture_ack")
             .put("policy_id",pendingCapturePolicy(ctx)).put("schema_version",2).put("ts_ms",System.currentTimeMillis()).toString(),null)
@@ -2170,7 +2174,11 @@ object GuardEngine {
             else -> {}
         }
         val verified = gate as? ChildRecords.GateResult.Verified
-        if(verified!=null&&prefs(ctx).contains(PAIRING_PENDING_MS))check(prefs(ctx).edit().remove(PAIRING_PENDING_MS).commit())
+        if(verified!=null&&prefs(ctx).contains(PAIRING_PENDING_MS)) {
+            check(prefs(ctx).edit().remove(PAIRING_PENDING_MS).commit())
+            // A newly paired child starts without the scores mode: send it now, not after the child's next daily report.
+            if(RiskLocal.parentPolicy(ctx)?.enabled==true)try{resendScoresModePolicy(ctx)}catch(_:Exception){}
+        }
         val controlId=if(verified!=null)(if(verified.type in ConversationCapture.contentTypes)"" else "control:"+verified.id)
             else if(decrypted.optBoolean("relay_control"))decrypted.optString("event_id") else ""
         val envelope=if(verified!=null)verified.record else if(controlId.isNotEmpty())decrypted.optJSONObject("envelope") ?: return RelayConsumption.REJECTED else decrypted
@@ -5011,19 +5019,20 @@ class MainActivity : Activity() {
     private fun showFullCaptureNotice(t:ThemeColors) {
         if(!GuardEngine.isChildMode(this) || !GuardEngine.captureServicesAvailable)return
         val policy=GuardEngine.pendingCapturePolicy(this)
+        val contentFree=scoresContentFree()   // one wording for the whole sheet and for its confirmation
         showSheet(L("了解新的對話擷取範圍", "Understand the new conversation capture scope")) { dialog ->
             if(policy.isEmpty())addView(label(L("目前只擷取傳入警報，不會記錄子女傳出的 DM。\n\n1. 家長手機：提醒 → 對話記錄 → 雙向擷取尚未確認 → 傳送雙向擷取設定。\n2. 保持兩部手機連線，在此重新接收設定。\n3. 子女手機閱讀後，點按「我已了解，啟用雙向擷取」。\n\n未收到時，請家長再次傳送，並在連接與診斷檢查加密通道。", "Right now only incoming alerts are captured, and DMs you send are not recorded.\n\n1. Parent phone: Alerts → Conversation records → Two-way capture not confirmed yet → Send two-way capture settings.\n2. Keep both phones connected and receive the settings again here.\n3. After you read it on the child phone, tap “I understand, turn on two-way capture”.\n\nIf nothing arrives, ask your parent to send it again and check the encrypted channel under Connection and diagnostics."),13f,t.textSecondary,bottomPad=12))
             if(policy.isEmpty())addView(actionButton(L("重新接收家長設定", "Receive the parent's settings again"),t.btnPrimaryBg,t.btnPrimaryText) {
                     dialog.dismiss()
                     thread { GuardEngine.pollChannelOnce(applicationContext,since="all");runOnUiThread{if(!isDestroyed)renderUi()} }
                 })
-            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_NOTICE_MAIN else L("家長可收到 Instagram 實際擷取的傳入訊息；按「你的擷取範圍」選項，亦可包含已送出的傳出訊息及信任對象的一般脈絡。這比只轉傳部分傳入警報的範圍更廣。", "Your parent can receive the incoming Instagram messages that were actually captured. Depending on the options under “Your capture scope”, this can also include sent outgoing messages and general context from trusted contacts. This is wider than only forwarding some incoming alerts."),15f,t.textPrimary,bottomPad=16))
+            addView(label(if(contentFree)ScoresChildCopy.MODE_NOTICE_MAIN else L("家長可收到 Instagram 實際擷取的傳入訊息；按「你的擷取範圍」選項，亦可包含已送出的傳出訊息及信任對象的一般脈絡。這比只轉傳部分傳入警報的範圍更廣。", "Your parent can receive the incoming Instagram messages that were actually captured. Depending on the options under “Your capture scope”, this can also include sent outgoing messages and general context from trusted contacts. This is wider than only forwarding some incoming alerts."),15f,t.textPrimary,bottomPad=16))
             addView(label(L("此版本不再讀取 DM、留言及限時動態輸入框的未送出文字；只使用輸入框位置及提示辨識畫面。舊版已保留的草稿仍可查看及刪除；已排隊的舊記錄仍可能送達。", "This version no longer reads unsent text in DM, comment and story boxes. It only uses the box position and its hint to recognise the screen. Drafts kept by an older version can still be viewed and deleted, and old records already in the queue may still be delivered."),14f,t.textSecondary,bottomPad=14))
-            addView(label(if(scoresContentFree())ScoresChildCopy.MODE_NOTICE_TRANSPORT else L("內容會先在此手機加密，經本 App 的 Cloudflare 中繼傳送至配對家長手機。手機上新待傳記錄最多保留 72 小時；中繼站上未被取走的密文最多保留 7 天；家長新封存預設 30 天，可縮短為 7 天，個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。開發者及 Cloudflare 可處理密文及連線資料，中繼不會取得家庭解密金鑰。", "Content is encrypted on this phone first, then sent through this app's Cloudflare relay to the paired parent phone. New queued records stay on the phone for up to 72 hours. Ciphertext on the relay that is not collected stays for up to 7 days. New parent archives are kept for 30 days by default, which can be shortened to 7 days, and a single record can be kept on purpose once for 90 days. Old archives must be previewed and the time limit confirmed before it applies. The developer and Cloudflare can handle ciphertext and connection data, and the relay never gets the family decryption key."),14f,t.textSecondary,bottomPad=14))
+            addView(label(if(contentFree)ScoresChildCopy.MODE_NOTICE_TRANSPORT else L("內容會先在此手機加密，經本 App 的 Cloudflare 中繼傳送至配對家長手機。手機上新待傳記錄最多保留 72 小時；中繼站上未被取走的密文最多保留 7 天；家長新封存預設 30 天，可縮短為 7 天，個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。開發者及 Cloudflare 可處理密文及連線資料，中繼不會取得家庭解密金鑰。", "Content is encrypted on this phone first, then sent through this app's Cloudflare relay to the paired parent phone. New queued records stay on the phone for up to 72 hours. Ciphertext on the relay that is not collected stays for up to 7 days. New parent archives are kept for 30 days by default, which can be shortened to 7 days, and a single record can be kept on purpose once for 90 days. Old archives must be previewed and the time limit confirmed before it applies. The developer and Cloudflare can handle ciphertext and connection data, and the relay never gets the family decryption key."),14f,t.textSecondary,bottomPad=14))
             addView(label(L("只能保留通知及畫面實際提供的內容；未顯示、未擷取或已過期的內容無法復原。確認範圍不代表 App 已獲法律認證或 Meta 授權。可在「你的擷取範圍」停止擷取及待傳送，並選擇捨棄佇列；也可在 Android 撤銷權限。已送達家長的副本需另行刪除。", "Only what notifications and the screen actually provide can be kept. Content that was not shown, not captured or has expired cannot be recovered. Confirming the scope does not mean the app has legal certification or Meta's authorization. You can stop capture and queued sending under “Your capture scope” and choose to discard the queue, or withdraw the permissions in Android. Copies that already reached your parent must be deleted separately."),13f,t.textMuted,bottomPad=18))
             if(policy.isNotEmpty() && !GuardEngine.fullCaptureEnabled(this@MainActivity)) {
                 addView(actionButton(L("我已了解，啟用雙向擷取", "I understand, turn on two-way capture"),t.btnPrimaryBg,t.btnPrimaryText,critical=true) {
-                    if(GuardEngine.pendingCapturePolicy(this@MainActivity)==policy && GuardEngine.confirmFullCapture(this@MainActivity)) {
+                    if(GuardEngine.pendingCapturePolicy(this@MainActivity)==policy && GuardEngine.confirmFullCapture(this@MainActivity,textWording=!contentFree)) {
                         dialog.dismiss();renderUi()
                     } else Toast.makeText(this@MainActivity,L("設定已變更，請重新確認家庭及擷取範圍。", "The settings changed. Please confirm the family and capture scope again."),Toast.LENGTH_LONG).show()
                 })

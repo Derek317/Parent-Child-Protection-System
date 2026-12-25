@@ -51,7 +51,7 @@ class ChildWireValidityTest {
     @Test fun overlappingCaptureAfterTheClockStepsBackStaysValid() {
         QrPairing.pairChild(ctx, FamilySecurity.newSigningIdentity())
         prefs.edit().putString("capture_policy_id", UUID.randomUUID().toString()).commit()
-        assertTrue(GuardEngine.confirmFullCapture(ctx))
+        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         fun scan(vararg texts: String) = GuardEngine.captureMessages(ctx, texts.map { CapturedText("peer", it, "incoming", author = "peer") },
             ConversationCapture.key("", "peer", "unknown"))
         assertTrue(scan("first line", "second line", "third line").isNotEmpty())

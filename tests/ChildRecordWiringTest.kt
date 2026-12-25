@@ -48,7 +48,7 @@ class ChildRecordWiringTest {
         // Full capture confirmed (capture_ack) and a captured message.
         val policy = UUID.randomUUID().toString()
         prefs.edit().putString("capture_policy_id", policy).commit()
-        assertTrue(GuardEngine.confirmFullCapture(ctx))
+        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         assertEquals(1, GuardEngine.captureMessages(ctx, listOf(CapturedText("stranger", "send nudes", "incoming", author = "stranger", sourceKey = "k1"))).size)
         GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_handle")                                          // sync_child_handle
         GuardEngine.sendAlertFromChild(ctx, "test_alert", "測試", "test", bypassDedupe = true)                 // test alert
@@ -113,7 +113,7 @@ class ChildRecordWiringTest {
     @Test fun aRepostOfAlreadyQueuedMessagesSignsNothing() {
         QrPairing.pairChild(ctx, parent)
         prefs.edit().putString("capture_policy_id", UUID.randomUUID().toString()).commit()
-        assertTrue(GuardEngine.confirmFullCapture(ctx))
+        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         val batch = (1..10).map { CapturedText("stranger", "message $it", "incoming", author = "stranger", sourceKey = "k$it") }
         val calls = mutableMapOf<String, Int>()
         TestKeyStore.onLoad = {

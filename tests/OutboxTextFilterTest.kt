@@ -43,7 +43,7 @@ class OutboxTextFilterTest {
     private fun pairedChildWithQueuedText(): String {
         val token = QrPairing.pairChild(ctx, parent).token
         prefs.edit().putString("capture_policy_id", UUID.randomUUID().toString()).commit()
-        assertTrue(GuardEngine.confirmFullCapture(ctx))
+        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         assertEquals(1, GuardEngine.captureMessages(ctx, listOf(CapturedText("stranger", "send nudes", "incoming", author = "stranger", sourceKey = "k1"))).size)
         assertTrue(innerTypeByEvent(token).values.toString(), "captured_message" in innerTypeByEvent(token).values)
         return token

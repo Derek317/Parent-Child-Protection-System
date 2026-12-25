@@ -66,7 +66,7 @@ class SentLogTest {
     @Test fun aCapturedMessageWithTextIsLoggedAsAMessage() {
         pairedChild(); clearQueue()
         prefs.edit().putString("capture_policy_id", UUID.randomUUID().toString()).commit()
-        assertTrue(GuardEngine.confirmFullCapture(ctx))
+        assertTrue(GuardEngine.confirmFullCapture(ctx,textWording=true))
         assertEquals(1, GuardEngine.captureMessages(ctx, listOf(CapturedText("stranger", marker, "incoming", author = "stranger", sourceKey = "k1"))).size)
         relayAcceptsEverything()
         assertEquals(listOf("control", "message"), log().map { it.kind }.sorted())
