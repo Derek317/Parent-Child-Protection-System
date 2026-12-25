@@ -65,6 +65,7 @@ Limits you should know
 | `RECEIVE_BOOT_COMPLETED`, job scheduling | Background check-in about every 15 minutes |
 | `ACCESS_NETWORK_STATE` | Lets Android run the parent phone's background check only when there is a connection |
 | `USE_BIOMETRIC` | The parent unlocks the parent screens with the phone's own fingerprint or screen lock |
+| `HIDE_OVERLAY_WINDOWS` | While Convoy is on screen, Android 12 and later hide windows that other apps draw over it, so that nobody can be tricked into a tap |
 | AccessibilityService | **Not in the Play edition** |
 | NotificationListenerService | **Not in the Play edition** |
 

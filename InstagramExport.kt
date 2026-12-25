@@ -68,20 +68,20 @@ internal object InstagramExport {
 
     /**
      * Parses [input]. The content decides what it is, not a file name. [childName] is the account name stored for the child, or null.
-     * Messages dated before [since] are dropped while reading (their senders still count). No Android UI and no storage: the result is plain objects.
+     * Messages dated before [since] are dropped while reading (their senders still count), and so is what was written in the child's [private] time. No Android UI and no storage: the result is plain objects.
      */
-    fun parse(input: InputStream, childName: String?, limits: ExportLimits = ExportLimits(), since: Long? = null): ParsedExport = try {
+    fun parse(input: InputStream, childName: String?, limits: ExportLimits = ExportLimits(), since: Long? = null, private: List<LongRange> = emptyList()): ParsedExport = try {
         val files = LinkedHashMap<String, MutableList<RawFile>>()
         val head = PushbackInputStream(input, 64)
         val start = ByteArray(64)
         val got = readFully(head, start)
         if (got > 0) head.unread(start, 0, got)
-        if (got >= 2 && start[0] == 'P'.code.toByte() && start[1] == 'K'.code.toByte()) readZip(head, limits, since, files)
+        if (got >= 2 && start[0] == 'P'.code.toByte() && start[1] == 'K'.code.toByte()) readZip(head, limits, since, private, files)
         else {
             // Told from its first characters, so a large HTML file is refused for what it is, and at once.
             if (isHtml(String(start, 0, got, Charsets.UTF_8))) throw Failure(ImportResult.HTML_FORMAT)
             val bytes = readBounded(head, limits.maxEntryBytes)
-            files.getOrPut("") { mutableListOf() }.add(parseFile(bytes, 0, limits, since))
+            files.getOrPut("") { mutableListOf() }.add(parseFile(bytes, 0, limits, since, private))
         }
         if (files.isEmpty()) ParsedExport(ImportResult.NOTHING_FOUND) else assemble(files, childName, limits)
     } catch (f: Failure) {
@@ -118,7 +118,7 @@ internal object InstagramExport {
 
     private fun unsafeName(name: String) = name.contains("..") || name.startsWith("/") || name.startsWith("\\") || name.contains('\u0000') || DRIVE.containsMatchIn(name)
 
-    private fun readZip(input: InputStream, limits: ExportLimits, since: Long?, files: MutableMap<String, MutableList<RawFile>>) {
+    private fun readZip(input: InputStream, limits: ExportLimits, since: Long?, private: List<LongRange>, files: MutableMap<String, MutableList<RawFile>>) {
         var entries = 0
         var messageBytes = 0L
         var inflated = 0L
@@ -145,7 +145,7 @@ internal object InstagramExport {
             }
             if (out != null) {
                 val match = FILE_NAME.find(name)!!
-                val file = parseFile(out.toByteArray(), match.groupValues[2].toInt(), limits, since)
+                val file = parseFile(out.toByteArray(), match.groupValues[2].toInt(), limits, since, private)
                 // What is kept counts: the whole file if it keeps a message, else only the names it keeps.
                 messageBytes += if (file.messages.isNotEmpty()) size else (file.senders + file.participants).sumOf { it.length.toLong() }
                 if (messageBytes > limits.maxMessageBytes) throw Failure(ImportResult.TOO_LARGE)
@@ -155,13 +155,13 @@ internal object InstagramExport {
     }
 
     private fun isHtml(text: String) = text.removePrefix("\uFEFF").trimStart().startsWith("<")
-    private fun parseFile(bytes: ByteArray, number: Int, limits: ExportLimits, since: Long?): RawFile {
+    private fun parseFile(bytes: ByteArray, number: Int, limits: ExportLimits, since: Long?, private: List<LongRange>): RawFile {
         val text = try {
             Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
         } catch (_: CharacterCodingException) { throw Failure(ImportResult.MALFORMED) }
         val body = text.removePrefix("\uFEFF").trimStart()
         return when {
-            body.startsWith("{") -> parseJson(body, number, limits, since)
+            body.startsWith("{") -> parseJson(body, number, limits, since, private)
             isHtml(body) -> throw Failure(ImportResult.HTML_FORMAT)
             else -> throw Failure(ImportResult.MALFORMED)
         }
@@ -179,7 +179,7 @@ internal object InstagramExport {
 
     private fun clean(s: String, limits: ExportLimits) = cutText(s.replace("\u0000", "").trim(), limits.maxTextChars)
 
-    private fun parseJson(body: String, number: Int, limits: ExportLimits, since: Long?): RawFile {
+    private fun parseJson(body: String, number: Int, limits: ExportLimits, since: Long?, private: List<LongRange>): RawFile {
         val root = try { JSONObject(body) } catch (_: Exception) { throw Failure(ImportResult.MALFORMED) }
         val participants = ArrayList<String>()
         val messages = ArrayList<RawMessage>()
@@ -204,7 +204,7 @@ internal object InstagramExport {
                 }
                 if (text.isEmpty()) continue
                 senders.add(sender)
-                if (since != null && ts < since) old = true else messages.add(RawMessage(sender, ts, text))
+                if (since != null && ts < since) old = true else if (private.none { ts in it }) messages.add(RawMessage(sender, ts, text))
             }
         } catch (_: Exception) { throw Failure(ImportResult.MALFORMED) }
         return RawFile(number, participants, senders, messages, old, cut)
@@ -306,7 +306,7 @@ internal object InstagramExport {
 /** The thin caller: opens the picked file as a stream, parses it, and stores the result as one transaction. Runs off the main thread. */
 internal object InstagramImport {
     /** Whether an import may run now: the child agreed to manual upload, nothing paused or stopped, and analysis can run. */
-    fun allowed(ctx: Context): Boolean = RiskLocal.active(ctx) && RiskLocal.agreedMethod(ctx) == ScoresMethod.UPLOAD
+    fun allowed(ctx: Context): Boolean = RiskLocal.active(ctx) && !GuardEngine.isTemporarilyUnlocked(ctx) && RiskLocal.agreedMethod(ctx) == ScoresMethod.UPLOAD
 
     /** One picked file. READING ends at the first of: the file is read (STORING), the child cancels, the time is up. */
     private enum class Phase { READING, STORING, ENDED }
@@ -381,7 +381,7 @@ internal object InstagramImport {
         if (!allowed(app)) return ImportSummary(ImportResult.NOT_ALLOWED)
         val cutoff = now - RiskLimits.DAYS * 86_400_000L
         // Only the 14-day window is kept, so older messages are dropped while reading: an export too large in full can still be read.
-        val parsed = InstagramExport.parse(input, GuardEngine.getChildSelfHandle(app).ifBlank { null }, limits, cutoff)
+        val parsed = InstagramExport.parse(input, GuardEngine.getChildSelfHandle(app).ifBlank { null }, limits, cutoff, PrivateTime.ranges(app))
         if (parsed.result != ImportResult.OK) return ImportSummary(parsed.result)
         return try {
             val scope = GuardEngine.getChannelTopic(app)

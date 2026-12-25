@@ -464,7 +464,7 @@ class TwoPhoneRelayTest {
         assertTrue(TestKeyStore.privateKeys.keys.none { it.startsWith("ig_guard.child_signing") })
     }
 
-    @Test fun aParentCancelBeforeM2StopsTheChildAndAfterM2LeavesItWaitingVisibly() {
+    @Test fun aParentCancelBeforeOrAfterM2StopsTheChild() {
         // Before M2: the child is still in the rendezvous room when the parent retires it.
         val first = Phones(); first.showQr()
         val before = ChildPairingLink(ctx, {}, {}, clock = { System.currentTimeMillis() }).also { c -> links += { c.cancel() } }
@@ -473,13 +473,13 @@ class TwoPhoneRelayTest {
         assertTrue(before.join(first.qr))
         waitUntil("the child stops") { before.machine.state is CS.Cancelled }
         assertTrue(before.parentStopped)
-        // After M2: the child has left the rendezvous room; the parent's cancel cannot reach it (no unsigned cancel exists).
+        // After M2: the child waits in the new family room, which the parent retires as well.
         val p = Phones(); p.upToDigits()
         assertTrue(p.child.confirm())
         p.parent.cancel()
-        settle(3_000)
-        assertEquals(CS.AwaitingComplete, p.child.machine.state); assertFalse(p.child.parentStopped)
-        assertTrue(p.child.confirmedAt > 0L); assertNull(GuardEngine.pinnedChildKey(ctx)); assertNull(p.result)
+        waitUntil("the waiting child stops") { p.child.machine.state is CS.Cancelled }
+        assertTrue(p.child.parentStopped); waitUntil("both tokens are forgotten") { rendezvousTokens().isEmpty() }
+        assertNull(GuardEngine.pinnedChildKey(ctx)); assertNull(p.result)
     }
 
     /** The rendezvous room is retired at Accept itself, not only after M3 reached the relay. */

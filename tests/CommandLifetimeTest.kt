@@ -105,6 +105,16 @@ class CommandLifetimeTest {
         assertEquals("the replayed release does not reset the re-paired child", "child", role)
     }
 
+    /** An earlier version kept the time of the last release and key command, but forgot their ids after a day. */
+    @Test fun aReleaseOrKeyCommandWhoseIdWasForgottenIsNotTakenTwice() {
+        QrPairing.pairChild(ctx, parent); val current = token
+        for (command in listOf(reset(2 * day), rotation(2 * day))) {
+            prefs.edit().putString("control_state_json", JSONObject().put("ids", JSONObject()).put(command.getString("type"), command.getLong("ts_ms")).toString()).commit()
+            assertEquals(command.getString("type"), RelayConsumption.REJECTED, deliver(record(command)))
+            assertEquals("child", role); assertEquals(current, token)
+        }
+    }
+
     // ---------------- a later pairing ----------------
     @Test fun oldRecordsOfThePreviousFamilyAreRefusedAfterANewPairing() {
         QrPairing.pairChild(ctx, parent); val old = token

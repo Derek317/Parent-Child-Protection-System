@@ -34,7 +34,7 @@ class ConversationProtocolTest {
     }
     @After fun cleanup(){ProxySelector.setDefault(original)}
     private fun receive(inner:JSONObject,signed:Boolean=true,callback:((JSONObject)->Unit)?=null){
-        val payload=if(signed)FamilySecurity.signCommand(inner,authority.privateKey)else inner
+        val payload=if(signed)FamilySecurity.signCommand(inner,authority.privateKey)else if(GuardEngine.isParentMode(ctx))PairedChild.signed(ctx,inner) else inner
         val line=JSONObject().put("event","message").put("id",UUID.randomUUID().toString()).put("message",GuardEngine.encryptPayload(GuardEngine.getOrCreateFamilyToken(ctx),payload.toString()))
         GuardEngine.processIncomingRelayLine(ctx,line.toString(),GuardEngine.getRole(ctx),callback)
     }
@@ -61,7 +61,7 @@ class ConversationProtocolTest {
         assertTrue(acks.isNotEmpty())
         GuardEngine.setRole(ctx,"parent")
         prefs.edit().putString("parent_signing_public",publicKey).commit()
-        deliver(acks,"parent")
+        deliver(acks.map{it.copy(wire=GuardEngine.encryptPayload(token,PairedChild.signed(ctx,GuardEngine.decryptPayload(token,it.wire)!!).toString()))},"parent")
         assertTrue(GuardEngine.parentFullCaptureConfirmed(ctx));assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))
     }
     @Test fun signedPolicyRequiresLocalAcknowledgmentAndNewFamilyClearsIt(){

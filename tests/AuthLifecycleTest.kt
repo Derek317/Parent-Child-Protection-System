@@ -69,7 +69,7 @@ class AuthLifecycleTest {
         } finally {c.pause().stop().destroy()}
     }
     @Test fun aFreshAuthenticationActionRunsWhenThePauseComesBeforeTheResult() {
-        ParentUiAuthFixture.autoApprove=true
+        ParentUiAuthFixture.autoApprove=true;prefs.edit().putString("parent_master_password",secret).commit()
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
             MainActivity::class.java.getDeclaredMethod("navigateTo",String::class.java).apply{isAccessible=true}.invoke(a,"settings")

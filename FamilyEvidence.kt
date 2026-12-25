@@ -492,6 +492,17 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     }
     fun otherArchiveCount(scope: String): Int = readableDatabase.rawQuery(
         "SELECT (SELECT COUNT(*) FROM evidence WHERE scope<>?)+(SELECT COUNT(DISTINCT scope||':'||id) FROM fragments WHERE scope<>?)+(SELECT COUNT(*) FROM risk_store WHERE scope<>?)+(SELECT COUNT(*) FROM risk_scores WHERE scope<>?)",arrayOf(scope,scope,scope,scope)).use{it.moveToFirst();it.getInt(0)}
+    /** The parent's own choice when leaving: every family record on this phone, what still waits to be sent, and the names kept with cleared scores.
+     *  The "already seen" ids stay: they hold no content and stop old records from being taken again. */
+    fun deleteEverything() {
+        val db=writableDatabase;db.beginTransaction()
+        try {
+            deleteOtherArchives("")
+            for(table in listOf("outbox","sent_log","risk_tombstones"))db.delete(table,null,null)
+            db.setTransactionSuccessful()
+        }
+        finally { db.endTransaction() }
+    }
     fun deleteOtherArchives(scope: String) {
         val db=writableDatabase;db.beginTransaction()
         try {
@@ -912,12 +923,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         "SELECT COUNT(*),SUM(CASE WHEN accepted=0 THEN 1 ELSE 0 END) FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst();it.getInt(0)>0 && it.getInt(1)==0}
     fun hasQueuedEvent(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst()}
-    fun due(scope: String,now: Long,role:String="child"): List<PendingEvidence> {
+    fun due(scope: String,now: Long,role:String="child",most:Int=32): List<PendingEvidence> {
         // now is the caller's retry horizon (including Long.MAX_VALUE in archive/export callers).
         val expiryNow=System.currentTimeMillis()
         fun rows(condition:String,limit:Int)=readableDatabase.rawQuery("SELECT id,wire,receipt,relay_kind FROM outbox WHERE scope=? AND role=? AND retry_at<=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0) AND $condition ORDER BY accepted ASC,priority DESC,rowid LIMIT ?",arrayOf(scope,role,now.toString(),expiryNow.toString(),limit.toString())).use { c -> buildList { while(c.moveToNext())add(PendingEvidence(c.getString(0),c.getString(1),c.getInt(2)==1,c.getString(3))) } }
-        val high=rows("priority>0",24);val context=rows("priority=0",32-high.size)
-        return if(context.isEmpty())rows("priority>0",32) else high+context
+        val high=rows("priority>0",most-8);val context=rows("priority=0",most-high.size)
+        return if(context.isEmpty())rows("priority>0",most) else high+context
     }
     fun nextRetry(scope: String,role: String,now: Long): Long? = readableDatabase.rawQuery("SELECT MIN(retry_at) FROM outbox WHERE scope=? AND role=? AND retry_at>? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)",arrayOf(scope,role,now.toString(),now.toString())).use{if(it.moveToFirst() && !it.isNull(0))it.getLong(0) else null}
     fun pendingCount(scope: String): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM outbox WHERE scope=?",arrayOf(scope)).use{it.moveToFirst();it.getInt(0)}

@@ -22,7 +22,7 @@ class RelayConsumptionTest {
 
     @Test fun onlyDurablyStoredEvidenceIsConsumedAndGivenASignedReceipt() {
         val payload=alert()
-        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(payload),"parent",null))
+        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,payload)),"parent",null))
         FamilyEvidence(ctx).use { db ->
             assertNotNull(db.find(GuardEngine.getChannelTopic(ctx),payload.getString("event_id")))
             assertTrue(db.due(GuardEngine.getChannelTopic(ctx),Long.MAX_VALUE,"parent").any{it.kind=="receipt"})
@@ -34,21 +34,21 @@ class RelayConsumptionTest {
         val prefs=LocalVault.preferences(ctx)
         prefs.edit().putStringSet("seen_msg_ids",setOf("left-by-an-older-build")).commit()
         val payload=alert()
-        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(payload),"parent",null))
-        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(payload),"parent",null))
+        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,payload)),"parent",null))
+        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,payload)),"parent",null))
         assertEquals(1,GuardEngine.getParentAlerts(ctx).count{it.optString("event_id")==payload.getString("event_id")})
         assertFalse(prefs.contains("seen_msg_ids"))
     }
     @Test fun aRealLocalStorageFailureLeavesCloudConsumptionRetryableWithoutReceipt() {
         FamilyEvidence(ctx).use{it.writableDatabase.execSQL("DROP TABLE evidence")}
-        assertEquals(RelayConsumption.RETRY,GuardEngine.processIncomingRelayLine(ctx,outer(alert()),"parent",null))
+        assertEquals(RelayConsumption.RETRY,GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,alert())),"parent",null))
         FamilyEvidence(ctx).use{assertTrue(it.due(GuardEngine.getChannelTopic(ctx),Long.MAX_VALUE,"parent").isEmpty())}
     }
     @Test fun wrongFamilyCiphertextIsRejectedAndDurablePartialFragmentsCanBeConsumed() {
         val bad=JSONObject().put("event","message").put("id","wrong-family").put("message",GuardEngine.encryptPayload(UUID.randomUUID().toString(),alert().toString()))
         assertEquals(RelayConsumption.REJECTED,GuardEngine.processIncomingRelayLine(ctx,bad.toString(),"parent",null))
         val long=alert().put("text","long message ".repeat(1000))
-        val fragments=AlertFrames.split(long)
+        val fragments=AlertFrames.split(PairedChild.signed(ctx,long))
         assertTrue(fragments.size>1)
         assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(fragments.first()),"parent",null))
         FamilyEvidence(ctx).use{assertEquals(1,it.incompleteCount(GuardEngine.getChannelTopic(ctx)))}

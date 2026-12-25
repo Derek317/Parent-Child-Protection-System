@@ -13,8 +13,7 @@ import java.util.UUID
 import app.family.igguard.ChildPairingState as CS
 
 /**
- * "Legacy is forbidden" is a sticky fact, not a consequence of UI marks. Parent: once a family token came from a QR pairing
- * (FAMILY_QR_ONLY), an unpinned parent refuses every child record. Child: a QR pairing never sends the unsigned 5.2 format.
+ * Parent: without a pinned child key every child record is refused, whatever the family's history or UI marks say. Child: a QR pairing never sends the unsigned 5.2 format.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -90,11 +89,11 @@ class LegacyForbiddenTest {
         assertUnsignedRefused()
     }
 
-    @Test fun a52PairingWithoutTheFlagIsStillLegacy() {
+    @Test fun a52PairingWithoutTheFlagIsRefusedToo() {
         parentPhone(); token
         assertFalse(GuardEngine.familyQrOnly(ctx)); assertNull(GuardEngine.pinnedChildKey(ctx))
-        assertEquals(RelayConsumption.CONSUMED, deliverUnsigned())
-        assertTrue(GuardEngine.hasChildHeartbeat(ctx)); assertEquals(GuardEngine.ChildTrust.NOT_VERIFIED, GuardEngine.childTrust(ctx))
+        assertEquals(RelayConsumption.REJECTED, deliverUnsigned()); assertFalse(GuardEngine.hasChildHeartbeat(ctx))
+        assertEquals("the parent is told once, nothing else is stored", listOf(GuardEngine.ENDED_PAIRING_TEXT), GuardEngine.getParentAlerts(ctx).map { it.optString("text") })
     }
 
     @Test fun aNewFamilyOrALeftParentRoleSetsOrClearsTheFlagExplicitly() {
@@ -103,6 +102,7 @@ class LegacyForbiddenTest {
         assertTrue(GuardEngine.familyQrOnly(ctx)); assertNull(GuardEngine.pinnedChildKey(ctx))
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString())                // a new family that is not QR-only
         assertFalse(GuardEngine.familyQrOnly(ctx))
+        assertTrue("a new family starts without a password", GuardEngine.newPasswordNeeded(ctx)); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
         acceptQrPairing()
         assertTrue(GuardEngine.leaveParentRole(ctx)); assertFalse(GuardEngine.familyQrOnly(ctx))
     }

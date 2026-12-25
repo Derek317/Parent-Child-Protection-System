@@ -21,7 +21,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.random.Random
 
-enum class RelayConsumption { CONSUMED, REJECTED, RETRY, CLOCK_BEHIND }
+/** HELD: this phone was stopped by the child and the command is not a release or key update; it stays on the relay. */
+enum class RelayConsumption { CONSUMED, REJECTED, RETRY, CLOCK_BEHIND, HELD }
 
 /** One authenticated session; SQLite on the phones owns unconfirmed evidence. */
 object CloudRelay {
@@ -107,8 +108,15 @@ object CloudRelay {
         }
     }
 
+    // A child who stopped capture and sending still looks for a release or key update from the parent: briefly, about every 15 minutes,
+    // and without sending any record.
+    internal var STOPPED_CHECK_MS = 14 * 60_000L
+    internal var STOPPED_OPEN_MS = 30_000L
+    /** The relay hands out eight records at a time: with more held than this, a release behind them would never come. */
+    private const val STOPPED_HELD_MAX = 6
+    private var stoppedCheckedAt = 0L
     private fun connection(ctx:Context,token:String):Connection {
-        check(GuardEngine.transferAllowed(ctx)) { "Consent and active transfer permission are required" }
+        check(GuardEngine.relayAllowed(ctx)) { "Consent and active transfer permission are required" }
         val session=GuardEngine.captureRelaySession(ctx)
         require(session.first!="unconfigured")
         if(token!=session.second)require(session.first=="parent")
@@ -125,7 +133,12 @@ object CloudRelay {
     fun connect(ctx:Context,onParentAlert:((JSONObject)->Unit)?=null) {
         executor.execute {
             if(onParentAlert!=null)parentAlert=onParentAlert
-            if(!GuardEngine.transferAllowed(ctx) || GuardEngine.getRole(ctx)=="unconfigured")return@execute
+            if(!GuardEngine.relayAllowed(ctx) || GuardEngine.getRole(ctx)=="unconfigured")return@execute
+            if(!GuardEngine.transferAllowed(ctx)) {
+                val now=GuardEngine.monotonicClock()
+                if(stoppedCheckedAt!=0L && now>=stoppedCheckedAt && now-stoppedCheckedAt<STOPPED_CHECK_MS)return@execute
+                stoppedCheckedAt=now
+            } else stoppedCheckedAt=0L
             try{connection(ctx,GuardEngine.getOrCreateFamilyToken(ctx)).start()}
             catch(_:Exception){
                 val status=L("中繼設定或家長驗證金鑰未完成 · 請更新兩部手機及配對資料", "Relay settings or the parent verification key are incomplete · Update both phones and the pairing data")
@@ -137,7 +150,7 @@ object CloudRelay {
     /** The "立即重試傳送" button: reconnect the active family now instead of after the client back-off (bug-review B-8). */
     fun retryNow(ctx:Context) {
         executor.execute {
-            if(!GuardEngine.transferAllowed(ctx) || GuardEngine.getRole(ctx)=="unconfigured")return@execute
+            if(!GuardEngine.relayAllowed(ctx) || GuardEngine.getRole(ctx)=="unconfigured")return@execute
             try{connection(ctx,GuardEngine.getOrCreateFamilyToken(ctx)).retryNow()}catch(_:Exception){}
         }
     }
@@ -208,12 +221,15 @@ object CloudRelay {
         private var early:ScheduledFuture<*>?=null
         private var earlyTries=0
         private var parentWaits=0
+        private var held=0
+        /** Records leave only while sending is allowed; a pairing room carries only the pairing itself. */
+        private fun maySend()=current() && (route!=null || GuardEngine.transferAllowed(ctx))
         private data class Pending(val json:JSONObject,val callback:(PublishResult)->Unit,var sent:Boolean=false,var timeout:ScheduledFuture<*>?=null,var written:Boolean=false)
         private val pending=linkedMapOf<String,Pending>()
         private fun current():Boolean {
             // A pairing room is not the family session: it ends when its pairing ends (close) or consent is withdrawn.
             if(route!=null)return !closed && AppConsent.hasAccepted(ctx)
-            if(closed || !GuardEngine.transferAllowed(ctx) || GuardEngine.captureRelaySession(ctx)!=origin)return false
+            if(closed || !GuardEngine.relayAllowed(ctx) || GuardEngine.captureRelaySession(ctx)!=origin)return false
             return try{FamilyRelay.room(GuardEngine.relayPublicKey(ctx),GuardEngine.getChannelTopicForToken(token))==room}catch(_:Exception){false}
         }
         private fun state(text:String) {
@@ -240,7 +256,7 @@ object CloudRelay {
         }
         fun publish(id:String,wire:String,kind:String,onComplete:(PublishResult)->Unit) {
             executor.execute {
-                if(!current()){onComplete(PublishResult(false,L("家庭或角色已變更，原傳送已停止", "The family or role changed, so the send was stopped")));return@execute}
+                if(!maySend()){onComplete(PublishResult(false,L("家庭或角色已變更，原傳送已停止", "The family or role changed, so the send was stopped")));return@execute}
                 if(pending.size>=32 || pending.containsKey(id)){onComplete(PublishResult(false,L("等待中的傳送較多 · 已保留，稍後重試", "Many sends are waiting · Kept, will retry later")));return@execute}
                 val item=Pending(JSONObject().put("type","publish").put("id",id).put("wire",wire).put("kind",kind),onComplete)
                 pending[id]=item
@@ -321,24 +337,26 @@ object CloudRelay {
             val backoff=if(exact && serverDelay!=null)serverDelay else maxOf(serverDelay?.coerceIn(1000,24*60*60_000L) ?: 0L,exponential)
             setCooldown(System.currentTimeMillis()+backoff)
             state(text);finishAll(text)
-            if(current() && !temporary)schedule(backoff)
+            if(maySend() && !temporary)schedule(backoff) else if(route==null && !temporary)closed=true // a stopped phone: the next check opens anew
         }
         private fun sendNext() {
-            if(!ready || !current())return
+            if(!ready || !maySend())return
             while(true) {
                 val item=pending.values.firstOrNull{!it.sent} ?: return
                 val now=System.currentTimeMillis();val delay=if(now<lastPublish)0L else 100L-(now-lastPublish)
                 if(delay>0){flush?.cancel(false);flush=executor.schedule({sendNext()},delay,TimeUnit.MILLISECONDS);return}
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
-                val eligible=route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
+                // Private time may have begun since this record was handed over.
+                val waits=route==null && GuardEngine.waitsForPrivateTime(ctx,GuardEngine.getChannelTopicForToken(token),PendingEvidence(id,item.json.getString("wire"),false,item.json.getString("kind")))
+                val eligible=!waits && (route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
                     // Another part of the app holds the store for some seconds: ask again each second instead of dropping the connection. Opening may fail without any wait.
                     catch(error:Exception){if(error is android.database.sqlite.SQLiteDatabaseLockedException && lockedTries++<10){flush?.cancel(false);flush=executor.schedule({sendNext()},1,TimeUnit.SECONDS);return}
-                        fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
+                        fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return})
                 lockedTries=0
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)
-                    item.callback(PublishResult(false,L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent.")))
+                    item.callback(PublishResult(false,if(waits)L("私人時間 · 記錄保留，結束後傳送", "Private time · The record is kept and sent afterwards") else L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent.")))
                     if(temporary && pending.isEmpty()){stop();return}
                     continue
                 }
@@ -375,6 +393,7 @@ object CloudRelay {
                         if(parentFamily)GuardEngine.parentRelayReady(true)
                         state(L("加密中繼已連線 · 家長收妥需另行確認", "Encrypted relay connected · The parent's receipt is confirmed separately"))
                         if(route!=null){route.onReady(message);sendNext();return}
+                        if(!maySend()){executor.schedule({if(!maySend())stop()},STOPPED_OPEN_MS,TimeUnit.MILLISECONDS);return}
                         sendNext();if(!temporary)GuardEngine.retryPendingAlerts(ctx)
                     }
                     "accepted" -> {
@@ -404,6 +423,7 @@ object CloudRelay {
                         }
                         val outer=JSONObject().put("event","message").put("id",message.getString("delivery_id")).put("message",message.getString("wire"))
                         val result=GuardEngine.processIncomingRelayLine(ctx,outer.toString(),origin.first,parentAlert,token,origin.third)
+                        if(result==RelayConsumption.HELD && ++held<=STOPPED_HELD_MAX)return
                         if(result==RelayConsumption.RETRY){fail(L("本機尚未完成儲存 · 中繼記錄保留並重試", "This phone has not finished saving · The relay record is kept and will be retried"));return}
                         if(result==RelayConsumption.CLOCK_BEHIND){state(L("家長指令的時間比此手機快超過 2 分鐘 · 請檢查手機的日期和時間 · 指令保留在中繼，稍後重試", "The parent's command time is more than 2 minutes ahead of this phone · Check the phone's date and time · The command stays on the relay and will be retried later"));fetchEarlyAgain();return}
                         // A committed rotation/reset may change the current session; consume on THIS old socket first.

@@ -36,9 +36,7 @@ class ScoresModeParentTest {
         JSONObject().put("type", "scores_mode_report").put("sent_at_ms", sentAt).put("state", state).put("conversations", JSONArray(rows))
             .put("scope", scope).put("command_id", UUID.randomUUID().toString())
     private fun deliver(payload: JSONObject, callback: ((JSONObject) -> Unit)? = null): RelayConsumption {
-        val id = payload.optString("command_id")
-        val wrapped = JSONObject().put("type", "alert").put("event_id", "control:$id").put("relay_control", true).put("envelope", payload)
-        val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", GuardEngine.encryptPayload(token, wrapped.toString()))
+        val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", GuardEngine.encryptPayload(token, PairedChild.signed(ctx, payload).toString()))
         return GuardEngine.processIncomingRelayLine(ctx, line.toString(), "parent", callback)
     }
     private fun count(table: String) = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { it.moveToFirst(); it.getInt(0) } }

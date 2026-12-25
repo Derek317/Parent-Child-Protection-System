@@ -305,17 +305,27 @@ object FamilySecurity {
     private inline fun <T> childKeyOperation(action: () -> T): T = try { action() }
         catch (e: Exception) { throw SecurityException("Child signing key is unavailable", e) }
     private fun childMarker(ctx: Context, alias: String) = AtomicFile(File(ctx.noBackupFilesDir, "$alias.initialized"))
-    private fun generateChildKey(ctx: Context, store: KeyStore, alias: String) {
-        fun generate(strongBox: Boolean) = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+    private fun generateChildKey(ctx: Context, store: KeyStore, alias: String, challenge: ByteArray?) {
+        fun generate(strongBox: Boolean, challenge: ByteArray?) = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
             val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                 .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256)
                 .setUserAuthenticationRequired(false)
             if (strongBox && Build.VERSION.SDK_INT >= 28) spec.setIsStrongBoxBacked(true)
+            if (challenge != null) spec.setAttestationChallenge(challenge)
             initialize(spec.build())
         }.generateKeyPair()
-        if (Build.VERSION.SDK_INT < 28 || !ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)) { generate(false); return }
-        // StrongBoxUnavailableException is a ProviderException; any StrongBox refusal falls back to the TEE/software Keystore.
-        try { generate(true) } catch (_: ProviderException) { if (store.containsAlias(alias)) store.deleteEntry(alias); generate(false) }
+        // StrongBoxUnavailableException is a ProviderException, and so is a phone that cannot attest: any refusal falls back to the next kind of
+        // key, in the end to a TEE/software Keystore key without a proof (PhoneProof).
+        val strongBox = Build.VERSION.SDK_INT >= 28 && ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        for (proof in listOf(challenge, null).distinct()) for (strong in listOf(true, false)) {
+            if (strong && !strongBox || !strong && proof == null) continue
+            try { generate(strong, proof); return } catch (_: ProviderException) { if (store.containsAlias(alias)) store.deleteEntry(alias) }
+        }
+        generate(false, null)
+    }
+    /** The certificate chain made with the child key, for the parent to check (PhoneProof), or null. */
+    fun childKeyProof(alias: String): String? = synchronized(identityLock) {
+        try { PhoneProof.encode(parentStore().getCertificateChain(alias).orEmpty().map { it.encoded }) } catch (_: Exception) { null }
     }
     private fun storedChildKey(store: KeyStore, alias: String, expected: String?): ChildSigningKey {
         val key = store.getKey(alias, null) as? PrivateKey ?: throw SecurityException("Child signing key is missing")
@@ -327,14 +337,14 @@ object FamilySecurity {
     }
 
     /** A new non-exportable P-256 key under a fresh alias; a reset or new pairing makes another one and deletes the old by alias. */
-    fun createChildSigningKey(ctx: Context): ChildSigningKey = synchronized(identityLock) {
+    fun createChildSigningKey(ctx: Context, challenge: ByteArray? = null): ChildSigningKey = synchronized(identityLock) {
         childKeyOperation {
             val alias = "$CHILD_ALIAS.${UUID.randomUUID()}"
             val store = parentStore(); check(!store.containsAlias(alias))
             val marker = childMarker(ctx, alias)
             try {
                 recordIdentity(marker, "$alias\n$PENDING_IDENTITY")
-                generateChildKey(ctx, store, alias)
+                generateChildKey(ctx, store, alias, challenge)
                 storedChildKey(store, alias, null).also { recordIdentity(marker, "$alias\n${it.publicKey}") }
             } catch (e: Exception) {
                 try { if (store.containsAlias(alias)) store.deleteEntry(alias); marker.delete() } catch (cleanup: Exception) { e.addSuppressed(cleanup) }

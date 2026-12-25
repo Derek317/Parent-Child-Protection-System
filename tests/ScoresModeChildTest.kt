@@ -1274,7 +1274,8 @@ class ScoresModeChildTest {
         assertTrue(frames.isNotEmpty())
         GuardEngine.setRole(ctx, "parent")
         for (f in frames) {
-            val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", f.wire)
+            val sent = GuardEngine.encryptPayload(token, PairedChild.signed(ctx, GuardEngine.decryptPayload(token, f.wire)!!).toString())
+            val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", sent)
             assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, line.toString(), "parent", null))
         }
         val stored = FamilyEvidence(ctx).use { db -> db.messages(scope, EvidenceQuery(filter = "any")).single() }
