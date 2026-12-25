@@ -669,12 +669,25 @@ class ScoresModeChildTest {
     }
     @Test fun ordinaryWipesDeleteChatTextAndKeepQueuedScoreReports() {
         val wipes = listOf<Pair<String, () -> Unit>>("mode off" to { enablePolicy(false) }, "model removed" to { RiskLocal.removeModel(ctx) },
-            "collection stopped" to { GuardEngine.withdrawCollection(ctx) }, "family rotation" to { GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true) })
+            "collection stopped, queue held" to { GuardEngine.withdrawCollection(ctx, discardPending = false) }, "family rotation" to { GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true) })
         for ((name, wipe) in wipes) {
             reset(); activate(); capture(obs(text(1))); runBatch()
             assertTrue(reports().any { it.getJSONArray("conversations").length() > 0 })
             wipe(); assertChatTextGone(); assertScoreReportKept(name)
         }
+    }
+    @Test fun stoppingWithDiscardAndRestartingDeleteQueuedScoreReportsToo() {
+        reset(); activate(); capture(obs(text(1))); runBatch()
+        assertTrue(reports().any { it.getJSONArray("conversations").length() > 0 })
+        GuardEngine.withdrawCollection(ctx)
+        assertChatTextGone(); assertTrue("nothing is left to send after a restart", outbox().isEmpty())
+        // Held at the stop, dropped at the restart: the button says that old queued records are cleared.
+        reset(); activate(); capture(obs(text(1))); runBatch()
+        GuardEngine.withdrawCollection(ctx, discardPending = false)
+        assertTrue(reports().any { it.getJSONArray("conversations").length() > 0 })
+        GuardEngine.resumeCollection(ctx)
+        assertTrue(reports().none { it.getJSONArray("conversations").length() > 0 })
+        assertEquals("the parent still learns the current state", "accepted", reports().last().getJSONObject("state").getString("consent"))
     }
     @Test fun whenTheFamilyEndsQueuedScoreReportsAreDeletedToo() {
         val ends = listOf<Pair<String, () -> Unit>>("role change" to { GuardEngine.setRole(ctx, "unconfigured") },

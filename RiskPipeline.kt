@@ -115,6 +115,9 @@ internal object RiskModelStore {
     const val MIN_MEMORY_BYTES = 5L * 1024 * 1024 * 1024
     private const val SPACE_MARGIN = 32L * 1024 * 1024
     private const val VERIFY_FAILED = "risk_model_verify_failed"
+    /** Times in a row that the file could not be read for its check. */
+    private const val READ_FAILURES = "risk_model_read_failures"
+    private const val MAX_READ_FAILURES = 3
     /** Set when a parent removed the model (password-gated): the included copy is then never installed on its own. */
     private const val REMOVED_BY_PARENT = "risk_model_removed_by_parent"
     /** The [installKey] of an app install whose automatic install of the included copy failed for good (wrong asset) or was cancelled. */
@@ -123,6 +126,8 @@ internal object RiskModelStore {
     @Volatile internal var freeSpaceProbe: (File) -> Long = { it.usableSpace }
     /** Where a locally built package keeps the model (tools/package_with_model.py): assets/risk/<file name>. */
     fun bundledAssetPath() = "risk/${RiskModelSpec.FILE_NAME}"
+    /** Test seam: how the installed file is opened for its check. */
+    @Volatile internal var fileOpener: (File) -> InputStream = { it.inputStream() }
     /** Test hook: opens the included copy, or returns null when this app has none. */
     @Volatile internal var bundledOpener: (Context) -> InputStream? = { ctx ->
         try { ctx.applicationContext.assets.open(bundledAssetPath(), android.content.res.AssetManager.ACCESS_STREAMING) } catch (_: IOException) { null }
@@ -166,9 +171,14 @@ internal object RiskModelStore {
     fun verify(ctx: Context): Boolean {
         val f = file(ctx)
         val ok = try {
-            f.isFile && f.inputStream().use { RiskModelFile.sha256(it) }.let { (bytes, sha) -> bytes == expectation.bytes && sha == expectation.sha256 }
-        } catch (_: IOException) { false }
-        prefs(ctx).edit().putBoolean(VERIFY_FAILED, !ok).commit()
+            f.isFile && fileOpener(f).use { RiskModelFile.sha256(it) }.let { (bytes, sha) -> bytes == expectation.bytes && sha == expectation.sha256 }
+        } catch (_: IOException) {
+            // A read can fail once for a passing reason: only repeated failures in a row count as a damaged file.
+            val failures = prefs(ctx).getInt(READ_FAILURES, 0) + 1
+            prefs(ctx).edit().putInt(READ_FAILURES, failures).putBoolean(VERIFY_FAILED, failures >= MAX_READ_FAILURES).commit()
+            return false
+        }
+        prefs(ctx).edit().remove(READ_FAILURES).putBoolean(VERIFY_FAILED, !ok).commit()
         return ok
     }
 
@@ -220,7 +230,7 @@ internal object RiskModelStore {
                 target.delete()
                 if (!part.renameTo(target)) return RiskImportResult.IO_ERROR
             }
-            prefs(ctx).edit().remove(VERIFY_FAILED).remove(REMOVED_BY_PARENT).remove(AUTO_BLOCKED).commit()
+            prefs(ctx).edit().remove(VERIFY_FAILED).remove(READ_FAILURES).remove(REMOVED_BY_PARENT).remove(AUTO_BLOCKED).commit()
             done = true
             return RiskImportResult.OK
         } catch (e: IOException) {
@@ -274,6 +284,7 @@ internal object RiskLocal {
     /** The family ended while the child's agreement was in force ("off"), or while nothing may be read ("held"): the next pairing says so and holds again. */
     private const val ENDED_BY_PAIRING = "scores_ended_by_pairing"
     private const val RECONSENT_WIPED = "scores_reconsent_wiped"
+    private const val RECONSENT_NOTICE_ID = 7006
     internal const val REPORT_DUE = "scores_report_due"
     private const val PARENT_POLICY_ID = "scores_parent_policy_id"
     private const val PARENT_POLICY_ENABLED = "scores_parent_policy_enabled"
@@ -286,6 +297,13 @@ internal object RiskLocal {
     private const val IMPORT_REQUEST = "scores_import_request_ms"
     /** Child: that request's card was closed by the child's "OK" or a successful import. Wiped with the store. */
     private const val IMPORT_REQUEST_DONE = "scores_import_request_done"
+    /** Child: a family key change deleted what was imported; cleared by the next import. */
+    private const val IMPORT_LOST = "scores_import_lost"
+    /** Parent: the policy id for which this app version has told the child what it can read ([PARENT_READS]). */
+    private const val PARENT_FLAGS_SENT = "scores_parent_flags_sent"
+    private const val PARENT_READS = "tags,partly_read"
+    /** Parent: the policy id for which "your child needs to agree again" was already notified. */
+    private const val PARENT_RECONSENT_TOLD = "scores_parent_reconsent_told"
     /** Parent: when this phone last sent such a request. */
     private const val PARENT_IMPORT_REQUEST = "scores_parent_import_request_ms"
     const val REQUEST_PARENT_GAP_MS = 24L * 3_600_000L
@@ -359,6 +377,8 @@ internal object RiskLocal {
         if (state == "withdrawn" && receipt(ctx) != null) return   // a readable withdrawal wiped the store itself
         wipeStore(ctx)
         prefs(ctx).edit().putBoolean(RECONSENT_WIPED, true).commit()
+        // Once per wording: analysis stands still until the child decides, so it must not wait to be noticed.
+        if (state == "reconsent" && pendingPolicy(ctx)) try { notifyChild(ctx, RECONSENT_NOTICE_ID, android.app.NotificationManager.IMPORTANCE_DEFAULT, ScoresChildCopy.RECONSENT_NOTICE_TITLE, ScoresChildCopy.RECONSENT_NOTICE_TEXT) } catch (_: RuntimeException) { /* The card in the app is the record. */ }
         changed(ctx)
     }
 
@@ -509,7 +529,7 @@ internal object RiskLocal {
     /** Store and results only: queued reports (such as the "model is valid" state) are left alone. */
     private fun wipeStore(ctx: Context) = retrying("store") {
         FamilyEvidence(ctx).use { it.wipeRisk() }
-        prefs(ctx).edit().remove(LAST_SCORED).remove(LAST_REVIEW).remove(LAST_IMPORT).remove(IMPORT_REQUEST).remove(IMPORT_REQUEST_DONE).remove(WIPE_PENDING).remove(RiskBatch.IN_FLIGHT).remove(RiskBatch.IN_FLIGHT_SUSPECT).remove(RiskBatch.THREW_ONCE).commit()
+        prefs(ctx).edit().remove(LAST_SCORED).remove(LAST_REVIEW).remove(LAST_IMPORT).remove(IMPORT_REQUEST).remove(IMPORT_REQUEST_DONE).remove(WIPE_PENDING).remove(RiskBatch.IN_FLIGHT).remove(RiskBatch.IN_FLIGHT_SUSPECT).remove(RiskBatch.THREW_ONCE).remove(RiskReporter.TOLD).commit()
     }
 
     /** Leaving the child role, a new family, or a remote reset: data plus all mode state and the consent receipt. */
@@ -522,8 +542,9 @@ internal object RiskLocal {
         // The family ended: its queued reports could never be delivered. The chat text is already gone, so a failure here leaves nothing private behind.
         retrying("report") { RiskReporter.purgeQueued(ctx, GuardEngine.getChannelTopic(ctx)) }
         retrying("sent log") { FamilyEvidence(ctx).use { it.clearSentLog(GuardEngine.getChannelTopic(ctx)) } }
-        prefs(ctx).edit().remove(POLICY_ID).remove(POLICY_ENABLED).remove(POLICY_METHOD).remove(PARENT_ACCEPTS_TAGS).remove(PAUSED_AT).remove(LAST_RUN).remove(BASELINE)
-            .remove(PARENT_POLICY_ID).remove(PARENT_POLICY_ENABLED).remove(PARENT_POLICY_METHOD).remove(PARENT_POLICY_AT).remove(CHANGE_NOTICE).remove(CAPTURE_HELD).remove(POLICY_REPOST).remove(PARENT_IMPORT_REQUEST).commit()
+        prefs(ctx).edit().remove(POLICY_ID).remove(POLICY_ENABLED).remove(POLICY_METHOD).remove(PARENT_ACCEPTS_TAGS).remove(PARENT_ACCEPTS_PARTLY_READ).remove(PAUSED_AT).remove(LAST_RUN).remove(BASELINE)
+            .remove(PARENT_POLICY_ID).remove(PARENT_POLICY_ENABLED).remove(PARENT_POLICY_METHOD).remove(PARENT_POLICY_AT).remove(CHANGE_NOTICE).remove(CAPTURE_HELD).remove(POLICY_REPOST).remove(PARENT_IMPORT_REQUEST).remove(IMPORT_LOST).remove(PARENT_FLAGS_SENT).remove(PARENT_RECONSENT_TOLD)
+            .remove(RiskReporter.LAST_REPORT).commit()   // the next family is told the state at once
         receiptPrefs(ctx).edit().clear().commit()
         try { RiskScoringSchedule.sync(ctx) } catch (_: RuntimeException) {}
     }
@@ -542,8 +563,11 @@ internal object RiskLocal {
     fun importModel(ctx: Context, input: InputStream, onProgress: (Long) -> Unit = {}): RiskImportResult =
         RiskModelStore.importModel(ctx, input, onProgress).also { if (it == RiskImportResult.OK) changed(ctx) }
     /** Copies the model included in the app (see [RiskModelStore.bundledOpener]) with the same checks as [importModel]. No password: the copy is pinned by size and hash. */
-    fun installBundledModel(ctx: Context, source: () -> InputStream, onProgress: (Long) -> Unit = {}): RiskImportResult =
-        RiskModelStore.installModel(ctx, source, onProgress, RiskModelStore.expectation.bytes, RiskModelStore.expectation.sha256).also { if (it == RiskImportResult.OK) changed(ctx) }
+    fun installBundledModel(ctx: Context, source: () -> InputStream, onProgress: (Long) -> Unit = {}): RiskImportResult {
+        // A damaged file is of no use and would take the room the new copy needs.
+        if (RiskModelStore.state(ctx) == RiskModelState.MISMATCH) RiskModelStore.file(ctx).delete()
+        return RiskModelStore.installModel(ctx, source, onProgress, RiskModelStore.expectation.bytes, RiskModelStore.expectation.sha256).also { if (it == RiskImportResult.OK) changed(ctx) }
+    }
     /** Parent-password gated by the caller. Afterwards the included copy is not installed again until a parent asks. */
     fun removeModel(ctx: Context) { RiskModelStore.remove(ctx); changed(ctx) }
 
@@ -592,9 +616,12 @@ internal object RiskLocal {
         changed(ctx)
     }
 
-    /** Child: called when a new pairing is stored. An agreement that ended with the old pairing ends as openly as when the parent switches the mode off. */
+    /**
+     * Child: called when a new pairing is stored. An agreement that ended with the old pairing ends as openly as when the parent
+     * switches the mode off. The new parent phone gets the state at once: it can switch the mode on only when it knows it.
+     */
     fun applyEndedByPairing(ctx: Context) {
-        val ended = prefs(ctx).getString(ENDED_BY_PAIRING, null) ?: return
+        val ended = prefs(ctx).getString(ENDED_BY_PAIRING, null) ?: return dailyReport(ctx)
         val editor = prefs(ctx).edit().remove(ENDED_BY_PAIRING).putString(CHANGE_NOTICE, "off")
         if (ended == "held") editor.putBoolean(CAPTURE_HELD, true)
         editor.commit()
@@ -624,7 +651,15 @@ internal object RiskLocal {
         } catch (_: RuntimeException) { /* The notice is best effort; the persisted change flag is the record. */ }
     }
 
-    fun recordImport(ctx: Context, now: Long = System.currentTimeMillis()) { prefs(ctx).edit().putLong(LAST_IMPORT, now).putBoolean(IMPORT_REQUEST_DONE, true).commit() }
+    fun recordImport(ctx: Context, now: Long = System.currentTimeMillis()) { prefs(ctx).edit().putLong(LAST_IMPORT, now).putBoolean(IMPORT_REQUEST_DONE, true).remove(IMPORT_LOST).commit() }
+    /** Child: the parent updated the family key and [setFamilyToken] deleted the store. What was imported must be imported again. */
+    fun noteKeyChange(ctx: Context) {
+        if (!uploadMethodOn(ctx) || consentState(ctx) != "accepted") return
+        InstagramImport.last = null
+        prefs(ctx).edit().putBoolean(IMPORT_LOST, true).commit()
+        try { notifyUpload(ctx, ScoresChildCopy.KEY_CHANGED_TITLE, ScoresChildCopy.KEY_CHANGED_TEXT) } catch (_: RuntimeException) { /* The card is the record; the notice is best effort. */ }
+    }
+    fun importLost(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORT_LOST, false)
     fun lastImport(ctx: Context): Long = prefs(ctx).getLong(LAST_IMPORT, 0L)
 
     /** Upload agreed and analysis on (not paused, not withdrawn), and no successful import for 7 days (counted from the agreement if none yet). */
@@ -640,18 +675,22 @@ internal object RiskLocal {
         catch (_: RuntimeException) { /* A reminder is best effort. */ }
     }
 
-    /** One content-free notice that opens the upload card. The weekly reminder and the parent's request share id 7003, so a newer one replaces the older. */
-    private fun notifyUpload(ctx: Context, title: String, text: String) {
+    /** The weekly reminder, the parent's request and "import again" share id 7003, so a newer one replaces the older. */
+    private fun notifyUpload(ctx: Context, title: String, text: String) = notifyChild(ctx, 7003, android.app.NotificationManager.IMPORTANCE_LOW, title, text)
+
+    /** One content-free notice that opens the analysis cards, where the child agrees or imports. */
+    private fun notifyChild(ctx: Context, id: Int, importance: Int, title: String, text: String) {
         val manager = ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), android.app.NotificationManager.IMPORTANCE_LOW))
+        val channel = if (importance == android.app.NotificationManager.IMPORTANCE_LOW) "child_disclosure" else "child_scores_agreement"
+        manager.createNotificationChannel(android.app.NotificationChannel(channel, if (channel == "child_disclosure") L("子女模式監察提示", "Child mode monitoring notice") else L("AI 風險分析需要你的決定 · AI risk analysis needs your decision", "AI risk analysis needs your decision"), importance))
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val open = android.app.PendingIntent.getActivity(ctx, 7003, Intent(ctx, MainActivity::class.java).setAction(OPEN_UPLOAD_ACTION), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-        val notice = android.app.Notification.Builder(ctx, "child_disclosure").setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
+        val open = android.app.PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java).setAction(OPEN_UPLOAD_ACTION), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+        val notice = android.app.Notification.Builder(ctx, channel).setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
             .setContentTitle(title)
             .setContentText(text.replace("\n", " "))
             .setStyle(android.app.Notification.BigTextStyle().bigText(text))
             .setContentIntent(open).setAutoCancel(true).build()
-        manager.notify(7003, notice)
+        manager.notify(id, notice)
     }
 
     fun importRequestAt(ctx: Context): Long = prefs(ctx).getLong(IMPORT_REQUEST, 0L)
@@ -700,6 +739,7 @@ internal object RiskLocal {
      */
     fun accept(ctx: Context, shownPolicyId: String, shownMethod: String): Boolean = GuardEngine.withSessionLock {
         if (!pendingPolicy(ctx)) return@withSessionLock false
+        enforceWording(ctx)   // nothing kept under older wording is carried into the new agreement
         // The child agrees to what the page showed: a policy or method that changed since is not agreed to.
         if (policyId(ctx) != shownPolicyId || policyMethod(ctx) != shownMethod) return@withSessionLock false
         val now = System.currentTimeMillis()
@@ -714,6 +754,7 @@ internal object RiskLocal {
         if (methodChanged) wipeData(ctx)
         prefs(ctx).edit().putString(CHANGE_NOTICE, "on").remove(RECONSENT_WIPED).remove(CAPTURE_HELD).commit()
         prefs(ctx).edit().remove(PAUSED_AT).putLong(BASELINE, now).commit()
+        ctx.getSystemService(android.app.NotificationManager::class.java)?.cancel(RECONSENT_NOTICE_ID)
         changed(ctx)
         true
     }
@@ -781,7 +822,7 @@ internal object RiskLocal {
     fun dailyReport(ctx: Context, now: Long = System.currentTimeMillis()) {
         if (!GuardEngine.isChildMode(ctx)) return
         if (prefs(ctx).getBoolean(REPORT_DUE, false)) { sendIfDue(ctx); return }
-        if (now - prefs(ctx).getLong("scores_last_report_ms", 0L) < RiskReporter.FULL_RESEND_MS) return
+        if (now - prefs(ctx).getLong(RiskReporter.LAST_REPORT, 0L) < RiskReporter.FULL_RESEND_MS) return
         // State only, whatever the mode, once a model file is present or a policy has ever been received.
         if (!RiskModelStore.file(ctx).isFile && policyId(ctx).isEmpty()) return
         try { RiskReporter.send(ctx, now) } catch (e: Exception) { Log.w("IGGuard", "Scores report failed: ${e.javaClass.simpleName}") }
@@ -818,8 +859,16 @@ internal object RiskLocal {
         if (now - prefs(ctx).getLong(POLICY_REPOST, 0L) < 3_600_000L) return false
         return prefs(ctx).edit().putLong(POLICY_REPOST, now).commit()
     }
+    /** Parent: the child agreed to the current policy, but this app version never sent it: the child does not know that this phone reads labels. */
+    fun parentFlagsUnsent(ctx: Context, state: ChildScoresState): Boolean = parentPolicy(ctx)?.let {
+        it.enabled && state.consent == "accepted" && state.policyId == it.policyId && prefs(ctx).getString(PARENT_FLAGS_SENT, "") != "${it.policyId}|$PARENT_READS" } ?: false
+    /** Parent: true (and recorded) once per policy, when the child's phone first says that the child has to agree again. */
+    fun reconsentNoticeDue(ctx: Context, state: ChildScoresState): Boolean {
+        val policy = parentPolicy(ctx)?.takeIf { it.enabled && state.consent == "reconsent" && state.policyId == it.policyId } ?: return false
+        return prefs(ctx).getString(PARENT_RECONSENT_TOLD, "") != policy.policyId && prefs(ctx).edit().putString(PARENT_RECONSENT_TOLD, policy.policyId).commit()
+    }
     fun saveParentPolicy(ctx: Context, id: String, enabled: Boolean, at: Long, method: String = ScoresMethod.CAPTURE): Boolean =
-        prefs(ctx).edit().putString(PARENT_POLICY_ID, id).putBoolean(PARENT_POLICY_ENABLED, enabled).putString(PARENT_POLICY_METHOD, method).putLong(PARENT_POLICY_AT, at).commit()
+        prefs(ctx).edit().putString(PARENT_FLAGS_SENT, "$id|$PARENT_READS").putString(PARENT_POLICY_ID, id).putBoolean(PARENT_POLICY_ENABLED, enabled).putString(PARENT_POLICY_METHOD, method).putLong(PARENT_POLICY_AT, at).commit()
     fun parentImportRequestAt(ctx: Context): Long = prefs(ctx).getLong(PARENT_IMPORT_REQUEST, 0L)
     fun saveParentImportRequest(ctx: Context, at: Long): Boolean = prefs(ctx).edit().putLong(PARENT_IMPORT_REQUEST, at).commit()
 }
@@ -925,7 +974,7 @@ internal object RiskReporter {
      * rows sent only on the parent's receipt for the report that carried them ([confirmed]); until then they go out again. True if all records were queued.
      */
     private fun attention(score: Double?) = score != null && ScoresUi.whole(score) >= ScoresUi.NEEDS_ATTENTION_FROM
-    private fun alreadyAtAttention(rows: List<RiskReportRow>) = rows.filter { attention(it.sentSignature.substringBefore('|').toDoubleOrNull()) }.map { it.thread }.toSet()
+    private fun told(ctx: Context): Set<String> = prefs(ctx).getStringSet(TOLD, emptySet()).orEmpty()
 
     fun send(ctx: Context, now: Long = System.currentTimeMillis()): Boolean = GuardEngine.withSessionLock {
         val app = ctx.applicationContext
@@ -933,7 +982,9 @@ internal object RiskReporter {
         if (!GuardEngine.transferAllowed(app) || !GuardEngine.isChildMode(app)) return@withSessionLock false
         val scope = GuardEngine.getChannelTopic(app)
         FamilyEvidence(app).use { db ->
-            val told = alreadyAtAttention(db.riskReportRows(scope, now))
+            // The child is told once per chat that reaches 50, however often its row is sent, and again only after it was below 50.
+            val high = db.riskReportRows(scope, now).filter { attention(it.score) }.map { it.thread }.toSet()
+            val told = told(app).intersect(high)
             // A replacement does not restart the age the heartbeat reports: it runs from the first report sent while none waited.
             if (GuardEngine.childQrPaired(app) && !anyWaiting(app, scope, db)) prefs(app).edit().putLong(UNCONFIRMED, now).commit()
             // An older queued report is replaced only by one that carries rows again. With no rows to carry (after a wipe, or
@@ -957,6 +1008,7 @@ internal object RiskReporter {
                 if (!GuardEngine.childQrPaired(app)) db.markRiskSent(scope, sent)
                 else if (sent.isNotEmpty()) prefs(app).edit().putString(AWAITING, awaiting(app).put(id, JSONArray(sent.map { JSONArray(listOf(it.first, it.second)) })).toString()).commit()
             }
+            prefs(app).edit().putStringSet(TOLD, told + merged.flatMap { it.members }.map { it.thread }.filter { it in high }).commit()
         }
         prefs(app).edit().putLong(LAST_REPORT, now).commit()
         if (reached) TeenNotice.tell(app, TeenNotice.Kind.SCORES)

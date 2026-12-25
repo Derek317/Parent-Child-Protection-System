@@ -113,7 +113,7 @@ class ScoresParentUiTest {
             ("等待子女同意" to "下一步：請向孩子說明") to { enable() },
             ("等待子女同意" to "下一步：請向孩子說明") to { enable(); report(consent = "none") },
             ("子女手機尚未安裝模型" to "下一步：請子女打開 Convoy") to { enable(); report(model = "missing") },
-            ("子女手機的模型檔不正確" to "下一步：在子女手機移除") to { enable(); report(model = "mismatch") },
+            ("子女手機的模型檔不正確" to "下一步：在子女手機的「權限」頁再次安裝") to { enable(); report(model = "mismatch") },
             ("子女手機不支援這個功能" to "下一步：如不打算使用") to { enable(); report(model = "unsupported_device") },
             ("子女已暫停分析" to "下一步：如果想知道原因") to { enable(); report(paused = true, rows = listOf(row("amy", 60.0, now - 1000))) },
             ("子女已撤回同意" to "下一步：如要再次使用") to { enable(); report(consent = "withdrawn", rows = listOf(row("amy", 60.0, now - 1000))) },

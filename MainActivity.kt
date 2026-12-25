@@ -242,21 +242,23 @@ object GuardEngine {
         check(isChildMode(ctx))
         check(prefs(ctx).edit().putBoolean("collection_withdrawn", true).remove("capture_local_ack_id").commit())
         relayGeneration++; CloudRelay.disconnect()
-        if(discardPending) discardPendingKeepingScores(ctx)
+        if(discardPending) discardAllPending(ctx)
         RiskLocal.wipeData(ctx); try{RiskScoringSchedule.sync(ctx)}catch(_:RuntimeException){}
         refreshMonitoringDisclosure(ctx)
     }
-    /** Everything queued goes except score reports, which hold no message text and stay unless the family ends. */
-    private fun discardPendingKeepingScores(ctx: Context) {
+    /** Everything queued goes, score reports too: the child asked for nothing that waits to be sent. */
+    private fun discardAllPending(ctx: Context) {
         val scope = getChannelTopic(ctx)
-        FamilyEvidence(ctx).use { it.discardPendingExcept(scope, RiskReporter.queuedEventIds(ctx, scope)) }
+        FamilyEvidence(ctx).use { RiskReporter.purgeQueued(ctx, scope, it); it.discardPending(scope) }
     }
     /** Resuming is an explicit fresh start: held old-scope records are not silently resent. */
     fun resumeCollection(ctx: Context) = synchronized(pollLock) {
         check(isChildMode(ctx))
-        discardPendingKeepingScores(ctx)
+        discardAllPending(ctx)
         check(prefs(ctx).edit().putBoolean("collection_withdrawn", false).remove("capture_local_ack_id").commit())
         relayGeneration++; CloudRelay.disconnect(); refreshMonitoringDisclosure(ctx)
+        // A discarded report may have been the one that told the parent the analysis state.
+        if (RiskLocal.policyEnabled(ctx)) RiskLocal.changed(ctx)
     }
     fun setCaptureOptions(ctx: Context, allowOutgoing: Boolean, allowTrustedContext: Boolean) = synchronized(pollLock) {
         check(isChildMode(ctx))
@@ -1528,6 +1530,7 @@ object GuardEngine {
             val replaced = if (pairingReplacesChild(ctx)) getOrCreateFamilyToken(ctx) else null
             val change = JSONObject().put(PINNED_CHILD_KEY, key).put(PAIRING_PENDING_MS, now)
             for (stale in heldChildKeys + listOf(PAIRING_FAILED, PAIRING_CANCELLED, PAIRING_RESTORED, CHILD_REMOTE_RESET, REMOTE_RESET_EVENT, QUIET_DROPS)) if (stale != PINNED_CHILD_KEY) change.put(stale, JSONObject.NULL)
+            change.put(SCORES_PAIRED_AT_MS, now)
             if (replaced != null) {
                 val held = JSONObject().put("token", replaced)
                 if (pinnedChildKey(ctx) != null) held.put("prefs", prefs(ctx).all.let { all -> JSONObject().apply { for (name in heldChildKeys) put(name, all[name] ?: JSONObject.NULL) } })
@@ -1548,7 +1551,7 @@ object GuardEngine {
     }
 
     /** What this parent knows about its pinned child: kept with a held family so that it can become the paired one again. */
-    private val heldChildKeys = listOf(PINNED_CHILD_KEY, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
+    private val heldChildKeys = listOf(PINNED_CHILD_KEY, SCORES_PAIRED_AT_MS, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
         "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json") + DeliveryHealth.PARENT_KEYS
 
     /** Parent, after a verified record of the paired child: every held child phone gets its signed reset in its own room, signed only
@@ -2021,11 +2024,11 @@ object GuardEngine {
         return RiskLocal.saveParentPolicy(ctx, id, enabled, now, method)
     }
 
-    /** A policy the child has not applied (it was rejected as too old, or lost): re-post it, at most once an hour. */
+    /** A policy the child has not applied (it was rejected as too old, or lost): re-post it, at most once an hour. One it agreed to before this app version: once. */
     private fun repostUnappliedScoresPolicy(ctx: Context, state: ChildScoresState) {
         val current = RiskLocal.parentPolicy(ctx) ?: return
         val unapplied = state.policyId != current.policyId || (!current.enabled && state.consent != "none")
-        if (unapplied && RiskLocal.repostDue(ctx)) resendScoresModePolicy(ctx)
+        if (unapplied && RiskLocal.repostDue(ctx) || RiskLocal.parentFlagsUnsent(ctx, state)) resendScoresModePolicy(ctx)
     }
 
     private fun postEncryptedToChannel(
@@ -2401,6 +2404,7 @@ object GuardEngine {
                     // Generic notice only: no account label, no score, no text.
                     if(reached>=0)repostUnappliedScoresPolicy(ctx,report.state)
                     if(reached>0)onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_threshold").put("event_id","scores:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
+                    if(reached>=0 && RiskLocal.reconsentNoticeDue(ctx,report.state))onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_reconsent").put("event_id","scores_reconsent:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
                 // A verified report stored here, now or before, is receipted; one refused by the parser never is (sendDeliveryReceipt checks).
@@ -2449,6 +2453,7 @@ object GuardEngine {
                 val newPin = inner.optString("new_pin")
                 if (newToken.isNotEmpty()) {
                     setFamilyToken(ctx, newToken, preserveFamilyHistory = true)
+                    RiskLocal.noteKeyChange(ctx)
                     storeChildVerifier(ctx, newPin)
                     // The waiting records moved to the new room (FamilyEvidence.rotate): send them now, not at the next trigger.
                     // Only starts the delivery thread; its relay I/O runs outside pollLock (held here, re-entrant).
@@ -3310,11 +3315,11 @@ class ParentAlertService : Service() {
             val scope = GuardEngine.getChannelTopic(this)
             val eventId = alert.optString("_id").ifEmpty { alert.optString("event_id") }
             val conversation=alert.optString("conversation_key")
-            val tag=if(reason=="scores_threshold")"$scope:scores" else if(alert.optString("type")=="captured_message" && conversation.isNotEmpty())"$scope:conversation:$conversation" else "$scope:$eventId"
+            val tag=if(reason=="scores_threshold")"$scope:scores" else if(reason=="scores_reconsent")"$scope:scores_reconsent" else if(alert.optString("type")=="captured_message" && conversation.isNotEmpty())"$scope:conversation:$conversation" else "$scope:$eventId"
             val previous=nm.activeNotifications.firstOrNull{it.tag==tag}?.notification
             val priority=ConversationCapture.priority(alert)
             val elevate=previous==null || priority>previous.extras.getInt("ig_review_priority",0)
-            val open = if (reason == "scores_threshold") ScoresLink.intent(this, scope)
+            val open = if (reason == "scores_threshold" || reason == "scores_reconsent") ScoresLink.intent(this, scope)
                 else Intent(this, MainActivity::class.java).setAction("app.family.igguard.OPEN_EVIDENCE")
                     .setData(Uri.Builder().scheme("igguard").authority("evidence").appendPath(scope).appendPath(eventId).build())
             val openIntent = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -3322,6 +3327,7 @@ class ParentAlertService : Service() {
                 "test_alert" -> L("已收到子女手機的加密測試。可在裝置與傳送查看記錄。", "The encrypted test from the child phone arrived. See the record under Device and sending.")
                 "sexual_or_grooming_content" -> L("偵測到需留意的關鍵字。開啟查看記錄及尋求協助建議。", "A keyword that needs attention matched. Open to see the record and get help advice.")
                 "scores_threshold" -> L("有對話的風險分數已達 50 或以上。開啟 App 查看分數。", "A conversation's risk score reached 50 or more. Open the app to see the score.")
+                "scores_reconsent" -> L("AI 風險分析已停止，直至子女在自己的手機上再次同意。開啟 App 查看。", "AI risk analysis has stopped until your child agrees again on their own phone. Open the app to see it.")
                 else -> L("有新的家庭提醒，請開啟 App 查看。", "There is a new family alert. Open the app to see it.")
             }
             val publicNotice = Notification.Builder(this, "ig_guard_alerts")
@@ -5394,7 +5400,9 @@ class MainActivity : Activity() {
     // The two cards that ask the child to decide; drawn right under the heading so they show without scrolling.
     private fun renderScoresDecisionCards(t: ThemeColors) {
         val s = RiskLocal.status(this)
-        if (RiskLocal.captureHeld(this)) {
+        // While a new request waits for an answer its card is the only question; the hold stays and its line says so.
+        val held = RiskLocal.captureHeld(this)
+        if (held && !s.pendingPolicy) {
             val card = noticeCard(t, true, "scores_hold_card"); val n = onNotice(t)
             card.addView(label(ScoresChildCopy.HOLD_TITLE, 16f, n.textPrimary, true, bottomPad = 6))
             card.addView(label(ScoresChildCopy.HOLD_BODY, 14f, n.textSecondary, bottomPad = 8))
@@ -5408,6 +5416,7 @@ class MainActivity : Activity() {
             val changed = s.consent == "accepted"   // agreed before; the parent now asks for another method
             card.addView(label(if (changed) ScoresChildCopy.METHOD_CARD_TITLE else if (again) ScoresChildCopy.RECONSENT_CARD_TITLE else ScoresChildCopy.CARD_TITLE, 16f, n.textPrimary, true, bottomPad = 8))
             card.addView(label(if (changed) ScoresChildCopy.METHOD_CARD_BODY else if (again) ScoresChildCopy.RECONSENT_CARD_BODY else ScoresChildCopy.CARD_BODY, 14f, n.textSecondary, bottomPad = 8))
+            if (held) card.addView(label(ScoresChildCopy.CARD_HELD, 14f, n.textPrimary, true, bottomPad = 8).apply { tag = "scores_consent_held" })
             card.addView(actionButton(ScoresChildCopy.CARD_ACTION, n.btnPrimaryBg, n.btnPrimaryText, t = n) { scoresReadOnly = false; navigateTo("scores_consent") }.apply { tag = "scores_consent_open" })
             rootContainer.addView(card)
         }
@@ -5422,7 +5431,7 @@ class MainActivity : Activity() {
     }
     private fun renderScoresChildBlocks(t: ThemeColors) {
         val s = RiskLocal.status(this)
-        ScoresEngineBridge.pendingNotice(this)?.let {
+        ScoresEngineBridge.pendingNotice(this)?.takeUnless { it == "off" && s.pendingPolicy && RiskLocal.captureHeld(this) }?.let {
             val card = noticeCard(t, true, "scores_change_card"); val n = onNotice(t)
             card.addView(label(ScoresChildCopy.CHANGE_CARD_TITLE, 16f, n.textPrimary, true, bottomPad = 6))
             card.addView(textAction(ScoresChildCopy.CHANGE_CARD_ACTION, t = n) { navigateTo("scores_change") })
@@ -5476,6 +5485,7 @@ class MainActivity : Activity() {
             card.addView(actionButton(ScoresChildCopy.EXPORT_CANCEL, t.btnSecondaryBg, t.btnSecondaryText) { InstagramImport.cancel(); renderUi() }.apply { tag = "scores_export_cancel" })
             return
         }
+        if (RiskLocal.importLost(this)) card.addView(label(ScoresChildCopy.KEY_CHANGED_TEXT, 14f, t.textPrimary, true, bottomPad = 8).apply { tag = "scores_import_lost" })
         InstagramImport.last?.let { r ->
             val (title, body) = ScoresChildCopy.exportResult(r)
             val good = r.result == ImportResult.OK && r.conversations + r.unclear > 0
@@ -5608,7 +5618,7 @@ class MainActivity : Activity() {
         }
         val bundledHere = RiskModelStore.bundledModelPresent(this)
         // A failed or cancelled install shows its own Retry on the result card, so the row appears when no result is on show.
-        if (RiskModelStore.state(this) == RiskModelState.MISSING && bundledHere && !(job.bundled && job.result != null && job.result != RiskImportResult.OK)) {
+        if (RiskModelStore.state(this) != RiskModelState.INSTALLED && bundledHere && !(job.bundled && job.result != null && job.result != RiskImportResult.OK)) {
             val password = BundledModel.needsPassword(this)
             rootContainer.addView(row("plus", ScoresChildCopy.BUNDLED_ROW, if (password) ScoresChildCopy.BUNDLED_ROW_DESC_PASSWORD else ScoresChildCopy.BUNDLED_ROW_DESC, t) {
                 startBundledInstall()
@@ -6037,7 +6047,11 @@ class MainActivity : Activity() {
                 })
                 addView(actionButton(L("秘密可能外洩：重新安全配對", "Secret may have leaked: pair again securely"),t.warningButtonBg,t.warningButtonText){dialog.dismiss();showCompromiseRecovery(t)})
                 addView(actionButton(L("例行更新金鑰（不能修復秘密外洩）", "Routine key update (does not fix a leaked secret)"), t.btnSecondaryBg, t.btnSecondaryText) {
-                    sendParentCommand(resetChild = false); dialog.dismiss()
+                    val send = { sendParentCommand(resetChild = false); dialog.dismiss() }
+                    // The child's phone deletes what it keeps for analysis with the old key.
+                    if (RiskLocal.parentPolicy(this@MainActivity)?.enabled != true) send()
+                    else alert().setTitle(ScoresUi.KEY_UPDATE_TITLE).setMessage(ScoresUi.KEY_UPDATE_BODY).setNegativeButton(L("取消", "Cancel"), null)
+                        .setPositiveButton(ScoresUi.KEY_UPDATE_CONFIRM) { _, _ -> send() }.show()
                 })
                 addView(actionButton(L("遠端解除子女保護並重設身份", "Remotely release the child's protection and reset the role"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
                     alert(critical = true).setTitle(L("遠端重設子女手機？", "Reset the child phone remotely?")).setMessage(L("發送加密救援指令，暫時解除子女手機保護並返回身份設定。", "Sends an encrypted rescue command that lifts the child phone's protection for now and returns it to role setup."))

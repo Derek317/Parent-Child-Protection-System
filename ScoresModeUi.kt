@@ -130,7 +130,7 @@ internal object ScoresUi {
             ScoresPage.WITHDRAWN -> L("子女已撤回同意", "Your child withdrew agreement")
             ScoresPage.NOT_RUNNING -> L("子女已同意，但分析沒有在運行", "Your child agreed, but analysis is not running")
             ScoresPage.MODEL_MISSING, ScoresPage.MODEL_WRONG, ScoresPage.MODEL_UNSUPPORTED, ScoresPage.ENGINE_UNAVAILABLE -> copy(m).title
-            ScoresPage.EMPTY -> L("分析進行中，暫時還沒有分數", "Analysis is running, but there are no scores yet")
+            ScoresPage.EMPTY -> copy(m).title
             ScoresPage.ERROR -> L("未能讀取分數", "Could not read the scores")
             ScoresPage.LIST -> L("${m.needAttention} 個對話需要留意 · ${m.needReview} 個需要檢視", "${m.needAttention} chats need attention · ${m.needReview} need review")
         }
@@ -246,7 +246,7 @@ internal object ScoresUi {
             L("下一步：請子女打開 Convoy，等安裝完成（手機需要約 1.1 GB 可用空間）。只有沒有內附模型的版本，才需要在子女手機的「權限」頁手動匯入（需要家長密碼）。", "Next step: ask your child to open Convoy and wait for the install to finish (the phone needs about 1.1 GB of free space). Only a version without the included model needs a manual import, on the \"Permissions\" page of your child's phone (the parent master password is needed)."))
         ScoresPage.MODEL_WRONG -> StateCopy(L("子女手機的模型檔不正確", "The model file on your child's phone is not correct"),
             L("子女手機上的檔案不是指定的模型檔，所以不會被使用。只接受完全相同的檔案：$MODEL_FILE，$MODEL_SIZE_TEXT。", "The file on your child's phone is not the expected model file, so it is not used. Only the exact same file is accepted: $MODEL_FILE, $MODEL_SIZE_TEXT."),
-            L("下一步：在子女手機移除該檔案（需要家長密碼），再安裝 App 內附的模型。", "Next step: remove that file on your child's phone (the parent master password is needed), then install the model included in the app."))
+            L("下一步：在子女手機的「權限」頁再次安裝 App 內附的模型。只有沒有內附模型的版本，才需要手動匯入（需要家長密碼）。", "Next step: install the model included in the app again on the \"Permissions\" page of your child's phone. Only a version without the included model needs a manual import (the parent master password is needed)."))
         ScoresPage.MODEL_UNSUPPORTED -> StateCopy(L("子女手機不支援這個功能", "Your child's phone does not support this feature"),
             L("這個模式需要約 6 GB 記憶體和 64 位元 ARM 處理器（arm64）的手機。子女手機的記憶體不足或處理器不支援，不能在手機上分析。", "This mode needs a phone with about 6 GB of memory and a 64-bit ARM processor (arm64). Your child's phone does not have enough memory or does not support the processor, so it cannot analyse on the phone."),
             L("下一步：如不打算使用，可以到「家庭」頁關閉僅分數模式。", "Next step: if you do not plan to use it, you can turn off scores-only mode on the \"Family\" page."))
@@ -263,7 +263,11 @@ internal object ScoresUi {
         ScoresPage.WITHDRAWN -> StateCopy(L("子女已撤回同意", "Your child withdrew agreement"),
             L("子女已撤回同意，分析已停止，子女手機上儲存的訊息已刪除。你之前收到的分數仍會留在這裡，但不再更新。", "Your child withdrew agreement, analysis has stopped, and the messages stored on your child's phone were deleted. Scores you received earlier stay here but are no longer updated."),
             L("下一步：如要再次使用，請先在「家庭」頁關閉僅分數模式，再重新開啟；子女需要重新同意。", "Next step: to use it again, first turn off scores-only mode on the \"Family\" page, then turn it on again; your child needs to agree again."))
-        ScoresPage.EMPTY -> StateCopy(L("分析進行中，暫時還沒有分數", "Analysis is running, but there are no scores yet"),
+        ScoresPage.EMPTY -> if (m.method == ScoresMethod.UPLOAD) StateCopy(L("尚未分析任何 Instagram 資料", "No Instagram export has been analysed yet"),
+            L("在子女匯入 Instagram 資料、而手機充電並完成分析之前，沒有任何對話被檢查。", "Nothing is checked until your teen imports an Instagram export and their phone has analysed it while charging.") +
+                (m.state?.lastRun?.let { L("最近一次分析：${time(it)}，共 ${m.state.scoredCount} 個對話。", " Latest analysis: ${time(it)}, ${m.state.scoredCount} chats in total.") } ?: ""),
+            L("下一步：請子女匯入 Instagram 資料。", "Next step: ask your teen to import an Instagram export."))
+            else StateCopy(L("分析進行中，暫時還沒有分數", "Analysis is running, but there are no scores yet"),
             L("分析會在子女手機充電時進行，需要一點時間。第一批分數出現後會顯示在這裡。", "Analysis runs while your child's phone is charging and takes a little time. The first scores will show up here when they are ready.") +
                 (m.state?.lastRun?.let { L("最近一次分析：${time(it)}，共 ${m.state.scoredCount} 個對話。", "Latest analysis: ${time(it)}, ${m.state.scoredCount} chats in total.") } ?: ""),
             L("下一步：不需要操作，請稍後再看。", "Next step: nothing to do. Please check again later."))
@@ -290,7 +294,7 @@ internal object ScoresUi {
         state == null -> L("還沒有收到子女手機的回報，暫時不能開啟。", "No report has arrived from your child's phone yet, so it cannot be turned on for now.")
         state.model == "unsupported_device" -> L("子女手機的記憶體不足或處理器不支援，不能使用這個模式。", "Your child's phone does not have enough memory or does not support the processor, so this mode cannot be used.")
         state.model == "engine_unavailable" -> L("子女手機的分析功能未能啟動。更新或重新安裝 Convoy 可能有幫助。", "The analysis part could not start on your child's phone. Updating or reinstalling Convoy may help.")
-        state.model == "mismatch" -> L("子女手機上的模型檔不正確。請先在子女手機移除它，再安裝 App 內附的模型。", "The model file on your child's phone is not correct. First remove it on your child's phone, then install the model included in the app.")
+        state.model == "mismatch" -> L("子女手機上的模型檔不正確。請在子女手機的「權限」頁再次安裝 App 內附的模型。", "The model file on your child's phone is not correct. Install the model included in the app again on the \"Permissions\" page of your child's phone.")
         else -> L("分析模型隨 App 內附，子女手機第一次打開 Convoy 時會自己安裝（需要約 1.1 GB 可用空間），回報模型有效後才能開啟。如果這個版本沒有內附模型，AI 風險分析無法使用，請改裝內附模型的安裝包。", "The analysis model comes with the app and installs itself the first time Convoy opens on your child's phone (about 1.1 GB of free space is needed). It can be turned on once the model is reported as valid. If this version does not include the model, AI risk analysis is unavailable; install a package that includes it.")
     }
 
@@ -347,7 +351,7 @@ internal object ScoresChildCopy {
     val PARENT_VIEW_OPEN get() = L("家長看到甚麼 · What my parent sees", "What my parent sees")
     val PLAY_EDITION get() = L("這個版本只使用你自己從 Instagram 匯出的資料，不會讀取 Instagram 的通知或畫面。家長開啟 AI 風險分析並得到你同意後，你可以匯入自己的資料，家長只會收到風險分數。\nThis edition works with your own Instagram export and never reads Instagram notifications or screens. Once your parent turns on AI risk analysis and you agree, you can import your export; your parent receives risk scores only.", "This edition works with your own Instagram export and never reads Instagram notifications or screens. Once your parent turns on AI risk analysis and you agree, you can import your export; your parent receives risk scores only.")
     val PARENT_VIEW_NOTE get() = L("家長會收到這些分數、帳戶名稱和風險標籤，不會收到訊息文字。\nYour parent receives these scores, account names and risk labels, never message text.", "Your parent receives these scores, account names and risk labels, never message text.")
-    val PARENT_VIEW_EMPTY get() = L("尚未向家長傳送任何分數。\nNo scores have been sent to your parent yet.", "No scores have been sent to your parent yet.")
+    val PARENT_VIEW_EMPTY get() = L("這個列表現在是空的：還沒有分數送達家長，或這部手機上的列表已被刪除。較早前已傳送的分數會留在家長手機，直至過期或由家長刪除。\nThis list is empty: no score has reached your parent yet, or the list on this phone was deleted. Scores that were sent earlier stay on your parent's phone until they expire or your parent deletes them.", "This list is empty: no score has reached your parent yet, or the list on this phone was deleted. Scores that were sent earlier stay on your parent's phone until they expire or your parent deletes them.")
     val PARENT_VIEW_LIST get() = L("最近傳送給家長的分數\nScores last sent to your parent", "Scores last sent to your parent")
     val TITLE get() = L("AI 風險分析 / AI risk analysis", "AI risk analysis")
     val CONSENT_TITLE get() = L("先了解，再決定\nAI risk analysis: read first, then decide", "AI risk analysis: read first, then decide")
@@ -458,6 +462,8 @@ internal object ScoresChildCopy {
     val NOT_NOW get() = L("暫時不要 / Not now", "Not now")
     val CARD_TITLE get() = L("需要你的決定 / Your decision is needed", "Your decision is needed")
     val CARD_BODY get() = L("家長開啟了 AI 風險分析。你同意之前，不會儲存或分析任何內容。\nYour parent turned on AI risk analysis. Nothing is stored or analysed until you agree.", "Your parent turned on AI risk analysis. Nothing is stored or analysed until you agree.")
+    /** Capture is also held off: one card says both. */
+    val CARD_HELD get() = L("在你決定之前，Convoy 不會讀取 Instagram；選「暫時不要」也一樣。\nConvoy reads nothing from Instagram until you decide, and also if you choose \"Not now\".", "Convoy reads nothing from Instagram until you decide, and also if you choose \"Not now\".")
     val CARD_ACTION get() = L("閱讀並決定 / Read and decide", "Read and decide")
 
     val STATUS_RUNS get() = L("在這部手機上、充電時運行。\nRuns on this phone while charging.", "Runs on this phone while charging.")
@@ -567,7 +573,7 @@ internal object ScoresChildCopy {
     val UNSUPPORTED_TITLE get() = L("這部手機不能使用 AI 風險分析\nNot available on this phone", "Not available on this phone")
     val UNSUPPORTED_BODY get() = L("這個功能需要約 6 GB 記憶體和 64 位元 ARM 處理器（arm64），這部手機不符合。其他保護不受影響。\nThis feature needs about 6 GB of memory and a 64-bit ARM (arm64) processor, and this phone does not meet that. Other protection is unaffected.", "This feature needs about 6 GB of memory and a 64-bit ARM (arm64) processor, and this phone does not meet that. Other protection is unaffected.")
     val INSTALLED get() = L("模型已安裝（大小與校驗碼已核對）\nModel installed (size and checksum checked)", "Model installed (size and checksum checked)")
-    val MISMATCH get() = L("模型檔不正確，不會被使用。請移除後再安裝或匯入。\nThe model file is not correct and will not be used. Remove it, then install or import it again.", "The model file is not correct and will not be used. Remove it, then install or import it again.")
+    val MISMATCH get() = L("模型檔不正確或無法讀取，不會被使用。請再次安裝或匯入。\nThe model file is not correct or could not be read, so it is not used. Install or import it again.", "The model file is not correct or could not be read, so it is not used. Install or import it again.")
     val OK_DISMISS get() = L("知道了 / OK", "OK")
 
     private const val GIB = 1073741824.0
@@ -664,9 +670,9 @@ internal object ModelImportJob {
 
 /** When the model included in the app is installed without a file picker. Never reads or stores message text, and never touches consent or mode state. */
 internal object BundledModel {
-    /** A child phone that can run the model, has none, and whose app includes it. */
+    /** A child phone that can run the model, has none or a damaged one, and whose app includes it. */
     fun available(ctx: Context): Boolean =
-        GuardEngine.isChildMode(ctx) && RiskModelStore.state(ctx) == RiskModelState.MISSING && RiskModelStore.bundledModelPresent(ctx)
+        GuardEngine.isChildMode(ctx) && RiskModelStore.state(ctx).let { it == RiskModelState.MISSING || it == RiskModelState.MISMATCH } && RiskModelStore.bundledModelPresent(ctx)
 
     /** After a parent removed the model, installing the included copy again needs the parent's password. */
     fun needsPassword(ctx: Context): Boolean = RiskModelStore.removedByParent(ctx)

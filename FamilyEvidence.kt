@@ -792,7 +792,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             // The stored time is clamped to arrival, so a clock that was ahead does not block later states; a report sent less than
             // STATE_ORDER_SLACK_MS before the stored one still applies (small clock corrections, skew between the phones). The stored
             // time never goes down, so the slack cannot be chained to bring back an older state step by step.
-            val storedSent=db.rawQuery("SELECT sent_at FROM risk_state WHERE scope=?",arrayOf(scope)).use{if(it.moveToFirst())it.getLong(0) else null}
+            val storedSent=db.rawQuery("SELECT sent_at FROM risk_state WHERE scope=? AND received_at>=?",arrayOf(scope,childPairedAt().toString())).use{if(it.moveToFirst())it.getLong(0) else null}
             if(storedSent==null || report.sentAt>storedSent-RiskLimits.STATE_ORDER_SLACK_MS) db.insertWithOnConflict("risk_state",null,ContentValues().apply {
                 put("scope",scope);if(s.policyId!=null)put("policy_id",s.policyId) else putNull("policy_id")
                 put("model",s.model);put("consent",s.consent);put("paused",if(s.paused)1 else 0)
@@ -944,17 +944,15 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     // A manual first attempt must never cancel an issued backoff or a parent-receipt wait.
     fun retryNow(scope: String) { writableDatabase.execSQL("UPDATE outbox SET retry_at=0 WHERE scope=? AND accepted=0 AND attempts=0",arrayOf(scope)) }
     fun discardPending(scope:String) { discardPendingRows(scope,null,null) }
-    /** Like [discardPending], but the events in [keep] (queued score reports, which hold no message text) stay queued. */
-    fun discardPendingExcept(scope:String,keep:Collection<String>) { discardPendingRows(scope,null,null,keep) }
     fun discardPending(scope:String,role:String) { discardPendingRows(scope,role,null) }
     fun discardPending(scope:String,role:String,kind:String) { discardPendingRows(scope,role,kind) }
-    private fun discardPendingRows(scope:String,role:String?,kind:String?,keep:Collection<String> = emptyList()) {
+    private fun discardPendingRows(scope:String,role:String?,kind:String?) {
         require(role==null || role in setOf("parent","child"))
         require(kind==null || kind in setOf("data","urgent","receipt","control"))
         val db=writableDatabase;db.beginTransaction()
         try {
-            val where="scope=?"+(if(role==null)"" else " AND role=?")+(if(kind==null)"" else " AND relay_kind=?")+(if(keep.isEmpty())"" else " AND event_id NOT IN (${keep.joinToString(","){"?"}})")
-            val args=(listOf(scope)+listOfNotNull(role,kind)+keep).toTypedArray()
+            val where="scope=?"+(if(role==null)"" else " AND role=?")+(if(kind==null)"" else " AND relay_kind=?")
+            val args=(listOf(scope)+listOfNotNull(role,kind)).toTypedArray()
             db.execSQL("INSERT OR IGNORE INTO capture_seen(scope,id) SELECT scope,event_id FROM outbox WHERE $where",args)
             db.execSQL("INSERT OR IGNORE INTO seen(scope,id) SELECT scope,event_id FROM outbox WHERE $where AND relay_kind IN ('data','urgent')",args)
             db.execSQL("UPDATE outbox_lifetimes SET blocked=1 WHERE scope=? AND id IN (SELECT event_id FROM outbox WHERE $where)",arrayOf(scope)+args)
