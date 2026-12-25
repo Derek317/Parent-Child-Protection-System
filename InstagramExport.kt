@@ -12,24 +12,26 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
-import java.text.ParsePosition
-import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 
 /**
- * Manual upload: reads the file Instagram's "Download your information" produces (a .zip, or one message_N.html / message_N.json)
+ * Manual upload: reads the file Instagram's "Download your information" produces in JSON format (a .zip, or one message_N.json)
  * and turns its one-to-one conversations into messages for the same child-side store that capture uses.
  *
  * The file is hostile input. It is read as a stream, never written to disk, never rendered or executed, and bounded by [ExportLimits].
  * Message text and names are never logged. Any failure stores nothing from the file.
+ *
+ * Only JSON is read. It lists the people in each chat; the HTML format names only who wrote, so it cannot tell which person is the
+ * child, nor a quiet group from a private chat.
  */
-internal enum class ImportResult { OK, NOTHING_FOUND, NOT_ALLOWED, TOO_LARGE, TOO_MANY_ENTRIES, UNSAFE_ENTRY, MALFORMED, TEEN_UNKNOWN, TIME_UNREADABLE, TOO_OLD, IO_ERROR }
+internal enum class ImportResult { OK, NOTHING_FOUND, NOT_ALLOWED, TOO_LARGE, TOO_MANY_ENTRIES, UNSAFE_ENTRY, MALFORMED, HTML_FORMAT, TEEN_UNKNOWN, TOO_OLD, TIMED_OUT, CANCELLED, IO_ERROR }
 
-/** What an import did. [messages] counts rows newly stored (a repeat import stores none); [groups] counts conversations skipped as groups. */
-internal data class ImportSummary(val result: ImportResult, val conversations: Int = 0, val groups: Int = 0, val messages: Int = 0)
+/** What an import did. [messages] counts rows newly stored (a repeat import stores none); [groups] counts conversations skipped as groups,
+ *  [unclear] those skipped because the file does not tell the two people apart. */
+internal data class ImportSummary(val result: ImportResult, val conversations: Int = 0, val groups: Int = 0, val messages: Int = 0, val unclear: Int = 0)
 
 /** Every cap is checked while reading, so a lying zip header cannot get past it. */
 internal data class ExportLimits(
@@ -45,37 +47,41 @@ internal data class ExportLimits(
     val maxTextChars: Int = 4_000
 )
 
-internal class ExportMessage(val outgoing: Boolean, val text: String, /** Milliseconds, or null when the file gave no usable time. */ val ts: Long?, /** The time as the file wrote it: only to find rows stored by 6.0 and earlier. */ val timeKey: String)
-/** A one-to-one conversation. [messages] are oldest first. [old]: messages older than the window were dropped while reading. */
-internal class ExportConversation(val label: String, val key: String, val messages: List<ExportMessage>, val old: Boolean = false)
+internal class ExportMessage(val outgoing: Boolean, val text: String, val ts: Long)
+/** A one-to-one conversation. [messages] are oldest first. [old]: messages older than the window were dropped while reading; [cut]: some had no time or writer. */
+internal class ExportConversation(val label: String, val key: String, val messages: List<ExportMessage>, val old: Boolean = false, val cut: Boolean = false)
+/** A conversation of two people whose names are the same, so its messages have no known writer. [newest]: time of its latest message, null when none is recent. */
+internal class UnclearConversation(val label: String, val key: String, val newest: Long?)
 /** [groupKeys] name each skipped group conversation (stable across imports, so a repeat does not count it twice). */
-internal class ParsedExport(val result: ImportResult, val conversations: List<ExportConversation> = emptyList(), val groupKeys: List<String> = emptyList()) {
+internal class ParsedExport(val result: ImportResult, val conversations: List<ExportConversation> = emptyList(), val groupKeys: List<String> = emptyList(), val unclear: List<UnclearConversation> = emptyList()) {
     val groups: Int get() = groupKeys.size
 }
 
 internal object InstagramExport {
-    private class RawMessage(val sender: String, val ts: Long?, val timeKey: String, val text: String)
-    /** One message file. [messages] are in file order (newest first); [senders] name everyone who wrote, kept or not; [participants] is only known from JSON. */
-    private class RawFile(val number: Int, val participants: List<String>, val senders: Collection<String>, val messages: List<RawMessage>, val json: Boolean, val old: Boolean)
+    private class RawMessage(val sender: String, val ts: Long, val text: String)
+    /** One message file. [messages] are in file order (newest first); [senders] name everyone who wrote, kept or not. */
+    private class RawFile(val number: Int, val participants: List<String>, val senders: Collection<String>, val messages: List<RawMessage>, val old: Boolean, val cut: Boolean)
     private class Failure(val result: ImportResult) : Exception()
 
     private val FILE_NAME = Regex("(^|/)message_(\\d{1,6})\\.(html|json)$", RegexOption.IGNORE_CASE)
     private val DRIVE = Regex("(^|[/\\\\])[A-Za-z]:")
 
     /**
-     * Parses [input]. [fileName] is only a hint (the content decides). [childName] is the account name stored for the child, or null.
+     * Parses [input]. The content decides what it is, not a file name. [childName] is the account name stored for the child, or null.
      * Messages dated before [since] are dropped while reading (their senders still count). No Android UI and no storage: the result is plain objects.
      */
-    fun parse(input: InputStream, fileName: String?, childName: String?, limits: ExportLimits = ExportLimits(), since: Long? = null): ParsedExport = try {
+    fun parse(input: InputStream, childName: String?, limits: ExportLimits = ExportLimits(), since: Long? = null): ParsedExport = try {
         val files = LinkedHashMap<String, MutableList<RawFile>>()
-        val head = PushbackInputStream(input, 4)
-        val magic = ByteArray(2)
-        val got = readFully(head, magic)
-        if (got > 0) head.unread(magic, 0, got)
-        if (got == 2 && magic[0] == 'P'.code.toByte() && magic[1] == 'K'.code.toByte()) readZip(head, limits, since, files)
+        val head = PushbackInputStream(input, 64)
+        val start = ByteArray(64)
+        val got = readFully(head, start)
+        if (got > 0) head.unread(start, 0, got)
+        if (got >= 2 && start[0] == 'P'.code.toByte() && start[1] == 'K'.code.toByte()) readZip(head, limits, since, files)
         else {
+            // Told from its first characters, so a large HTML file is refused for what it is, and at once.
+            if (isHtml(String(start, 0, got, Charsets.UTF_8))) throw Failure(ImportResult.HTML_FORMAT)
             val bytes = readBounded(head, limits.maxEntryBytes)
-            files.getOrPut("") { mutableListOf() }.add(parseFile(bytes, fileName.orEmpty(), 0, limits, since))
+            files.getOrPut("") { mutableListOf() }.add(parseFile(bytes, 0, limits, since))
         }
         if (files.isEmpty()) ParsedExport(ImportResult.NOTHING_FOUND) else assemble(files, childName, limits)
     } catch (f: Failure) {
@@ -124,6 +130,7 @@ internal object InstagramExport {
             val name = entry.name
             if (unsafeName(name)) throw Failure(ImportResult.UNSAFE_ENTRY)
             val wanted = !entry.isDirectory && FILE_NAME.containsMatchIn(name)
+            if (wanted && name.endsWith(".html", ignoreCase = true)) throw Failure(ImportResult.HTML_FORMAT)
             val out = if (wanted) ByteArrayOutputStream() else null
             var size = 0L
             while (true) {
@@ -138,7 +145,7 @@ internal object InstagramExport {
             }
             if (out != null) {
                 val match = FILE_NAME.find(name)!!
-                val file = parseFile(out.toByteArray(), name, match.groupValues[2].toInt(), limits, since)
+                val file = parseFile(out.toByteArray(), match.groupValues[2].toInt(), limits, since)
                 // What is kept counts: the whole file if it keeps a message, else only the names it keeps.
                 messageBytes += if (file.messages.isNotEmpty()) size else (file.senders + file.participants).sumOf { it.length.toLong() }
                 if (messageBytes > limits.maxMessageBytes) throw Failure(ImportResult.TOO_LARGE)
@@ -147,14 +154,15 @@ internal object InstagramExport {
         }
     }
 
-    private fun parseFile(bytes: ByteArray, name: String, number: Int, limits: ExportLimits, since: Long?): RawFile {
+    private fun isHtml(text: String) = text.removePrefix("\uFEFF").trimStart().startsWith("<")
+    private fun parseFile(bytes: ByteArray, number: Int, limits: ExportLimits, since: Long?): RawFile {
         val text = try {
             Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
         } catch (_: CharacterCodingException) { throw Failure(ImportResult.MALFORMED) }
         val body = text.removePrefix("\uFEFF").trimStart()
         return when {
             body.startsWith("{") -> parseJson(body, number, limits, since)
-            body.startsWith("<") -> parseHtml(body, number, limits, since)
+            isHtml(body) -> throw Failure(ImportResult.HTML_FORMAT)
             else -> throw Failure(ImportResult.MALFORMED)
         }
     }
@@ -169,138 +177,51 @@ internal object InstagramExport {
         } catch (_: CharacterCodingException) { s }
     }
 
-    private fun clean(s: String, limits: ExportLimits) = s.replace("\u0000", "").trim().take(limits.maxTextChars)
+    private fun clean(s: String, limits: ExportLimits) = cutText(s.replace("\u0000", "").trim(), limits.maxTextChars)
 
     private fun parseJson(body: String, number: Int, limits: ExportLimits, since: Long?): RawFile {
         val root = try { JSONObject(body) } catch (_: Exception) { throw Failure(ImportResult.MALFORMED) }
         val participants = ArrayList<String>()
         val messages = ArrayList<RawMessage>()
         val senders = LinkedHashSet<String>()
-        var old = false
+        var old = false; var cut = false
         try {
-            root.optJSONArray("participants")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { participants.add(fixMojibake(it)) } }
+            root.optJSONArray("participants")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.optString("name")?.let { participants.add(fixMojibake(it).trim()) } }
+            val nameless = participants.any { it.isEmpty() }   // an account without a name is still a person
             val array = root.getJSONArray("messages")
             for (i in 0 until array.length()) {
                 val m = array.optJSONObject(i) ?: continue
                 val sender = fixMojibake(m.optString("sender_name")).trim()
                 val ts = if (m.has("timestamp_ms") && !m.isNull("timestamp_ms")) m.optLong("timestamp_ms", -1L).takeIf { it > 0 } else null
-                if (sender.isEmpty() || ts == null) continue
-                // A shared post or link carries someone else's caption and a URL: only a placeholder is kept.
+                if (ts == null || sender.isEmpty() && !nameless) { cut = true; continue }
+                val words = clean(fixMojibake(m.optString("content")), limits)
                 val text = when {
-                    m.has("share") -> "[link]"
-                    listed(m, "photos") -> "[photo]"
-                    listed(m, "videos") -> "[video]"
-                    listed(m, "audio_files") -> "[voice note]"
-                    else -> clean(fixMojibake(m.optString("content")), limits)
+                    m.has("share") -> shared(words, fixMojibake(m.optJSONObject("share")?.optString("share_text").orEmpty()))
+                    listed(m, "photos") -> withWords("[photo]", words)
+                    listed(m, "videos") -> withWords("[video]", words)
+                    listed(m, "audio_files") -> withWords("[voice note]", words)
+                    else -> words
                 }
                 if (text.isEmpty()) continue
                 senders.add(sender)
-                if (since != null && ts < since) old = true else messages.add(RawMessage(sender, ts, ts.toString(), text))
+                if (since != null && ts < since) old = true else messages.add(RawMessage(sender, ts, text))
             }
         } catch (_: Exception) { throw Failure(ImportResult.MALFORMED) }
-        return RawFile(number, participants, senders, messages, true, old)
+        return RawFile(number, participants, senders, messages, old, cut)
     }
     private fun listed(m: JSONObject, name: String) = (m.optJSONArray(name)?.length() ?: 0) > 0
 
-    // ---------------- HTML ----------------
-    private const val H2 = "<h2 class=\"_3-95 _2pim _a6-h _a6-i\">"
-    private const val BODY = "<div class=\"_3-95 _a6-p\">"
-    private const val TIME = "<div class=\"_3-94 _a6-o\">"
-    private val TIMES = listOf("MMM dd, yyyy, h:mm a", "MMM d, yyyy, h:mm a", "MMM dd, yyyy h:mm a", "MMM d, yyyy h:mm a", "MMM d, yyyy 'at' h:mm a", "MMM dd, yyyy 'at' h:mm a", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm")
-    private val TAG = Regex("<[^<>]*>")   // stops at the next "<": a run of unclosed "<" is linear, not quadratic (security-audit L6)
-    private val BR = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+    /** The text Instagram writes itself when something was sent without words. */
+    private val AUTOMATIC = Regex("^.{0,100}(sent an attachment|傳送了附件|發送了附件|发送了附件)[.。]?$", RegexOption.IGNORE_CASE)
+    private fun withWords(placeholder: String, words: String) = if (words.isEmpty() || AUTOMATIC.matches(words)) placeholder else "$placeholder $words"
 
-    /** Index just past the element that opens at [from] (an opening tag of [tag]), counting nested ones; -1 when it never closes. */
-    private fun elementEnd(s: String, from: Int, tag: String): Int {
-        val re = Regex("<(/?)$tag\\b", RegexOption.IGNORE_CASE)
-        var depth = 0
-        var pos = from
-        while (true) {
-            val m = re.find(s, pos) ?: return -1
-            depth += if (m.groupValues[1] == "/") -1 else 1
-            val close = s.indexOf('>', m.range.last)
-            if (close < 0) return -1
-            pos = close + 1
-            if (depth == 0) return pos
-        }
-    }
-
-    private val ENTITY = Regex("&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z]{2,6});")
-    private fun entities(s: String): String = ENTITY.replace(s) { m ->
-        val e = m.groupValues[1]
-        when {
-            e.startsWith("#x") -> codePoint(e.substring(2).toInt(16))
-            e.startsWith("#") -> codePoint(e.substring(1).toInt())
-            else -> when (e) { "amp" -> "&"; "lt" -> "<"; "gt" -> ">"; "quot" -> "\""; "apos" -> "'"; "nbsp" -> " "; else -> m.value }
-        }
-    }
-    private fun codePoint(c: Int) = if (c in 1..0x10FFFF && c !in 0xD800..0xDFFF) String(Character.toChars(c)) else ""
-
-    /** Epoch milliseconds, or null when none of the supported formats reads the whole string. */
-    fun parseTime(raw: String): Long? = parseTime(raw, timeFormats())
-    private fun timeFormats() = TIMES.map { SimpleDateFormat(it, Locale.ENGLISH).apply { isLenient = false } }
-    private val SPACES = Regex("\\s+")
-    /** A Chinese-language account writes "11 月 13, 2026 9:05 下午": month 1-12, 12-hour clock, 上午 = AM, 下午 = PM. Device time zone, like the other formats. */
-    private val ZH_TIME = Regex("^(\\d{1,2}) 月 (\\d{1,2}), (\\d{4}) (\\d{1,2}):(\\d{2}) (上午|下午)$")
-    private fun zhTime(text: String): Long? {
-        val m = ZH_TIME.matchEntire(text)?.groupValues ?: return null
-        val hour = m[4].toInt()
-        if (hour !in 1..12) return null
-        return try {
-            Calendar.getInstance().apply { isLenient = false; clear(); set(m[3].toInt(), m[1].toInt() - 1, m[2].toInt(), hour % 12 + if (m[6] == "下午") 12 else 0, m[5].toInt(), 0) }.timeInMillis
-        } catch (_: IllegalArgumentException) { null }
-    }
-    private fun parseTime(raw: String, formats: List<SimpleDateFormat>): Long? {
-        val text = raw.replace(' ', ' ').replace(' ', ' ').trim().replace(SPACES, " ")
-        zhTime(text)?.let { return it }
-        for (format in formats) {
-            val pos = ParsePosition(0)
-            val date = format.parse(text, pos)
-            if (date != null && pos.index == text.length) return date.time
-        }
-        return null
-    }
-
-    private fun parseHtml(body: String, number: Int, limits: ExportLimits, since: Long?): RawFile {
-        val messages = ArrayList<RawMessage>()
-        val senders = LinkedHashSet<String>()
-        var old = false
-        val formats = timeFormats()
-        var start = body.indexOf(H2)
-        while (start >= 0) {
-            val next = body.indexOf(H2, start + H2.length)
-            val chunk = body.substring(start, if (next < 0) body.length else next)
-            start = next
-            val senderEnd = chunk.indexOf("</h2>")
-            val bodyAt = chunk.indexOf(BODY)
-            if (senderEnd < 0 || bodyAt < 0) continue
-            val sender = entities(chunk.substring(H2.length, senderEnd).replace(TAG, "")).trim()
-            val bodyEnd = elementEnd(chunk, bodyAt, "div")
-            if (sender.isEmpty() || bodyEnd < 0) continue
-            // Reactions sit in <ul class="_a6-q"> inside the body: they are not part of the message.
-            var inner = chunk.substring(bodyAt + BODY.length, bodyEnd)
-            while (true) {
-                val ul = inner.indexOf("<ul class=\"_a6-q\"")
-                if (ul < 0) break
-                val end = elementEnd(inner, ul, "ul")
-                inner = if (end < 0) inner.substring(0, ul) else inner.substring(0, ul) + inner.substring(end)
-            }
-            val lower = inner.lowercase(Locale.ROOT)
-            val text = when {
-                lower.contains("<a ") -> "[link]"
-                lower.contains("<video") -> "[video]"
-                lower.contains("<audio") -> "[voice note]"
-                lower.contains("<img") -> "[photo]"
-                else -> clean(entities(inner.replace(BR, "\n").replace(TAG, "")), limits)
-            }
-            val timeAt = chunk.indexOf(TIME, bodyEnd)
-            val rawTime = if (timeAt < 0) "" else chunk.substring(timeAt + TIME.length).substringBefore("</div>").replace(TAG, "").let { entities(it).trim() }
-            if (text.isEmpty()) continue
-            senders.add(sender)
-            val ts = if (rawTime.isEmpty()) null else parseTime(rawTime, formats)
-            if (since != null && ts != null && ts < since) old = true else messages.add(RawMessage(sender, ts, rawTime, text))
-        }
-        return RawFile(number, emptyList(), senders, messages, false, old)
+    private val PRINTABLE_RUN = Regex("[!-~]+")
+    private val HOST_AND_PATH = Regex("\\.[A-Za-z]{2,10}/")
+    /** A shared post or link carries someone else's caption and an address: those are left out, what the sender wrote beside them is kept. */
+    private fun shared(words: String, caption: String): String {
+        val own = (if (caption.isBlank()) words else words.replace(caption.trim(), " ")).trim()
+        val text = PRINTABLE_RUN.replace(own) { m -> if ("://" in m.value || m.value.startsWith("www.", ignoreCase = true) || HOST_AND_PATH.containsMatchIn(m.value)) "[link]" else m.value }
+        return if ("[link]" in text) text else withWords("[link]", text)
     }
 
     // ---------------- assembling ----------------
@@ -311,7 +232,7 @@ internal object InstagramExport {
     private fun folderName(folder: String) = folder.substringAfterLast('/').let { THREAD_NUMBER.matchEntire(it)?.groupValues?.get(1) ?: it }
     private fun letters(s: String) = s.lowercase(Locale.ROOT).filter { it in 'a'..'z' || it in '0'..'9' }
 
-    private class Conversation(val folder: String, val people: LinkedHashMap<String, String>, val listed: List<String>, val json: Boolean, val ordered: List<RawMessage>, val old: Boolean)
+    private class Conversation(val folder: String, val people: LinkedHashMap<String, String>, val listed: List<String>, val ordered: List<RawMessage>, val old: Boolean, val cut: Boolean)
 
     private fun assemble(files: Map<String, List<RawFile>>, childName: String?, limits: ExportLimits): ParsedExport {
         val conversations = files.map { (folder, group) ->
@@ -320,12 +241,10 @@ internal object InstagramExport {
             val listed = sorted.firstOrNull { it.participants.isNotEmpty() }?.participants.orEmpty()
             for (name in listed + sorted.flatMap { it.senders }) people.putIfAbsent(key(name), name.trim())
             // Files are numbered newest first and each lists its messages newest first, so reversing the whole gives oldest first.
-            val reversed = sorted.flatMap { it.messages }.asReversed()
-            val ordered = if (reversed.all { it.ts != null }) reversed.sortedBy { it.ts } else reversed   // sortedBy is stable
-            Conversation(folder, people, listed.map(::key), sorted.any { it.json }, ordered, sorted.any { it.old })
+            val ordered = sorted.flatMap { it.messages }.asReversed().sortedBy { it.ts }   // sortedBy is stable
+            Conversation(folder, people, listed.map(::key), ordered, sorted.any { it.old }, sorted.any { it.cut })
         }
-        // The teen is in every thread they wrote in, but HTML names only who wrote, so a group the teen never wrote in lacks them.
-        // So the teen is the one person in more threads than anyone else (and in two at least): threads of two or more people first,
+        // The teen is the one person in more threads than anyone else (and in two at least): threads of two or more people first,
         // then all threads (a lone thread may be the teen's own). A tie is no guess.
         fun mostShared(list: List<Conversation>): String? {
             val counts = list.flatMap { it.people.keys }.groupingBy { it }.eachCount()
@@ -344,33 +263,44 @@ internal object InstagramExport {
         val child = childName?.let(::key)?.takeIf { n -> n.isNotEmpty() && conversations.any { n in it.people } }
         val global = byFolder ?: child ?: mostShared(conversations.filter { it.people.size >= 2 }) ?: mostShared(conversations)
         val groupKeys = ArrayList<String>()
+        val unclear = ArrayList<UnclearConversation>()
         val result = ArrayList<ExportConversation>()
+        // A chat is a group only when the file shows a third person. Two people with one name, or a single name that may be the
+        // teen's own, is no group: such a chat is named to the parent as "needs review", because nobody can say who wrote what.
         for (c in conversations) {
-            val teen = when {
-                global != null && global in c.people -> global
-                c.json && c.listed.size == 2 && c.listed.all { it in c.people } -> c.listed[1]   // the first-listed participant is the other person
-                c.people.size == 2 && (global == null || byFolder == null && child == null) -> throw Failure(ImportResult.TEEN_UNKNOWN)
-                else -> null   // with the teen known, a thread without them is one they never wrote in
-            }
-            // One other person: a one-to-one chat, all incoming if the teen never answered. A lone sender with the teen unknown may be the teen.
-            val others = c.people.keys.filter { it != teen }
-            if (others.size != 1 || (teen == null && global == null)) { groupKeys.add("group:" + c.people.keys.sorted().joinToString("|")); continue }
-            val other = others.single()
-            val label = c.people.getValue(other)
-            val messages = c.ordered.map { ExportMessage(key(it.sender) == teen, it.text, it.ts, it.timeKey) }
             // A zip folder ends in the conversation's own thread number: it keys the conversation, so a new display name, another
             // language or two accounts with one name change nothing. A folder without one is keyed by its name; a lone file has no
             // folder and is keyed by the other person's name, as capture keys threads.
             val segment = c.folder.substringAfterLast('/')
-            val thread = when {
-                c.folder.isEmpty() -> key(label)
+            fun thread(label: String) = when {
+                c.folder.isEmpty() -> key(label).ifEmpty { label }
                 else -> THREAD_NUMBER.matchEntire(segment)?.let { "thread:" + it.groupValues[2] } ?: ("folder:" + segment.lowercase(Locale.ROOT))
             }
-            result.add(ExportConversation(label, thread, messages, c.old))
+            if (c.people.isEmpty()) continue   // a file that names nobody holds no message
+            if (c.listed.size > 2) { groupKeys.add(groupKey(c)); continue }
+            if (c.people.size == 1 && (c.listed.size == 2 || global == null || global in c.people)) {
+                val label = c.people.values.single()
+                unclear.add(UnclearConversation(label, thread(label), c.ordered.lastOrNull()?.ts))
+                continue
+            }
+            val teen = when {
+                global != null && global in c.people -> global
+                c.listed.size == 2 && c.listed.all { it in c.people } -> c.listed[1]   // the first-listed participant is the other person
+                c.people.size == 2 && (global == null || byFolder == null && child == null) -> throw Failure(ImportResult.TEEN_UNKNOWN)
+                else -> null   // with the teen known, a thread without them is one they never wrote in
+            }
+            // One other person: a one-to-one chat, all incoming if the teen never answered.
+            val others = c.people.keys.filter { it != teen }
+            if (others.size != 1) { groupKeys.add(groupKey(c)); continue }
+            val other = others.single()
+            val label = c.people.getValue(other)
+            val messages = c.ordered.map { ExportMessage(key(it.sender) == teen, it.text, it.ts) }
+            result.add(ExportConversation(label, thread(label), messages, c.old, c.cut))
         }
-        if (result.isEmpty() && groupKeys.isEmpty()) return ParsedExport(ImportResult.NOTHING_FOUND)
-        return ParsedExport(ImportResult.OK, result, groupKeys.distinct())
+        if (result.isEmpty() && groupKeys.isEmpty() && unclear.isEmpty()) return ParsedExport(ImportResult.NOTHING_FOUND)
+        return ParsedExport(ImportResult.OK, result, groupKeys.distinct(), unclear)
     }
+    private fun groupKey(c: Conversation) = "group:" + c.people.keys.sorted().joinToString("|")
 }
 
 /** The thin caller: opens the picked file as a stream, parses it, and stores the result as one transaction. Runs off the main thread. */
@@ -378,7 +308,16 @@ internal object InstagramImport {
     /** Whether an import may run now: the child agreed to manual upload, nothing paused or stopped, and analysis can run. */
     fun allowed(ctx: Context): Boolean = RiskLocal.active(ctx) && RiskLocal.agreedMethod(ctx) == ScoresMethod.UPLOAD
 
-    @Volatile var running = false
+    /** One picked file. READING ends at the first of: the file is read (STORING), the child cancels, the time is up. */
+    private enum class Phase { READING, STORING, ENDED }
+    private class Job { val phase = AtomicReference(Phase.READING); val until = clock() + MAX_MS }
+    /** A provider that answers slowly, or never stops, cannot keep an import going. */
+    const val MAX_MS = 15L * 60_000L
+    /** Test seam: monotonic milliseconds. */
+    @Volatile internal var clock: () -> Long = { System.nanoTime() / 1_000_000L }
+
+    @Volatile private var job: Job? = null
+    val running: Boolean get() = job != null
     @Volatile var last: ImportSummary? = null
     @Volatile var listener: (() -> Unit)? = null
     /** Test seam: runs inside the import's transaction, just before it commits. */
@@ -388,91 +327,102 @@ internal object InstagramImport {
 
     fun dismiss() { last = null }
 
+    /** Ends the import in progress, also one whose file never answers. False when there is none or it is already being stored. */
+    fun cancel(): Boolean = job?.let { stop(it, ImportResult.CANCELLED) } ?: false
+    private fun stop(job: Job, why: ImportResult): Boolean {
+        if (!job.phase.compareAndSet(Phase.READING, Phase.ENDED)) return false
+        finish(job, ImportSummary(why))
+        return true
+    }
+    private fun finish(job: Job, summary: ImportSummary) {
+        synchronized(this) { if (this.job !== job) return; last = summary; this.job = null }
+        listener?.invoke()
+    }
+
+    /** Fails at the next read once [job] has ended or its time is up. */
+    private class Guarded(input: InputStream, private val job: Job) : java.io.FilterInputStream(input) {
+        private fun check() {
+            if (clock() > job.until) stop(job, ImportResult.TIMED_OUT)
+            if (job.phase.get() != Phase.READING) throw IOException("import ended")
+        }
+        override fun read(): Int { check(); return super.read() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int { check(); return super.read(b, off, len) }
+    }
+
     /** Starts an import of the file at [uri]. False if one is already running or [uri] is not a content:// uri (recorded as IO_ERROR). */
     fun start(ctx: Context, uri: Uri): Boolean {
         val app = ctx.applicationContext
         if (uri.scheme != "content") { synchronized(this) { if (!running) last = ImportSummary(ImportResult.IO_ERROR) }; listener?.invoke(); return false }
-        synchronized(this) { if (running) return false; running = true; last = null }
+        val job = Job()
+        synchronized(this) { if (running) return false; this.job = job; last = null }
         runner(Runnable {
             val summary = try {
                 val stream = app.contentResolver.openInputStream(uri)
-                if (stream == null) ImportSummary(ImportResult.IO_ERROR) else stream.use { run(app, it, uri.lastPathSegment) }
+                if (stream == null) ImportSummary(ImportResult.IO_ERROR) else stream.use { run(app, Guarded(it, job)) { job.phase.compareAndSet(Phase.READING, Phase.STORING) } }
             } catch (_: Throwable) { ImportSummary(ImportResult.IO_ERROR) }   // an Error too: `running` must never stay true (bug-review B-6)
-            synchronized(this) { last = summary; running = false }
-            listener?.invoke()
+            finish(job, summary)   // says nothing when the import was cancelled meanwhile
         })
         listener?.invoke()
         return true
     }
 
-    /** One id per message of a thread keyed [key]; the same text, direction and [time] again is told apart by its occurrence. */
-    private fun ids(key: String, messages: List<ExportMessage>, time: (ExportMessage) -> String): List<String> {
+    /** One id per message of a thread keyed [key]; the same text, direction and minute again is told apart by its occurrence. */
+    private fun ids(key: String, messages: List<ExportMessage>): List<String> {
         val seen = HashMap<String, Int>()
         return messages.map { m ->
-            val basis = "$key|${time(m)}|${if (m.outgoing) "outgoing" else "incoming"}|${m.text}"
+            val basis = "$key|${Math.floorDiv(m.ts, 60_000L)}|${if (m.outgoing) "outgoing" else "incoming"}|${m.text}"
             "import:" + MessageDigest.getInstance("SHA-256").digest("$basis|${seen.merge(basis, 1, Int::plus)}".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(40)
         }
     }
 
-    /** Parses and stores one file. Nothing is stored unless the whole file parsed. */
-    fun run(ctx: Context, input: InputStream, fileName: String?, limits: ExportLimits = ExportLimits(), now: Long = System.currentTimeMillis()): ImportSummary {
+    /** Parses and stores one file. Nothing is stored unless the whole file parsed and [mayStore], asked once just before storing, agrees. */
+    fun run(ctx: Context, input: InputStream, limits: ExportLimits = ExportLimits(), now: Long = System.currentTimeMillis(), mayStore: () -> Boolean = { true }): ImportSummary {
         val app = ctx.applicationContext
         if (!allowed(app)) return ImportSummary(ImportResult.NOT_ALLOWED)
         val cutoff = now - RiskLimits.DAYS * 86_400_000L
         // Only the 14-day window is kept, so older messages are dropped while reading: an export too large in full can still be read.
-        val parsed = InstagramExport.parse(input, fileName, GuardEngine.getChildSelfHandle(app).ifBlank { null }, limits, cutoff)
+        val parsed = InstagramExport.parse(input, GuardEngine.getChildSelfHandle(app).ifBlank { null }, limits, cutoff)
         if (parsed.result != ImportResult.OK) return ImportSummary(parsed.result)
-        // A time that cannot be read cannot be held to the 14-day limit: such messages are dropped, and a file with nothing but those is not a good export.
-        val all = parsed.conversations.flatMap { it.messages }
-        if (all.isNotEmpty() && all.all { it.ts == null } && parsed.conversations.none { it.old }) return ImportSummary(ImportResult.TIME_UNREADABLE)
         return try {
             val scope = GuardEngine.getChannelTopic(app)
             var stored = 0
-            var conversations = 0
-            val prepared = FamilyEvidence(app).use { db -> parsed.conversations.map { c ->
-                val recent = c.messages.filter { it.ts != null && it.ts >= cutoff }.takeLast(RiskLimits.MESSAGES)
-                val ids = ids(c.key, recent) { Math.floorDiv(it.ts!!, 60_000L).toString() }
+            val conversations = parsed.conversations.count { it.messages.isNotEmpty() }
+            val unclear = parsed.unclear.filter { it.newest != null }
+            val prepared = FamilyEvidence(app).use { db -> parsed.conversations.filter { it.messages.isNotEmpty() }.map { c ->
+                val recent = c.messages.takeLast(RiskLimits.MESSAGES)
+                val ids = ids(c.key, recent)
                 Triple(c, recent, ids) to recent.mapIndexed { i, m -> db.sealRiskMessage(scope, ids[i], c.key, c.label, m.text) }
             } }
-            // The parse can be long: a wipe, pause, withdrawal or method change meanwhile must win, so permission is checked again under the session lock.
-            val stillAllowed = GuardEngine.withSessionLock { if (!allowed(app) || GuardEngine.getChannelTopic(app) != scope) false else {
+            // The parse can be long: a wipe, pause, withdrawal, method change or cancel meanwhile must win, so permission is checked again under the session lock.
+            val stillAllowed = GuardEngine.withSessionLock { if (!allowed(app) || GuardEngine.getChannelTopic(app) != scope || !mayStore()) false else {
             FamilyEvidence(app).use { db ->
                 val sql = db.writableDatabase
                 sql.beginTransaction()
                 try {
                     for ((conversation, sealed) in prepared) {
                         val (c, recent, ids) = conversation
-                        if (recent.isEmpty()) continue
-                        conversations++
-                        // 6.0 and earlier keyed the id by the time as the file wrote it, and the thread by the name: such a row is replaced, not kept beside the new one.
-                        val legacyKey = c.label.trim().removePrefix("@").lowercase(Locale.ROOT)
-                        val before = ids(legacyKey, recent) { it.timeKey }
-                        val replaced = before.map { sql.delete("risk_store", "scope=? AND id=?", arrayOf(scope, it)) > 0 }
-                        // A 6.0.x thread of this conversation (found by an old id) continues as this one: its other messages and its score move here.
-                        if (replaced.any { it }) db.moveRiskThread(scope, legacyKey, c.key)
-                        var added = false
                         for ((i, m) in recent.withIndex()) {
-                            val direction = if (m.outgoing) "outgoing" else "incoming"
-                            val stamp = minOf(m.ts!!, now)
-                            if (db.storeRiskMessage(scope, ids[i], direction, sealed[i], stamp, stamp, i.toLong(), now)) { added = true; if (!replaced[i]) stored++ }
+                            val stamp = minOf(m.ts, now)
+                            if (db.storeRiskMessage(scope, ids[i], if (m.outgoing) "outgoing" else "incoming", sealed[i], stamp, stamp, i.toLong(), now)) stored++
                         }
-                        // The thread's next score replaces its earlier ones; until it is written, the earlier score stands.
-                        if (added) db.rescoreRiskThread(scope, c.key)
+                        if (recent.size < c.messages.size) db.noteRiskCut(scope, c.key, now)
                     }
+                    for (c in parsed.conversations) if (c.cut) db.noteRiskCut(scope, c.key, now)
+                    for (u in unclear) db.noteRiskUnclear(scope, u.key, u.label, minOf(u.newest!!, now))
                     for (g in parsed.groupKeys) db.noteRiskUnknown(scope, g, now)
                     beforeCommit()
                     sql.setTransactionSuccessful()
                 } finally { sql.endTransaction() }
             }
             // Under the same lock as the store, so a withdrawal or switch-off cannot leave the time behind its wipe.
-            if (conversations > 0) RiskLocal.recordImport(app, now)
+            if (conversations + unclear.size > 0) RiskLocal.recordImport(app, now)
             true } }
             if (!stillAllowed) return ImportSummary(ImportResult.NOT_ALLOWED)
             try { RiskScoringSchedule.sync(app) } catch (_: RuntimeException) {}
-            // One-to-one chats with readable times, none recent: the file is too old, not empty (bug-review B-2).
-            if (conversations == 0 && parsed.conversations.any { c -> c.old || c.messages.any { it.ts != null } }) return ImportSummary(ImportResult.TOO_OLD, 0, parsed.groups, stored)
-            if (conversations > 0) try { RiskScoringSchedule.afterImport(app) } catch (_: RuntimeException) {}
-            ImportSummary(ImportResult.OK, conversations, parsed.groups, stored)
+            // Chats, but none with recent messages: the file is too old, not empty.
+            if (conversations + unclear.size == 0 && (parsed.conversations.any { it.old } || parsed.unclear.isNotEmpty())) return ImportSummary(ImportResult.TOO_OLD, 0, parsed.groups, stored)
+            if (conversations + unclear.size > 0) try { RiskScoringSchedule.afterImport(app) } catch (_: RuntimeException) {}
+            ImportSummary(ImportResult.OK, conversations, parsed.groups, stored, unclear.size)
         } catch (_: Exception) {
             ImportSummary(ImportResult.IO_ERROR)
         }

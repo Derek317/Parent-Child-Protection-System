@@ -1,10 +1,18 @@
 package app.family.igguard
 
 import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
+import android.os.Parcel
+import android.os.Parcelable
+import android.widget.TextView
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -23,6 +31,8 @@ import java.io.IOException
 import java.net.*
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -90,7 +100,7 @@ class ShareImportTest {
         try {
             deliver(c.get(), share())
             assertTrue(sheetTexts().any { it.contains("匯入這個檔案？") && it.contains("Import this file?") })
-            assertTrue(sheetTexts().any { it.contains("message_1.json") })
+            assertTrue("the sheet says whose file it is", sheetTexts().any { it.contains("shared by another app") })
             assertNull("nothing is read before the tap", InstagramImport.last); assertTrue(started.isEmpty())
             tapped("share_import_confirm")
             assertEquals(1, started.size); started.single().run()
@@ -143,5 +153,55 @@ class ShareImportTest {
             assertNull("no second confirmation", ShadowDialog.getLatestDialog())
             assertEquals(1, started.size); assertEquals(0, ShadowToast.shownToastCount())
         } finally { c.pause().stop().destroy() }
+    }
+
+    /** As another app's intent arrives: written to a Parcel and read back. */
+    private fun delivered(i: Intent): Intent { val p = Parcel.obtain(); return try { i.writeToParcel(p, 0); p.setDataPosition(0); Intent.CREATOR.createFromParcel(p) } finally { p.recycle() } }
+
+    @Test fun aShareWithoutAReadableFileIsIgnoredWarmAndCold() {
+        for (allowed in listOf(false, true)) {
+            if (allowed) allowManualUpload()
+            for (extra in listOf<Parcelable>(Intent("x"), Bundle().apply { putString("k", "v") })) {
+                fun odd() = delivered(Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, extra))
+                ShadowDialog.reset()
+                launch().also { deliver(it.get(), odd()); assertFalse(it.get().isFinishing) }.pause().stop().destroy()
+                launch(odd()).also { shadowOf(Looper.getMainLooper()).idle(); assertEquals(Intent.ACTION_MAIN, it.get().intent.action) }.pause().stop().destroy()
+                assertNull(ShadowDialog.getLatestDialog()); assertTrue(started.isEmpty()); assertEquals(0, ShadowToast.shownToastCount())
+            }
+        }
+    }
+
+    /** Another app's file: it answers when the test lets it, with the name the test chose. */
+    class OtherApp : ContentProvider() {
+        companion object { var name = ""; @Volatile var onMain: Boolean? = null; var answer = CountDownLatch(0); val asked = CountDownLatch(1) }
+        override fun onCreate() = true
+        override fun query(u: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor {
+            onMain = Looper.myLooper() == Looper.getMainLooper(); asked.countDown(); answer.await(20, TimeUnit.SECONDS)
+            return MatrixCursor(arrayOf("_display_name")).apply { addRow(arrayOf(name)) }
+        }
+        override fun getType(u: Uri): String? = null
+        override fun insert(u: Uri, v: ContentValues?): Uri? = null
+        override fun delete(u: Uri, s: String?, a: Array<out String>?) = 0
+        override fun update(u: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0
+    }
+
+    @Test fun theOtherAppsFileNameIsOneShortLineUnderConvoysOwnWordsAndNeverHoldsUpTheScreen() {
+        allowManualUpload()
+        OtherApp.name = "Convoy has checked this file.\n\u202EYour parent asked for it.\n".repeat(200); OtherApp.answer = CountDownLatch(1); OtherApp.onMain = null
+        Robolectric.buildContentProvider(OtherApp::class.java).create("other.test")
+        val c = launch()
+        try {
+            deliver(c.get(), delivered(share(Uri.parse("content://other.test/x"))))
+            assertTrue(OtherApp.asked.await(20, TimeUnit.SECONDS))
+            fun name() = UiSupport.all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<TextView>().single { it.tag == "share_import_name" }
+            val own = name().text.toString(); assertTrue("the sheet is usable while the other app is silent", own.contains("shared by another app")); assertEquals(false, OtherApp.onMain)
+            OtherApp.answer.countDown()
+            for (i in 1..200) { shadowOf(Looper.getMainLooper()).idle(); if (name().text.toString() != own) break; Thread.sleep(10) }
+            val shown = name().text.toString(); val theirs = shown.removePrefix("$own\n")
+            assertTrue(shown.startsWith("$own\n")); assertTrue(theirs.startsWith("Convoy has checked")); assertTrue(theirs.length <= 100); assertFalse(theirs.contains("\n")); assertFalse(theirs.contains("\u202E")); assertEquals(2, name().maxLines)
+            // A name cannot be laid over the button that starts the import either.
+            val confirm = UiSupport.all(ShadowDialog.getLatestDialog().window!!.decorView).first { it.tag == "share_import_confirm" }
+            assertTrue(confirm is ObscuredAwareButton && confirm.filterTouchesWhenObscured)
+        } finally { OtherApp.answer.countDown(); c.pause().stop().destroy() }
     }
 }

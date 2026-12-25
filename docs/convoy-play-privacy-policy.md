@@ -18,8 +18,8 @@ Each phone shows the complete bilingual Terms of Service offline on its first sc
 
 ## What stays on the teen's phone
 
-- **The imported file.** It is read as a stream and is not copied into Convoy. Only the JSON format of Instagram's export is accepted; an HTML export is refused, because it does not reliably show who wrote a message or whether a chat is a group. Only message text, direction, time and the conversation label of one-to-one chats are kept; group chats are skipped. The file itself stays wherever the teen saved it; delete it there when it is no longer needed.
-- **Stored chat text.** Kept only on the teen's phone, in an encrypted store: the latest 60 messages per conversation and nothing older than 14 days. It is read only by the risk model on the phone, and is never sent to the relay or the parent. All new messages of a chat are analysed, in blocks of 30; if some are still left out, the app's pages say so.
+- **The imported file.** It is read as a stream and is not copied into Convoy. Only the JSON format of Instagram's export is accepted; an HTML export is refused, because it does not reliably show who wrote a message or whether a chat is a group. Only message text, direction, time and the conversation label of one-to-one chats are kept; group chats are skipped. The file itself stays wherever the teen saved it and is not encrypted; delete it there after importing.
+- **Stored chat text.** Kept only on the teen's phone, in an encrypted store: up to the latest 600 messages per conversation and nothing older than 14 days. It is read only by the risk model on the phone, and is never sent to the relay or the parent. All new messages of a chat are analysed, in blocks of 30; if some are still left out, the app's pages say so.
 - **The risk model.** It arrives with the install and runs on the teen's phone, only while the phone is charging. No message text is sent anywhere for analysis. It was trained and tested on invented conversations, a small number of real grooming conversations supplied by the developer and collected with consent (10 used in training; another 10 used for validation and 10 for testing were kept out of training), conversations from the PAN-12 research corpus (chats collected for research and released to researchers on request through Zenodo) and the developer's own ordinary chats. The developer's own chats are ordinary conversations, not grooming. None of that real material is stored as files in the app or the repository, and the conversations are not stored as files inside the model. A trained model can sometimes reproduce fragments of its training text, including text written by other people in those conversations. A limited test by the developer found no reproduction of the training conversations it checked; it used one setting and one prompt length, did not include the PAN-12 conversations, cannot show whether someone could tell that a particular conversation was used in training, and cannot prove that the model never reproduces training text. Because the model is published for anyone to download, this risk is greater: anyone with the file can try to draw such fragments out, and a downloaded copy cannot be recalled. **Open question:** the lawful basis and consent for using the developer's own chats (which include messages written by other people) and PAN-12 in training has not been settled and is with a Hong Kong privacy lawyer to answer.
 - **The teen's agreement and the time of the last import.** Small encrypted records on the phone.
 
@@ -65,7 +65,7 @@ The parent screens require the phone's biometric or screen lock and relock when 
 ## Retention and deletion
 
 - **Teen's phone, waiting to be sent.** New records waiting to be sent are kept for at most 7 days, then removed.
-- **Teen's phone, stored chat text.** Latest 60 messages per conversation, nothing older than 14 days. Deleted when the teen withdraws, the parent switches the mode off, the model is removed, the role or family changes, or the room is deleted. Pausing does not delete it.
+- **Teen's phone, stored chat text.** Up to the latest 600 messages per conversation, nothing older than 14 days. Deleted when the teen withdraws, the parent switches the mode off, the model is removed, the role or family changes, or the room is deleted. Pausing does not delete it.
 - **Relay, not yet collected.** Encrypted packets that have not been collected are kept for at most 7 days, and are removed sooner once collected. The relay also keeps content-free packet records (identifier hashes, type and deadline) for up to 3 days after each packet's deadline.
 - **Relay, no connection.** If neither phone has connected for 90 days in a row, the room registration and any waiting packets are deleted. An authenticated parent can also delete the room in the app, which reports whether the relay confirmed it. A deleted or expired room is retired for good: the relay keeps only a content-free marker with no expiry, so the room cannot be used again.
 - **Parent's phone.** New archive records are kept 30 days by default, counted from when the parent's phone receives them, with shorter periods available. A single record can be kept once for 90 days. Scores that were already received stay after the teen withdraws. They expire after the archive's retention period, counted from when they were scored. They hold no message text but do hold the other account's name, which is personal data.
@@ -105,8 +105,8 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 
 ## 留在青少年手機的資料
 
-- **匯入的檔案。** 檔案以串流讀取，不會複製到 Convoy。只接受 Instagram 匯出的 JSON 格式；HTML 匯出會被拒絕，因為它不能可靠顯示訊息由誰所寫，或對話是否群組。只保留一對一對話的訊息文字、方向、時間及對話標籤；群組對話會略過。檔案本身留在青少年儲存它的位置；不再需要時請在該處刪除。
-- **儲存的對話文字。** 只存於青少年手機的加密儲存：每個對話最新 60 則訊息，不超過 14 天。只有手機上的風險模型會讀取，絕不會傳送到中繼站或家長。對話的所有新訊息會以每 30 則為一組分析；如仍有部分未有分析，App 的頁面會說明。
+- **匯入的檔案。** 檔案以串流讀取，不會複製到 Convoy。只接受 Instagram 匯出的 JSON 格式；HTML 匯出會被拒絕，因為它不能可靠顯示訊息由誰所寫，或對話是否群組。只保留一對一對話的訊息文字、方向、時間及對話標籤；群組對話會略過。檔案本身留在青少年儲存它的位置，而且沒有加密；匯入後請在該處刪除。
+- **儲存的對話文字。** 只存於青少年手機的加密儲存：每個對話最多保留最新 600 則訊息，不超過 14 天。只有手機上的風險模型會讀取，絕不會傳送到中繼站或家長。對話的所有新訊息會以每 30 則為一組分析；如仍有部分未有分析，App 的頁面會說明。
 - **風險模型。** 模型隨安裝提供，在青少年手機上運行，只在手機充電時進行。訊息文字不會為分析而傳到任何地方。模型的訓練及測試使用虛構對話、開發者提供並經同意收集的少量真實誘騙對話（10 段用於訓練；另有 10 段用於驗證、10 段用於測試，均沒有用於訓練）、PAN-12 研究語料庫的對話（為研究而收集，經 Zenodo 按申請提供予研究人員的聊天），以及開發者自己的普通聊天。開發者自己的聊天是普通對話，並非誘騙對話。這些真實資料沒有以檔案形式存於 App 或儲存庫，對話亦沒有以檔案形式存於模型內。經訓練的模型有時可能重現訓練文字的片段，包括其他人在這些對話中所寫的文字。開發者的有限測試沒有發現模型重現所檢查的訓練對話；測試只用了一種設定及一種提示長度，不包括 PAN-12 的對話，不能顯示別人能否得知某段對話曾用於訓練，亦不能證明模型永不重現訓練文字。由於模型公開供任何人下載，這項風險更大：任何持有檔案的人都可嘗試抽取這些片段，而已下載的副本無法收回。**未解決的問題：** 使用開發者自己的聊天（包括其他人所寫的訊息）及 PAN-12 作訓練的合法依據及同意，尚未有定論，正待香港私隱律師解答。
 - **青少年的同意記錄及上次匯入的時間。** 手機上的小量加密記錄。
 
@@ -152,7 +152,7 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 ## 保留及刪除
 
 - **青少年手機，等待傳送。** 等待傳送的新記錄最多保留 7 天，之後移除。
-- **青少年手機，儲存的對話文字。** 每個對話最新 60 則訊息，不超過 14 天。青少年撤回、家長關閉此模式、模型被移除、身份或家庭改變，或房間被刪除時，便會刪除。暫停不會刪除。
+- **青少年手機，儲存的對話文字。** 每個對話最多保留最新 600 則訊息，不超過 14 天。青少年撤回、家長關閉此模式、模型被移除、身份或家庭改變，或房間被刪除時，便會刪除。暫停不會刪除。
 - **中繼站，尚未取走。** 未被取走的加密封包最多保留 7 天，取走後會較早移除。中繼站亦會保留不含內容的封包記錄（識別碼雜湊、類型及期限），直至每個封包期限後最多 3 天。
 - **中繼站，沒有連線。** 如兩部手機連續 90 天均沒有連線，房間登記及任何等候的封包會被刪除。已驗證的家長亦可在 App 內刪除房間，App 會說明中繼站是否已確認。已刪除或到期的房間會永久停用：中繼站只保留一個不含內容、沒有期限的標記，令該房間不能再次使用。
 - **家長手機。** 新封存記錄預設保留 30 天，由家長手機收到時起計，亦可選較短期限。個別記錄可保留一次 90 天。青少年撤回後，已收到的分數仍會保留。分數在封存的保留期限後到期，由評分時起計。分數不含訊息文字，但含有對方的帳戶名稱，屬個人資料。

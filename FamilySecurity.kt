@@ -282,7 +282,7 @@ object FamilySecurity {
                 try { UUID.fromString(command.getString("policy_id")).toString()==command.getString("policy_id") } catch(_:Exception){false}
             "scores_mode_policy" -> command.opt("enabled") is Boolean && (!command.has("method") || ScoresMethod.valid(command.opt("method"))) &&
                 (GuardEngine.captureServicesAvailable || command.optBoolean("enabled").not() || command.optString("method") == ScoresMethod.UPLOAD) &&
-                (!command.has("accepts_tags") || command.opt("accepts_tags") is Boolean) &&
+                listOf("accepts_tags", "accepts_partly_read").all { !command.has(it) || command.opt(it) is Boolean } &&
                 try { UUID.fromString(command.getString("policy_id")).toString()==command.getString("policy_id") } catch(_:Exception){false}
             "unlock_code" -> validCode(command.optString("code")) && command.optLong("exp") in (now + 1)..(timestamp + 15 * 60_000L)
             "alert_receipt" -> command.optString("event_id").matches(Regex("[A-Za-z0-9:_-]{1,160}")) && command.optString("outcome") in setOf("stored","discarded")
