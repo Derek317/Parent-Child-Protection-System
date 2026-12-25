@@ -297,6 +297,8 @@ object GuardEngine {
     // family was created by this version, which pairs only by QR: no unsigned 5.2 child record is ever taken on it. Child: this
     // pairing came from a QR: no record ever leaves unsigned.
     private const val FAMILY_QR_ONLY = "family_qr_only"
+    /** Parent: a secure re-pairing removed the master password; nothing pairs, and none is generated, until the parent sets one ([setPin]). */
+    private const val NEW_PASSWORD_NEEDED = "new_password_needed"
     internal const val LEGACY_PAIRING_END_MS = 1_806_508_800_000L
     private const val CHILD_QR_PAIRED = "child_qr_paired"
     private const val PINNED_CHILD_KEY = "pinned_child_key"
@@ -603,6 +605,7 @@ object GuardEngine {
         if (isChildMode(ctx)) return prefs(ctx).getString("parent_password_verifier", "") ?: ""
         val existing = prefs(ctx).getString("parent_master_password", null)
         if (!existing.isNullOrBlank()) return existing
+        check(!newPasswordNeeded(ctx)) { "The parent must choose a new master password first" }
         val generated = generateRandomStrongPassword()
         prefs(ctx).edit().putString("parent_master_password", generated).apply()
         return generated
@@ -612,9 +615,17 @@ object GuardEngine {
         val clean = password.trim()
         require(isStrongPasswordValid(clean)) { "A strong parent password is required" }
         if (isChildMode(ctx)) storeChildVerifier(ctx, FamilySecurity.passwordVerifier(clean))
-        else prefs(ctx).edit().putString("parent_master_password", clean)
-            .putString("parent_share_verifier", FamilySecurity.passwordVerifier(clean)).remove("parent_password_verifier").apply()
+        else {
+            val verifier = FamilySecurity.passwordVerifier(clean)
+            synchronized(pollLock) {
+                recoverFreshFamily(ctx) // finished later, it would remove this password again
+                prefs(ctx).edit().putString("parent_master_password", clean)
+                    .putString("parent_share_verifier", verifier).remove("parent_password_verifier").remove(NEW_PASSWORD_NEEDED).apply()
+            }
+        }
     }
+    /** An unfinished recovery counts too: completing it removes the password that is still stored. */
+    fun newPasswordNeeded(ctx: Context): Boolean = prefs(ctx).run { getBoolean(NEW_PASSWORD_NEEDED, false) || contains("fresh_family_recovery_json") }
 
     private fun storeChildVerifier(ctx: Context, verifier: String) {
         require(FamilySecurity.isVerifier(verifier))
@@ -944,7 +955,7 @@ object GuardEngine {
         val identity=FamilySecurity.SigningIdentity(change.getString("signing_ref"),change.getString("public_key"))
         FamilyEvidence(ctx).use{it.discardPending(getChannelTopicForToken(old))}
         FamilySecurity.activateParentIdentity(ctx,identity)
-        val editor=prefs(ctx).edit().putString("family_uuid_token",fresh).putString("parent_signing_public",identity.publicKey).putBoolean(FAMILY_QR_ONLY,true)
+        val editor=prefs(ctx).edit().putString("family_uuid_token",fresh).putString("parent_signing_public",identity.publicKey).putBoolean(FAMILY_QR_ONLY,true).putBoolean(NEW_PASSWORD_NEEDED,true)
         for(key in listOf("parent_signing_private","pending_rotation_json","evidence_transition_json","control_state_json","last_control_ts_ms",
             "capture_policy_id","capture_local_ack_id","capture_child_ack_id","capture_sequence","parent_master_password","parent_share_verifier",
             "parent_password_verifier","parent_command_public_key","trusted_csv","flagged_offenders_csv","child_self_handle","child_self_handle_ts_ms","sent_setup_ok",
@@ -4091,34 +4102,54 @@ class MainActivity : Activity() {
     }
     private fun renderParentSetup(t: ThemeColors) {
         heading(L("從一個安心的家開始。", "Start with a calm home."), L("設定只由家長保管的主密碼，再邀請子女手機加入。", "Set a master password that only the parent keeps, then invite the child phone to join."), t)
-        rootContainer.addView(label(L("家長主密碼", "Parent master password"), 14f, t.textPrimary, true, bottomPad = 10))
-        val password = inputBox(t, L("最少 12 位字元，包含字母及數字", "At least 12 characters, with letters and numbers"), "", true); rootContainer.addView(password)
-        val error = label("", 13f, t.warmCoral); rootContainer.addView(error)
-        rootContainer.addView(label(L("建議使用下方產生的高強度密碼。配對邀請帶有由密碼推算的驗證資料，簡短或常見的密碼較易被猜中。", "Use the strong password generated below. A pairing invitation carries verification data worked out from the password, so a short or common password is easier to guess."), 13f, t.textSecondary, bottomPad = 8).apply { tag = "password_recommendation" })
-        rootContainer.addView(textAction(L("產生高強度密碼", "Generate a strong password")) {
+        newPasswordForm(rootContainer, t, L("建立家庭", "Create family"), L("未能建立家庭，請重試。", "Could not create the family. Please try again."), {
+            GuardEngine.setFamilyToken(this, UUID.randomUUID().toString(), qrOnly = true); GuardEngine.setPin(this, it); GuardEngine.setRole(this, "parent")
+        }) { section = "overview"; syncRoleServices(); renderUi(animate = true) }
+        rootContainer.addView(label(L("主密碼用於保護角色切換及解鎖設定，請妥善保管。", "The master password protects role switching and unlock settings. Keep it safe."), 13f, t.textSecondary, topPad = 16))
+    }
+    /** A new parent master password (family setup, after a secure re-pairing): the rule, the generator, and [store] off the main thread, then [done]. */
+    private fun newPasswordForm(body: LinearLayout, t: ThemeColors, action: String, failed: String, store: (String) -> Unit, done: () -> Unit) {
+        body.addView(label(L("家長主密碼", "Parent master password"), 14f, t.textPrimary, true, bottomPad = 10))
+        val password = inputBox(t, L("最少 12 位字元，包含字母及數字", "At least 12 characters, with letters and numbers"), "", true); body.addView(password)
+        val error = label("", 13f, t.warmCoral); body.addView(error)
+        body.addView(label(L("建議使用下方產生的高強度密碼。配對邀請帶有由密碼推算的驗證資料，簡短或常見的密碼較易被猜中。", "Use the strong password generated below. A pairing invitation carries verification data worked out from the password, so a short or common password is easier to guess."), 13f, t.textSecondary, bottomPad = 8).apply { tag = "password_recommendation" })
+        body.addView(textAction(L("產生高強度密碼", "Generate a strong password")) {
             password.setText(GuardEngine.generateRandomStrongPassword()); error.text = ""; password.error = null
         })
         lateinit var create: Button
-        create = actionButton(L("建立家庭", "Create family"), t.btnPrimaryBg, t.btnPrimaryText) {
+        create = actionButton(action, t.btnPrimaryBg, t.btnPrimaryText) {
             val candidate = password.text.toString().trim()
             if (!GuardEngine.isStrongPasswordValid(candidate)) { error.text = L("請輸入最少 12 位字元，並同時包含字母及數字，避免常見密碼（例如 password、123456）。", "Enter at least 12 characters with both letters and numbers, and avoid common passwords (for example password, 123456)."); password.error = L("密碼長度或格式不正確", "The password length or format is not right"); return@actionButton }
             if (!GuardEngine.passwordCheckRunning.compareAndSet(false, true)) { error.text = PASSWORD_CHECK_BUSY; return@actionButton }
-            fun working(on: Boolean) { create.isEnabled = !on; password.isEnabled = !on; create.text = if (on) L("核對中… · Checking…", "Checking…") else L("建立家庭", "Create family") }
+            fun working(on: Boolean) { create.isEnabled = !on; password.isEnabled = !on; create.text = if (on) L("核對中… · Checking…", "Checking…") else action }
             working(true)
             thread {
-                val created = try {
-                    GuardEngine.setFamilyToken(this, UUID.randomUUID().toString(), qrOnly = true); GuardEngine.setPin(this, candidate); GuardEngine.setRole(this, "parent"); true
-                } catch (_: RuntimeException) { false }
+                val created = try { store(candidate); true } catch (_: RuntimeException) { false }
                 runOnUiThread {
                     GuardEngine.passwordCheckRunning.set(false)
                     if (isDestroyed) return@runOnUiThread
-                    if (!created) { working(false); error.text = L("未能建立家庭，請重試。", "Could not create the family. Please try again."); return@runOnUiThread }
-                    section = "overview"; syncRoleServices(); renderUi(animate = true)
+                    if (!created) { working(false); error.text = failed; return@runOnUiThread }
+                    done()
                 }
             }
         }
-        rootContainer.addView(create)
-        rootContainer.addView(label(L("主密碼用於保護角色切換及解鎖設定，請妥善保管。", "The master password protects role switching and unlock settings. Keep it safe."), 13f, t.textSecondary, topPad = 16))
+        body.addView(create)
+    }
+    /** After a secure re-pairing there is no master password. Shows the prompt for a new one and returns true; [then] runs only after it is saved. */
+    private fun askNewPasswordFirst(then: () -> Unit = {}): Boolean {
+        if (!GuardEngine.newPasswordNeeded(this)) return false
+        val t = currentTheme()
+        showSheet(L("設定新的家長主密碼 · Set a new parent master password", "Set a new parent master password")) { dialog ->
+            tag = "new_parent_password"
+            addView(label(L("舊的主密碼可能已外洩，因此已刪除，不能再用於新的配對。請先設定新的主密碼，之後才可顯示配對 QR 碼。請記下新密碼；你也可在「設定」的「家長主密碼與金鑰」查看。\n" +
+                "The old master password may have leaked, so it was deleted and no longer works for the new pairing. Set a new one first; only then can the pairing QR code be shown. Write the new password down; you can also see it in Settings under “Parent master password and keys”.",
+                "The old master password may have leaked, so it was deleted and no longer works for the new pairing. Set a new one first; only then can the pairing QR code be shown. Write the new password down; you can also see it in Settings under “Parent master password and keys”."), 14f, t.textSecondary, bottomPad = 12))
+            addView(label(L("如子女手機尚未解除舊配對，它掃描新 QR 碼時仍會要求輸入舊的主密碼。\nIf the child phone was not released from the old pairing, it still asks for the old master password when it scans the new QR code.",
+                "If the child phone was not released from the old pairing, it still asks for the old master password when it scans the new QR code."), 13f, t.textSecondary, bottomPad = 14))
+            newPasswordForm(this, t, L("儲存新密碼 · Save new password", "Save new password"), L("未能儲存新密碼，請重試。\nCould not save the new password. Please try again.", "Could not save the new password. Please try again."),
+                { GuardEngine.setPin(this@MainActivity, it) }) { if (dialog.isShowing) { dialog.dismiss(); then() } }
+        }
+        return true
     }
     private fun renderChildSetup(t: ThemeColors) {
         heading(L("讓家人，安心相連。", "Connect your family, with peace of mind."), L("請家長在家長手機選擇「加入子女」，再用此手機掃描家長手機上的 QR 碼。", "Ask your parent to choose “Add a child” on the parent phone, then scan the QR code on the parent phone with this phone."), t)
@@ -4316,6 +4347,7 @@ class MainActivity : Activity() {
     private fun showParentPairingSheet() {
         val t = currentTheme()
         parentPairing?.cancel()
+        if (askNewPasswordFirst { showParentPairingSheet() }) return
         showTrackedSheet(L("加入子女 · Add a child", "Add a child"), onDismiss = { if (!parentAuthPending) parentPairing?.cancel() }) { dialog ->
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val body = this
@@ -5794,7 +5826,7 @@ class MainActivity : Activity() {
         if (GuardEngine.isParentMode(this)) rootContainer.addView(row("key", L("家長主密碼與金鑰", "Parent master password and keys"), L("密碼查看、金鑰更新及遠端救援", "See the password, update keys and remote rescue"), t) {
             showSheet(L("家長主密碼與金鑰", "Parent master password and keys")) { dialog ->
                 addView(actionButton(L("查看家長主密碼", "See the parent master password"), t.btnSecondaryBg, t.btnSecondaryText) {
-                    requireFreshParentAuth { alert().setTitle(L("家長主密碼", "Parent master password")).setMessage(GuardEngine.getPin(this@MainActivity)).setPositiveButton(L("關閉", "Close"), null).show() }
+                    requireFreshParentAuth { if (!askNewPasswordFirst()) alert().setTitle(L("家長主密碼", "Parent master password")).setMessage(GuardEngine.getPin(this@MainActivity)).setPositiveButton(L("關閉", "Close"), null).show() }
                 })
                 addView(actionButton(L("秘密可能外洩：重新安全配對", "Secret may have leaked: pair again securely"),t.warningButtonBg,t.warningButtonText){dialog.dismiss();showCompromiseRecovery(t)})
                 addView(actionButton(L("例行更新金鑰（不能修復秘密外洩）", "Routine key update (does not fix a leaked secret)"), t.btnSecondaryBg, t.btnSecondaryText) {
@@ -5820,6 +5852,7 @@ class MainActivity : Activity() {
      * child becomes unconfigured. The parent is told plainly what was and was not confirmed.
      */
     private fun releaseChildSheet(title: String, intro: String, purgeFamily: Boolean = false, proceed: (resetSent: Boolean, confirmed: Boolean) -> Unit) {
+        if (askNewPasswordFirst { releaseChildSheet(title, intro, purgeFamily, proceed) }) return
         val t = currentTheme(); val password = GuardEngine.getPin(this)
         showSheet(title) { dialog ->
             addView(label(intro, 14f, t.textSecondary, bottomPad = 14))
@@ -5904,6 +5937,7 @@ class MainActivity : Activity() {
     }
 
     private fun sendParentCommand(resetChild: Boolean) = requireFreshParentAuth {
+        if (askNewPasswordFirst()) return@requireFreshParentAuth
         Toast.makeText(this, L("正在傳送已簽署的家長指令。", "Sending the signed parent command."), Toast.LENGTH_SHORT).show()
         GuardEngine.rotateKeyAndNotifyChild(this, resetChild) { success ->
             uiHandler.post {

@@ -64,6 +64,18 @@ class QrPairingUiTest {
     }
     private fun suffix(bright: Boolean) = if (bright) "light" else "dark"
 
+    @Test fun theNewPasswordPromptRendersInBothThemes() {
+        for (bright in listOf(true, false)) {
+            prefs.edit().clear().commit()
+            GuardEngine.setRole(ctx, "parent"); GuardEngine.createFreshFamilyForRecovery(ctx); GuardEngine.setBrightTheme(ctx, bright)
+            val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+            try {
+                call(a, "showParentPairingSheet")
+                assertNotNull(all(sheet(a).window!!.decorView).firstOrNull { it.tag == "new_parent_password" })
+                save(sheet(a), "new-parent-password-${suffix(bright)}")
+            } finally { c.pause().stop().destroy() }
+        }
+    }
     @Test fun parentPairingSheetStatesRenderInBothThemes() {
         for (bright in listOf(true, false)) {
             prefs.edit().clear().commit()

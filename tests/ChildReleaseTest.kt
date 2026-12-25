@@ -121,7 +121,16 @@ class ChildReleaseTest {
             assertTrue(wires.isNotEmpty())
             button("我已記下，繼續")!!.performClick();idle()
             assertNotEquals("the family really was replaced",invite.token,GuardEngine.getOrCreateFamilyToken(ctx))
-            assertNotEquals("the old master password is gone (a new family gets a new one)",secret,prefs.getString("parent_master_password",null))
+            // The old password is gone and none replaces it silently: the parent chooses one before any QR code.
+            assertFalse(prefs.contains("parent_master_password"));assertFalse(prefs.contains("parent_share_verifier"))
+            fun pairing()=MainActivity::class.java.getDeclaredField("parentPairing").apply{isAccessible=true}.get(a)
+            assertNull("no pairing starts before a new password",pairing())
+            assertTrue(texts().any{it.contains("不能再用於新的配對")&&it.contains("no longer works for the new pairing")})
+            val next="ChosenAfter417!"
+            all(latest().window!!.decorView).filterIsInstance<android.widget.EditText>().single().setText(next)
+            button("儲存新密碼 · Save new password")!!.performClick()
+            waitFor("the pairing sheet"){pairing()!=null}
+            assertEquals(next,GuardEngine.getPin(ctx))
             // simulate the child that still holds the old family
             GuardEngine.setRole(ctx,"unconfigured")
             prefs.edit().remove("parent_signing_public").remove("parent_master_password").remove("parent_share_verifier").commit()
