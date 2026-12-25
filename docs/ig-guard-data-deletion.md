@@ -15,6 +15,8 @@ On the **child phone**, open **擷取範圍與停止** (it first sends the paren
 - **停止擷取及傳送，並捨棄待傳內容**: persistently stop new capture and local pending transfer, and discard queued content for this family on this phone.
 - **停止擷取及傳送，暫存待傳內容**: persistently stop both while holding pending content within its existing 72-hour deadline.
 
+After either choice the phone still connects to the relay briefly, about every 15 minutes, only to receive a signed release or key update from the parent; it sends no content for this.
+
 Stop clears the local expanded-scope acknowledgment. To restart, explicitly choose **清除舊待傳記錄並重新開始傳入警報**. This discards old pending content, including anything previously held, and restarts incoming alerts. It does not resend that queue or restore expanded capture; expansion needs fresh child acknowledgment.
 
 The same screen has separate choices for sent outgoing messages and ordinary trusted-contact context within acknowledged expanded capture. Saving choices discards old-scope pending content; widening a choice requires renewed acknowledgment. Turning off ordinary trusted context does not suppress a qualifying safety alert from that contact. Composer drafts remain excluded.
