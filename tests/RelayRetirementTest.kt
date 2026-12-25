@@ -44,7 +44,8 @@ class RelayRetirementTest {
         }
     }
     @Test fun failedErasureDoesNotPretendSuccessOrChangeFamily(){
-        MockWebServer().use{server->server.enqueue(MockResponse().setResponseCode(503));server.start()
+        // 401: a relay from before deletion proofs. The family stays usable, so the parent can still pair again.
+        for(status in listOf(503,401))MockWebServer().use{server->server.enqueue(MockResponse().setResponseCode(status));server.start()
             val token=GuardEngine.getOrCreateFamilyToken(ctx)
             assertFalse(retire(server.url("/").toString().trimEnd('/')))
             assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))

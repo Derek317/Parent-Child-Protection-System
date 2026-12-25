@@ -115,8 +115,10 @@ class PhoneClockDifferenceTest {
     @Test fun aRecordThatOnlyCameLateRaisesNoDateNotice() {
         parent(); val now = System.currentTimeMillis()
         assertEquals("five days without a relay", RelayConsumption.CONSUMED, deliver(report(now - 5 * day, now - 5 * day)))
-        assertEquals(RelayConsumption.REJECTED, deliver(report(now - 9 * day, 0L)))
+        assertEquals("a week on the phone and a week at the relay", RelayConsumption.CONSUMED, deliver(report(now - 14 * day - hour, 0L)))
         assertTrue(dateNotices().isEmpty())
+        assertEquals(RelayConsumption.REJECTED, deliver(report(now - 15 * day - 1, 0L)))
+        assertEquals("one that is refused for its age does not vanish without a sign", 1, dateNotices().size)
     }
 
     private fun childHome(): Boolean {

@@ -60,9 +60,10 @@ class ChildQueueLifetimeTest {
     }
 
     /** A record the child still sends is one the parent still accepts. */
-    @Test fun theParentAcceptsARecordOnTheLastDayOfTheChildsQueue() {
+    @Test fun theParentAcceptsARecordThatWaitedOnTheChildPhoneAndThenAtTheRelay() {
         val root = java.io.File(requireNotNull(System.getProperty("igguard.protocol.vector"))).parentFile.resolve("../..").canonicalFile
         val queue = requireNotNull(Regex("""CHILD_PENDING_TTL=(\d+)\*DAY\b""").find(root.resolve("FamilyEvidence.kt").readText())).groupValues[1].toLong()
-        assertTrue("$queue days", FamilySecurity.CONTENT_RECORD_WINDOW_MS >= (queue + 1) * day)
+        val relay = requireNotNull(Regex("(?m)^const TTL = (\\d+) \\* 24 \\* 60 \\* 60 \\* 1000;").find(root.resolve("relay/src/worker.js").readText())).groupValues[1].toLong()
+        assertTrue("$queue + $relay days", FamilySecurity.CONTENT_RECORD_WINDOW_MS >= (queue + relay + 1) * day)
     }
 }
