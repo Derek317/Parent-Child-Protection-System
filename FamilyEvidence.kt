@@ -931,7 +931,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             for(row in pending)db.insertWithOnConflict("outbox",null,row,SQLiteDatabase.CONFLICT_IGNORE)
             db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires,blocked) SELECT ?,id,expires,blocked FROM outbox_lifetimes WHERE scope=?",arrayOf(new,old))
             db.execSQL("UPDATE outbox_lifetimes SET expires=MIN(expires,COALESCE((SELECT expires FROM outbox_lifetimes old WHERE old.scope=? AND old.id=outbox_lifetimes.id),expires)),blocked=MAX(blocked,COALESCE((SELECT blocked FROM outbox_lifetimes old WHERE old.scope=? AND old.id=outbox_lifetimes.id),blocked)) WHERE scope=?",arrayOf(old,old,new))
-            db.execSQL("INSERT OR IGNORE INTO retention_settings(scope,days) SELECT ?,days FROM retention_settings WHERE scope=?",arrayOf(new,old))
+            // A family can return to an earlier scope: the newest choice counts, not what that scope had.
+            db.execSQL("INSERT OR REPLACE INTO retention_settings(scope,days) SELECT ?,days FROM retention_settings WHERE scope=?",arrayOf(new,old))
+            db.delete("retention_settings","scope=?",arrayOf(old))
             db.delete("outbox","scope=? AND role='child'",arrayOf(old))
             // Authenticate with the old scope before moving any row; failures roll back the move.
             transformRows(db,"evidence",old) { c ->

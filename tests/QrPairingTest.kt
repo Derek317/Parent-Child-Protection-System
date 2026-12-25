@@ -236,6 +236,50 @@ class QrPairingTest {
         assertEquals(1, resetsFor(oldToken).size); assertFalse(GuardEngine.replacedChildNotReleased(ctx)); assertEquals(listOf(new.token, oldToken), routes())
     }
 
+    @Test fun theTrustedFriendsAreSentOnceAfterTheFirstVerifiedRecord() {
+        parentPhone(); GuardEngine.setTrustedHandles(ctx, listOf("friend_one", "friend_two"))
+        val child = accepted()
+        fun lists() = parentRows(child.scope).mapNotNull { Pairing.readCommandRecord(GuardEngine.decryptPayload(child.token, it.wire)!!, "sync_trusted", GuardEngine.relayPublicKey(ctx), child.scope, System.currentTimeMillis()) }
+        assertTrue("not before the child has proved itself", lists().isEmpty())
+        repeat(2) { assertEquals(RelayConsumption.CONSUMED, report(child)) }
+        assertEquals(listOf("friend_one,friend_two"), lists().map { it.getString("trusted_csv") })
+    }
+    @Test fun anEmptyTrustedListIsNotSentToANewChild() {
+        parentPhone(); val other = accepted(); assertEquals(RelayConsumption.CONSUMED, report(other))
+        assertTrue(parentRows(other.scope).none { Pairing.signedType(GuardEngine.decryptPayload(other.token, it.wire)!!) == "sync_trusted" })
+    }
+
+    @Test fun aRetentionPeriodChosenWhileThePairingWaitedIsKeptAfterTheRestore() {
+        parentPhone(); val old = pairedChild(); FamilyEvidence(ctx).use { it.setRetentionDays(old.scope, 14) }
+        val waiting = accepted(); FamilyEvidence(ctx).use { it.setRetentionDays(waiting.scope, 3) }
+        prefs.edit().putBoolean("parent_hb_missing_alerted", true).commit()
+        assertTrue(GuardEngine.expireUnconfirmedChildPairing(ctx, force = true))
+        assertEquals(3, FamilyEvidence(ctx).use { it.retentionPreview(old.scope).retentionDays })
+        assertFalse("its silence can be reported again", prefs.getBoolean("parent_hb_missing_alerted", true))
+    }
+    @Test fun aRestoredChildAlsoGetsAScoresOnlyChangeMadeMeanwhile() {
+        parentPhone(); val old = pairedChild(); accepted()
+        assertTrue(GuardEngine.sendScoresModePolicy(ctx, false)); assertTrue(parentRows(old.scope).isEmpty())
+        assertTrue(GuardEngine.expireUnconfirmedChildPairing(ctx, force = true))
+        assertEquals(1, parentRows(old.scope).count { Pairing.signedType(GuardEngine.decryptPayload(old.token, it.wire)!!) == "scores_mode_policy" })
+    }
+
+    @Test fun aHeldChildIsReleasedTooBeforeTheParentLeavesOrRecovers() {
+        parentPhone(); val old = pairedChild(); accepted()
+        var outcome: GuardEngine.ReleaseOutcome? = null
+        val leaving = kotlin.concurrent.thread { outcome = GuardEngine.releaseChildBeforeLeaving(ctx, 8_000L) }
+        while (leaving.isAlive) { parentRows(old.scope).forEach { GuardEngine.recordRelayAcceptance(ctx, old.scope, it) }; Thread.sleep(20) }
+        assertEquals("one of the two resets is with the relay", GuardEngine.ReleaseOutcome.SENT_UNCONFIRMED, outcome)
+        assertFalse(GuardEngine.replacedChildNotReleased(ctx)); assertTrue(parentRows(old.scope).isEmpty())
+    }
+    @Test fun aHeldChildStaysHeldWhenNoReleaseCouldBeSent() {
+        parentPhone(); val old = pairedChild(); accepted()
+        val held = prefs.getString("held_families_json", null); var outcome: GuardEngine.ReleaseOutcome? = null
+        kotlin.concurrent.thread { outcome = GuardEngine.releaseChildBeforeLeaving(ctx, 2_000L) }.join()
+        assertEquals(GuardEngine.ReleaseOutcome.NOT_SENT, outcome)
+        assertEquals(held, prefs.getString("held_families_json", null)); assertTrue("no reset is left to go out later", parentRows(old.scope).isEmpty())
+    }
+
     @Test fun leavingTheParentRoleForgetsAHeldFamily() {
         parentPhone(); pairedChild(); accepted()
         assertTrue(prefs.contains("held_families_json"))

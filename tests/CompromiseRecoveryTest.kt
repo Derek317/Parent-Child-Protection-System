@@ -44,6 +44,13 @@ class CompromiseRecoveryTest {
         assertFalse(LocalVault.preferences(ctx).contains("pending_rotation_json"))
         assertFalse(LocalVault.preferences(ctx).contains("parent_signing_private"))
     }
+    @Test fun theRemovedPasswordIsNotAcceptedAsTheNewOne(){
+        GuardEngine.getOrCreateFamilyToken(ctx);GuardEngine.setPin(ctx,"FirstPass928!x");recover()
+        assertThrows(IllegalArgumentException::class.java){GuardEngine.setPin(ctx,"FirstPass928!x")}
+        assertTrue(GuardEngine.newPasswordNeeded(ctx))
+        GuardEngine.setPin(ctx,"OtherPass417!y");assertFalse(GuardEngine.newPasswordNeeded(ctx))
+        assertFalse("nothing of the old password is kept",LocalVault.preferences(ctx).contains("retired_password_verifier"))
+    }
     @Test fun interruptedRecoveryReplaysBeforeAndAfterKeyActivationWithoutLosingArchive(){
         for(activated in listOf(false,true)) {
             reset()

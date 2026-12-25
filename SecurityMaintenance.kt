@@ -29,7 +29,8 @@ object ArchiveMaintenance {
 
     fun scheduleParentPoll(ctx:Context) {
         val app=ctx.applicationContext
-        val poll=JobInfo.Builder(PARENT_POLL_ID,ComponentName(app,ArchiveMaintenanceJob::class.java)).setPeriodic(15*60_000L).setPersisted(true).build()
+        // Without a network condition Android may block the connection of a job of an app that is rarely opened.
+        val poll=JobInfo.Builder(PARENT_POLL_ID,ComponentName(app,ArchiveMaintenanceJob::class.java)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(15*60_000L).setPersisted(true).build()
         if(app.getSystemService(JobScheduler::class.java)?.schedule(poll)!=JobScheduler.RESULT_SUCCESS)Log.w("IGGuard","Android refused parent relay poll scheduling")
     }
 
@@ -37,7 +38,10 @@ object ArchiveMaintenance {
         val app=ctx.applicationContext
         val scheduler=app.getSystemService(JobScheduler::class.java) ?: return
         if(!GuardEngine.isParentMode(app))scheduler.cancel(PARENT_POLL_ID)
-        else if(scheduler.getPendingJob(PARENT_POLL_ID)==null)scheduleParentPoll(app)   // also while the service runs: only the job survives a restart
+        else {   // also while the service runs: only the job survives a restart
+            @Suppress("DEPRECATION") val network=scheduler.getPendingJob(PARENT_POLL_ID)?.networkType ?: JobInfo.NETWORK_TYPE_NONE
+            if(network==JobInfo.NETWORK_TYPE_NONE)scheduleParentPoll(app)   // none yet, or one of an earlier version
+        }
         if(!GuardEngine.isChildMode(app))scheduler.cancel(HEARTBEAT_ID)
         else if(scheduler.getPendingJob(HEARTBEAT_ID)==null) {
             val tick=JobInfo.Builder(HEARTBEAT_ID,ComponentName(app,ArchiveMaintenanceJob::class.java))

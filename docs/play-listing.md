@@ -62,6 +62,7 @@ Limits you should know
 | `CAMERA` | The teen's phone scans the parent's pairing QR code; no image is stored or sent |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_DATA_SYNC` | The parent's phone keeps the relay connection to receive alerts. Play asks for a declaration and a short video for foreground service types |
 | `RECEIVE_BOOT_COMPLETED`, job scheduling | Background check-in about every 15 minutes |
+| `ACCESS_NETWORK_STATE` | Lets Android run the parent phone's background check only when there is a connection |
 | `USE_BIOMETRIC` | The parent unlocks the parent screens with the phone's own fingerprint or screen lock |
 | AccessibilityService | **Not in the Play edition** |
 | NotificationListenerService | **Not in the Play edition** |

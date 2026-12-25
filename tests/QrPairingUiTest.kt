@@ -546,8 +546,9 @@ class QrPairingUiTest {
             call(a, "navigateTo", "overview")
             fun note() = (field(a, "screenShell").get(a) as View).findViewWithTag<View>("child_pairing_restored")
             val text = all(note()).filterIsInstance<TextView>().joinToString { it.text.toString() }
-            assertTrue(text, text.contains("新的配對未有完成") && text.contains("之前的子女手機仍然與此手機配對") && text.contains("The previous child phone is still paired"))
-            all(note()).filterIsInstance<Button>().single().performClick(); idle()
+            assertTrue(text, text.contains("新的配對未有完成") && text.contains("之前的配對已保留") && text.contains("the previous pairing is kept"))
+            val buttons = all(note()).filterIsInstance<Button>(); assertTrue("a phone that was reset can be paired again", buttons.any { it.text.contains("Pair again") })
+            buttons.single { it.text.contains("知道了") }.performClick(); idle()
             assertNull(note()); assertFalse(GuardEngine.previousChildRestored(ctx)); assertNotNull(GuardEngine.pinnedChildKey(ctx))
         } finally { c.pause().stop().destroy() }
     }

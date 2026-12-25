@@ -62,7 +62,7 @@ class ParentServiceTimeoutTest {
 
     @After fun stop() {
         CloudRelay.disconnect(); relay?.server?.shutdown(); CloudRelay.endpoint = BuildConfig.RELAY_BASE_URL
-        GuardEngine.READ_READY_MS = 10_000L; GuardEngine.READ_QUIET_MS = 5_000L; GuardEngine.READ_BUSY_MS = 45_000L; ParentAlertService.JOB_WAIT_MS = 60_000L
+        GuardEngine.READ_READY_MS = 10_000L; GuardEngine.READ_QUIET_MS = 5_000L; GuardEngine.READ_BUSY_MS = 10 * 60_000L; ParentAlertService.JOB_WAIT_MS = 60_000L
     }
 
     // ---------------- helpers ----------------
@@ -130,6 +130,10 @@ class ParentServiceTimeoutTest {
         assertNotNull(job); assertTrue(job!!.isPersisted); assertTrue(job.isPeriodic)
         ArchiveMaintenance.schedule(ctx)
         assertSame("scheduling again does not postpone it", job, jobs.getPendingJob(ArchiveMaintenance.PARENT_POLL_ID))
+        assertEquals(android.app.job.JobInfo.NETWORK_TYPE_ANY, job.networkType)
+        // The job of an earlier version has no network condition: it is replaced.
+        jobs.schedule(android.app.job.JobInfo.Builder(ArchiveMaintenance.PARENT_POLL_ID, job.service).setPeriodic(15 * 60_000L).setPersisted(true).build())
+        ArchiveMaintenance.schedule(ctx); assertEquals(android.app.job.JobInfo.NETWORK_TYPE_ANY, jobs.getPendingJob(ArchiveMaintenance.PARENT_POLL_ID)!!.networkType)
     }
 
     @Test fun openingTheAppStartsTheServiceAndTheJobStaysScheduledBesideIt() {
@@ -249,6 +253,19 @@ class ParentServiceTimeoutTest {
             shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.MINUTES)
             assertEquals(1, ownPhoneNotices().size); assertEquals(0, missingAlerts())
         } finally { service.destroy() }
+    }
+
+    @Test fun besideTheServiceTheJobLeavesTheOfflineNoticeToIt() {
+        noNetwork(); lastReport(101)
+        val service = Robolectric.buildService(ParentAlertService::class.java).create().startCommand(0, 1)
+        try { runJob(); assertTrue("a short outage", ownPhoneNotices().isEmpty()) } finally { service.destroy() }
+    }
+
+    @Test fun aReportThatBecomesOverdueDuringTheRunIsStillCheckedInThatRun() {
+        startRelay(); GuardEngine.READ_READY_MS = 2_500L
+        GuardEngine.recordChildHeartbeatOnParent(ctx, "old heartbeat", System.currentTimeMillis() - 100 * 60_000L + 2_000L)
+        runJobOnce { until("connected before the report is overdue") { GuardEngine.parentRelayReadySince != 0L }; assertFalse(GuardEngine.isChildHeartbeatOverdue(ctx)) }
+        assertEquals(1, missingAlerts())
     }
 
     // ---------------- the job always ends ----------------

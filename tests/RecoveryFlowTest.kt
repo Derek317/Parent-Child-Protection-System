@@ -69,11 +69,11 @@ class RecoveryFlowTest {
         c.destroy()
     }
     @Test fun watchdogChecksOfflineDeadlineWithoutNeedingIncomingTraffic() {
+        CloudRelay.disconnect();GuardEngine.parentRelayReadySince=0L // of an earlier test in this process
         GuardEngine.setRole(ctx,"parent")
         val now=System.currentTimeMillis()
         GuardEngine.recordChildHeartbeatOnParent(ctx,"old heartbeat",now-101*60_000L)
         val relay=FakeRelay();relay.server.start();CloudRelay.endpoint=relay.url
-        GuardEngine.READ_READY_MS=300L;GuardEngine.READ_QUIET_MS=200L
         val c=Robolectric.buildService(ParentAlertService::class.java).create()
         val looper=org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
         fun missing()=GuardEngine.getParentAlerts(ctx).count{it.optString("reason")=="tamper_attempt"}
@@ -81,6 +81,7 @@ class RecoveryFlowTest {
             c.get().onStartCommand(null,0,1)
             looper.idle()
             assertEquals("not before the relay was read",0,missing())
+            GuardEngine.READ_READY_MS=300L;GuardEngine.READ_QUIET_MS=200L
             val end=System.nanoTime()+TimeUnit.SECONDS.toNanos(30)
             while(missing()==0 && System.nanoTime()<end){Thread.sleep(200);looper.idleFor(60,TimeUnit.SECONDS)}
             assertEquals(1,missing())
