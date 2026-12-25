@@ -21,6 +21,7 @@ object ArchiveMaintenance {
     fun backgroundTick(ctx:Context) {
         if(!GuardEngine.isChildMode(ctx))return
         GuardEngine.checkPasswordLockoutRemainingSec(ctx)
+        GuardEngine.reportNoticePause(ctx)
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx)
         GuardEngine.retryPendingAlerts(ctx)
         GuardEngine.pollChannelOnce(ctx,since="all")

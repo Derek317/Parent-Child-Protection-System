@@ -150,9 +150,15 @@ object CloudRelay {
         private val cooldownKey=if(route==null)"relay_cooldown_${origin.first}_$room" else null
         private var pairingCooldown=0L
         private val prefs=ctx.getSharedPreferences("ig_guard_prefs",Context.MODE_PRIVATE)
-        private fun cooldownUntil()=cooldownKey?.let{prefs.getLong(it,0)} ?: pairingCooldown
-        private fun setCooldown(until:Long){ if(cooldownKey!=null)prefs.edit().putLong(cooldownKey,until).commit() else pairingCooldown=until }
-        private fun clearCooldown(){ if(cooldownKey!=null)prefs.edit().remove(cooldownKey).commit() else pairingCooldown=0L }
+        /** A wait set by a clock that has since gone back would last until the false date: drop it. No real wait is longer than a day. */
+        private fun cooldownUntil():Long {
+            if(cooldownKey==null)return pairingCooldown
+            val now=System.currentTimeMillis();val until=prefs.getLong(cooldownKey,0)
+            if(until==0L || now>=prefs.getLong(cooldownKey+"_set",0) && until<=now+DAY_MS+60_000L)return until
+            clearCooldown();return 0L
+        }
+        private fun setCooldown(until:Long){ if(cooldownKey!=null)prefs.edit().putLong(cooldownKey,until).putLong(cooldownKey+"_set",System.currentTimeMillis()).commit() else pairingCooldown=until }
+        private fun clearCooldown(){ if(cooldownKey!=null)prefs.edit().remove(cooldownKey).remove(cooldownKey+"_set").commit() else pairingCooldown=0L }
         private var socket:WebSocket?=null
         private var ready=false
         @Volatile private var closed=false
@@ -267,7 +273,7 @@ object CloudRelay {
             if(!ready || !current())return
             while(true) {
                 val item=pending.values.firstOrNull{!it.sent} ?: return
-                val delay=100L-(System.currentTimeMillis()-lastPublish)
+                val now=System.currentTimeMillis();val delay=if(now<lastPublish)0L else 100L-(now-lastPublish)
                 if(delay>0){flush?.cancel(false);flush=executor.schedule({sendNext()},delay,TimeUnit.MILLISECONDS);return}
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")

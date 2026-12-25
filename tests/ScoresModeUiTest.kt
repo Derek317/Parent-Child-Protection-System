@@ -659,7 +659,7 @@ class ScoresChildUiTest {
         ModelImportJob.importer = { c, i, p -> RiskLocal.importModel(c, i, p) }; ModelImportJob.runner = { it.run() }; ModelImportJob.dismissResult(); ModelImportJob.running = false
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString()); GuardEngine.setRole(ctx, "child")
         val authority = FamilySecurity.newSigningIdentity(); val id = UUID.randomUUID().toString()
-        prefs.edit().putString("parent_command_public_key", authority.publicKey).putString("capture_policy_id", id).putString("capture_local_ack_id", id).commit()
+        prefs.edit().putString("parent_command_public_key", authority.publicKey).putString("capture_policy_id", id).putString("capture_local_ack_id", id).putBoolean(GuardEngine.CAPTURE_ACK_TEXT, true).commit()
         original = original ?: ProxySelector.getDefault()
         ProxySelector.setDefault(object : ProxySelector() {
             override fun select(u: URI) = if (u.host == "ntfy.sh") listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 9))) else original?.select(u) ?: listOf(Proxy.NO_PROXY)
