@@ -26,10 +26,12 @@ const DAILY_NEW_DATA_IDS = 5_000;
 // Until a child joins, a room only ever holds pairing records and a few parent commands.
 const UNJOINED_NEW_IDS = 200;
 // Frames that move no new record (repeats, replays, refused or unreadable frames), per role. A phone sends at most ten frames a
-// second, and a full 512-record mailbox that is resent on the phone's own schedule makes about 3 600 repeats in its worst hour.
+// second, 36 000 an hour, so no phone reaches this however many records it still has to repeat.
 const HOUR = 3_600_000;
 const FRAMES_PER_SECOND = 200;
-const IDLE_FRAMES_PER_HOUR = 6_000;
+const IDLE_FRAMES_PER_HOUR = 40_000;
+// Expired id lines removed per timed wake, at least an hour apart: weeks of them must not use up a shared day of row writes.
+const LINES_PER_WAKE = 500;
 // Logins that write: a proof is remembered this long, and at most this many are remembered per role.
 const LOGIN_WINDOW = 10 * 60_000;
 const LOGINS_PER_WINDOW = 128;
@@ -112,7 +114,7 @@ export class FamilyRoom extends DurableObject {
   }
 
   // A deleted or expired room is never usable again: this content-free marker is the only thing kept, and it has no expiry.
-  // A room deleted while still on trial keeps its marker for TRIAL_IDLE only; its value is then `trial:<until>`.
+  // A room no child ever joined keeps its marker for TRIAL_IDLE only; its value is then `trial:<until>`.
   marker() {
     return this.hasSchema() ? this.sql.exec("SELECT value FROM metadata WHERE key='retired'").toArray()[0]?.value : undefined;
   }
@@ -122,11 +124,11 @@ export class FamilyRoom extends DurableObject {
   }
 
   retire() {
-    const trial = this.metadata()?.trial;
+    const unjoined = this.metadata()?.trial?.joined === false;
     this.ctx.storage.transactionSync(() => {
       for (const inbox of ['parent_inbox', 'child_inbox', 'packet_lifetimes']) this.sql.exec(`DELETE FROM ${inbox}`);
       this.sql.exec('DELETE FROM metadata');
-      this.sql.exec("INSERT INTO metadata(key,value) VALUES('retired',?)", trial ? `trial:${Date.now() + TRIAL_IDLE}` : '1');
+      this.sql.exec("INSERT INTO metadata(key,value) VALUES('retired',?)", unjoined ? `trial:${Date.now() + TRIAL_IDLE}` : '1');
     });
     for (const peer of this.ctx.getWebSockets()) {
       try { peer.close(1000, 'Room retired'); } catch { /* Already closed. */ }
@@ -192,8 +194,8 @@ export class FamilyRoom extends DurableObject {
   }
 
   keepFrameCount(state) {
-    // Small counts are not worth a write; a room that is gone keeps nothing.
-    if (!(state?.idleCount >= 500) || this.metadata()?.epoch !== state.epoch) return;
+    // A room that is gone keeps nothing.
+    if (!state?.idleCount || this.metadata()?.epoch !== state.epoch) return;
     this.sql.exec("INSERT OR REPLACE INTO metadata(key,value) VALUES('frames',?)",
       JSON.stringify({ ...this.frameCounts(), [state.role]: { at: state.idleAt, count: state.idleCount } }));
   }
@@ -479,22 +481,24 @@ export class FamilyRoom extends DurableObject {
         this.sql.exec(`INSERT OR IGNORE INTO packet_lifetimes(id,digest,kind,expires) SELECT substr(id,1,1)||substr(id,3),digest,kind,expires FROM ${inbox}`);
       }
       for (const inbox of ['parent_inbox','child_inbox']) this.sql.exec(`DELETE FROM ${inbox} WHERE expires<=?`, Date.now());
-      this.sql.exec('DELETE FROM packet_lifetimes WHERE expires<=?', Date.now() - LIFETIME_GRACE);
     });
   }
 
   async ensureAlarm() {
     if (!this.hasSchema()) return;
     const current = await this.ctx.storage.getAlarm();
-    const nextPacket = this.sql.exec('SELECT MIN(expires) AS expiry FROM (SELECT MIN(expires) AS expires FROM parent_inbox UNION ALL SELECT MIN(expires) FROM child_inbox UNION ALL SELECT MIN(expires)+? FROM packet_lifetimes)', LIFETIME_GRACE).one().expiry;
+    const nextPacket = this.sql.exec('SELECT MIN(expires) AS expiry FROM (SELECT MIN(expires) AS expires FROM parent_inbox UNION ALL SELECT MIN(expires) FROM child_inbox)').one().expiry;
+    const oldestLine = this.sql.exec('SELECT MIN(expires) AS expiry FROM packet_lifetimes').one().expiry;
+    const nextLines = oldestLine === null ? Infinity : Math.max(oldestLine + LIFETIME_GRACE, Date.now() + HOUR);
     const owner = this.metadata();
-    const next = Math.min(nextPacket ?? Infinity, owner ? owner.last_active + REGISTRATION_TTL : Infinity, this.trialEnd() ?? Infinity);
+    const next = Math.min(nextPacket ?? Infinity, nextLines, owner ? owner.last_active + REGISTRATION_TTL : Infinity, this.trialEnd() ?? Infinity);
     if (Number.isFinite(next) && (current === null || current > next || current <= Date.now())) await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, next));
   }
 
   async alarm() {
     await this.dropIdleTrial();
     this.cleanupExpired();
+    if (this.hasSchema()) this.sql.exec('DELETE FROM packet_lifetimes WHERE id IN (SELECT id FROM packet_lifetimes WHERE expires<=? ORDER BY expires LIMIT ?)', Date.now() - LIFETIME_GRACE, LINES_PER_WAKE);
     await this.ensureAlarm();
   }
 

@@ -25,15 +25,13 @@ test('a phone with a full 512-record mailbox, its repeats and its replays stays 
     child.close();
     const counted = (await until(() => row(mf, f, 'frames'))).child.count;
     assert.equal(counted, 512 + 20);
-    // Its schedule (30 s, doubling to an hour) repeats a record at most 7 times in the first hour.
-    assert.ok(counted * 7 < 6000);
     // The parent takes all 512: consuming what it was sent is never counted.
     const parent = await join(mf, f), seen = new Set();
     for (let n = 0; n < 512; n++) { const m = await parent.next(x => x.type === 'message'); seen.add(m.id); consume(parent, m); }
     assert.equal(seen.size, 512);
     parent.send({ type: 'replay' }); await parent.next(m => m.type === 'replay_complete');
     parent.close(); await delay(200);
-    assert.equal((await row(mf, f, 'frames')).parent, undefined);
+    assert.equal((await row(mf, f, 'frames')).parent.count, 1);              // the replay only
   } finally { await mf.dispose(); }
 });
 
@@ -56,20 +54,48 @@ test('the hourly limit covers a role across reconnects, says when to come back, 
   const mf = runtime();
   try {
     const f = family(), parent = await join(mf, f), at = Date.now() - HOUR / 2;
-    await put(mf, f, 'frames', { child: { at, count: 5_990 } });
+    await put(mf, f, 'frames', { child: { at, count: 39_990 } });
     let child = await join(mf, f, 'child');
     assert.equal((await publish(child, 'new-1')).mode, 'forwarded');       // new records do not count
     for (let n = 0; n < 10; n++) { child.send({ type: 'replay' }); await child.next(m => m.type === 'replay_complete'); }
     child.send({ type: 'replay' });
-    assert.equal((await until(async () => { const c = (await row(mf, f, 'frames')).child; return c.count > 6_000 && c; })).at, at);
+    assert.equal((await until(async () => { const c = (await row(mf, f, 'frames')).child; return c.count > 40_000 && c; })).at, at);
     const refused = (await connection(mf, f, 'child')).response;
     assert.equal(refused.status, 429);
     const wait = Number(refused.headers.get('Retry-After')); assert.ok(wait > 1700 && wait <= 1800, String(wait));
     assert.equal((await publish(parent, 'cmd', wire('cmd'), 'control')).mode, 'buffered');
     const other = await join(mf, f); other.close();
-    await put(mf, f, 'frames', { child: { at: Date.now() - HOUR, count: 6_001 } });
+    await put(mf, f, 'frames', { child: { at: Date.now() - HOUR, count: 40_001 } });
     child = await join(mf, f, 'child'); assert.equal((await child.next(m => m.type === 'message')).wire, wire('cmd'));
     child.close(); parent.close();
+  } finally { await mf.dispose(); }
+});
+
+test('a phone that repeats more than 1 000 forwarded, unconfirmed records for an hour is never shut out', { timeout: 120_000 }, async () => {
+  const mf = runtime();
+  try {
+    const f = family(), parent = await join(mf, f), child = await join(mf, f, 'child'), ids = Array.from({ length: 1_100 }, (_, n) => `chat:${n}`);
+    const pass = async () => { for (const id of ids) { assert.equal((await publish(child, id)).mode, 'forwarded', id); await delay(18); } };
+    await pass(); await pass(); child.close();
+    const { at, count } = (await until(() => row(mf, f, 'frames'))).child; assert.equal(count, 1_100);
+    // Ten frames a second for the whole hour, the most the app sends.
+    await put(mf, f, 'frames', { child: { at, count: 35_999 } });
+    const again = await join(mf, f, 'child'); assert.equal((await publish(again, 'chat:0')).mode, 'forwarded');
+    assert.equal((await publish(again, 'alert:1', wire('alert:1'), 'urgent')).mode, 'forwarded');
+    again.close(); parent.close();
+  } finally { await mf.dispose(); }
+});
+
+test('a login that replaces a connection still open takes over its count', async () => {
+  const mf = runtime();
+  try {
+    const f = family(); (await join(mf, f)).close();
+    const first = await join(mf, f, 'child');
+    for (let n = 0; n < 7; n++) { first.send({ type: 'replay' }); await first.next(m => m.type === 'replay_complete'); }
+    assert.equal((await row(mf, f, 'frames'))?.child, undefined);          // still only with the open connection
+    const second = await join(mf, f, 'child');
+    second.send({ type: 'replay' }); await second.next(m => m.type === 'replay_complete'); second.close();
+    await until(async () => (await row(mf, f, 'frames'))?.child?.count === 8);
   } finally { await mf.dispose(); }
 });
 
@@ -122,7 +148,7 @@ test('an idle new room is removed completely, waiting commands keep it, and its 
   } finally { await mf.dispose(); }
 });
 
-test('the marker of a room deleted while new goes after 14 days; the marker of a family room stays', async () => {
+test('the marker of a room no child joined goes after 14 days; that of a joined room stays, so its child is still told', async () => {
   const mf = runtime();
   try {
     const young = family(randomUUID()); (await join(mf, young)).close(); assert.equal((await remove(mf, young)).status, 204);
@@ -133,9 +159,10 @@ test('the marker of a room deleted while new goes after 14 days; the marker of a
     assert.equal((await connection(mf, young, 'child')).response.status, 409);
     assert.deepEqual(await tables(mf, young), []);
     const settled = family(randomUUID()); (await join(mf, settled)).close(); await delay(50);
-    const { trial, ...owner } = await row(mf, settled, 'owner'); await put(mf, settled, 'owner', owner);
+    (await join(mf, settled, 'child')).close(); await delay(50); assert.equal((await row(mf, settled, 'owner')).trial.joined, true);
     assert.equal((await remove(mf, settled)).status, 204);
     assert.equal((await sql(mf, settled.room, "SELECT value FROM metadata WHERE key='retired'"))[0].value, '1');
+    assert.equal((await connection(mf, settled, 'child')).response.status, 410);
   } finally { await mf.dispose(); }
 });
 

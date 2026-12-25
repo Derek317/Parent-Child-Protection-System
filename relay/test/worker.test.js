@@ -110,3 +110,19 @@ test('the clean-up timer removes an idle new room without a trace, but never one
   assert.ok(owner(connected).last_active > Date.now() - 5000);
   assert.ok(connected.alarm.at > Date.now() + 1.9 * DAY);
 });
+
+test('id lines stay 3 days past their deadline, then go at most 500 per wake, oldest first, an hour apart', async () => {
+  const DAY = 86_400_000, HOUR = 3_600_000, r = familyRoom(), now = Date.now();
+  const add = (id, expires) => r.sql.exec("INSERT INTO packet_lifetimes(id,digest,kind,expires) VALUES(?,'d','data',?)", id, expires);
+  const left = () => r.sql.exec('SELECT id FROM packet_lifetimes ORDER BY expires').toArray().map(l => l.id);
+  add('in-grace', now - 3 * DAY + 2 * HOUR);
+  await r.room.alarm(); assert.deepEqual(left(), ['in-grace']);
+  assert.ok(Math.abs(r.alarm.at - now - 2 * HOUR) < 5000, 'the next wake is when it is due');
+  for (let n = 0; n < 1_100; n++) add(`old:${n}`, now - 30 * DAY + n);
+  r.room.cleanupExpired(); assert.equal(left().length, 1_101, 'a login removes none');
+  for (const [rest, first] of [[601, 'old:500'], [101, 'old:1000'], [1, 'in-grace']]) {
+    await r.room.alarm();
+    assert.equal(left().length, rest); assert.equal(left()[0], first);
+    assert.ok(r.alarm.at >= Date.now() + HOUR - 1000, 'at least an hour later');
+  }
+});
