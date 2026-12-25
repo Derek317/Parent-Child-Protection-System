@@ -17,7 +17,7 @@ class ApkVerification(unittest.TestCase):
         source=WORKFLOW.read_text().split('      - name: Verify signed APK\n',1)[1].split('\n      - name:',1)[0]
         script='\n'.join(line[10:] for line in source.split('        run: |\n',1)[1].splitlines())
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);tools=root/'sdk/build-tools/34.0.0';tools.mkdir(parents=True)
+            root=Path(temp);tools=root/'sdk/build-tools/36.0.0';tools.mkdir(parents=True)
             (tools/'apksigner').write_text('#!/bin/sh\nprintf "Signer #1 certificate SHA-256 digest: %s\\n" "$TEST_CERT"\n')
             (tools/'aapt').write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_BADGING"\n')
             for tool in tools.iterdir():tool.chmod(0o700)
@@ -70,7 +70,7 @@ class ModelPackagingStep(unittest.TestCase):
         source=WORKFLOW.read_text().split('      - name: Package release APK with the model\n',1)[1].split('\n      - name:',1)[0]
         script='\n'.join(line[10:] for line in source.split('        run: |\n',1)[1].splitlines())
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);tools=root/'sdk/build-tools/34.0.0';tools.mkdir(parents=True)
+            root=Path(temp);tools=root/'sdk/build-tools/36.0.0';tools.mkdir(parents=True)
             (tools/'apksigner').write_text('#!/bin/sh\nprintf "Signer #1 certificate SHA-256 digest: %s\\n" "$TEST_CERT"\n');(tools/'apksigner').chmod(0o700)
             fakebin=root/'bin';fakebin.mkdir();(fakebin/'curl').write_text(FAKE_CURL);(fakebin/'curl').chmod(0o700)
             (root/'tools').mkdir();(root/'tools/package_with_model.py').write_text(FAKE_PACKAGER)
@@ -96,7 +96,7 @@ class ModelPackagingStep(unittest.TestCase):
         self.assertIsNone(observed['b64_env'],'the encoded keystore must not reach the packager')
         if os.name!='nt':self.assertFalse(observed['tty'])  # Windows reports its NUL device as a terminal
         self.assertFalse([a for a in observed['argv'] if 'test-only-pass' in a])
-        self.assertIn(str(Path('sdk/build-tools/34.0.0')),str(Path(observed['argv'][observed['argv'].index('--build-tools')+1])))
+        self.assertIn(str(Path('sdk/build-tools/36.0.0')),str(Path(observed['argv'][observed['argv'].index('--build-tools')+1])))
         self.assertNotIn('test-only-pass',result.stdout+result.stderr)
         self.assertEqual([],leftovers)
 

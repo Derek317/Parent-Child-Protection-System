@@ -15,13 +15,13 @@ The result is one file you install like any app. On the child's phone the app co
 1. **The model file** `qwen3-1.7b-beacon-Q4_K_M.gguf` (1,107,408,736 bytes). The script checks its size and SHA-256 against the values written in `RiskModel.kt`; any other file is refused and nothing is written.
 2. **Python 3.12.** Nothing else to install for the script (it uses only the standard library). On Windows use `py -3.12`.
 3. **A JDK (17 or newer).** Needed by the Android signing tool. Check with `java -version`.
-4. **Android SDK build-tools**, which hold `zipalign` and `apksigner`. If you have Android Studio, open **SDK Manager → SDK Tools → Android SDK Build-Tools** and tick version 34.0.0. Without Android Studio, download "Command line tools only" from developer.android.com, unzip it to `C:\Android\sdk\cmdline-tools\latest`, then run:
+4. **Android SDK build-tools**, which hold `zipalign` and `apksigner`. If you have Android Studio, open **SDK Manager → SDK Tools → Android SDK Build-Tools** and tick version 36.0.0. Without Android Studio, download "Command line tools only" from developer.android.com, unzip it to `C:\Android\sdk\cmdline-tools\latest`, then run:
 
    ```
-   C:\Android\sdk\cmdline-tools\latest\bin\sdkmanager.bat --sdk_root=C:\Android\sdk "build-tools;34.0.0"
+   C:\Android\sdk\cmdline-tools\latest\bin\sdkmanager.bat --sdk_root=C:\Android\sdk "build-tools;36.0.0"
    ```
 
-   Answer `y` to the licence question. The tools end up in `C:\Android\sdk\build-tools\34.0.0`. (On Linux the same command works with `sdkmanager`.)
+   Answer `y` to the licence question. The tools end up in `C:\Android\sdk\build-tools\36.0.0`. (On Linux the same command works with `sdkmanager`.)
 5. **The signing keystore** (`ig-guard-release.jks`) that signs the GitHub release, kept outside the repository. See [signing.md](signing.md). You need its alias (normally `igguard`) and its passwords.
 6. **A copy of this repository** on the PC (for `tools/package_with_model.py` and `RiskModel.kt`). You do not build anything from it.
 7. **About 6 GB of free disk space** on the drive of the output folder while the script runs. It needs a few copies of the 1.1 GB model and APK at once and deletes them as it goes.
@@ -44,7 +44,7 @@ py -3.12 tools\package_with_model.py `
   --out dist\ig-guard-with-model.apk `
   --keystore D:\keys\ig-guard-release.jks `
   --ks-alias igguard `
-  --build-tools C:\Android\sdk\build-tools\34.0.0
+  --build-tools C:\Android\sdk\build-tools\36.0.0
 ```
 
 (On Linux or macOS use `python3.12`, `/` in paths and `\` instead of the backtick.)

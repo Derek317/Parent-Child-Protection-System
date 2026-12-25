@@ -77,7 +77,7 @@ jobs:
 
       - name: Install Android SDK 34
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       # Only the cache of downloaded libraries. The jobs whose output is released use no cache at all.
       - name: Restore the Gradle cache
@@ -598,7 +598,7 @@ jobs:
 
       - name: Install Android SDK 34
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - name: Install Gradle, checked against its pinned SHA-256
         run: *install_gradle
@@ -649,7 +649,7 @@ jobs:
 
       - name: Install the Android signing tools
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "build-tools;34.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
 
       - name: Download the unsigned APK
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -717,10 +717,10 @@ jobs:
         run: |
           set -euo pipefail
           for apk in app/build/outputs/apk/release/*.apk; do
-            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-certificate.txt"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-certificate.txt"
             certificate="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate.txt")"
             test "$certificate" = "0eb6f30787c2d6dc23136a28cfd7a08a7956e5fe0565ba142f6711be38ca3f0e"
-            "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
             grep -q "name='app.family.igguard'" "$RUNNER_TEMP/apk-badging.txt"
             grep -qF "versionName='$VER_NAME'" "$RUNNER_TEMP/apk-badging.txt"
             code="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" "$RUNNER_TEMP/apk-badging.txt" | head -1)"
@@ -780,10 +780,10 @@ jobs:
           out="$RUNNER_TEMP/release-apk/Convoy-with-model.apk"
           # The script checks the model's size and SHA-256 against RiskModel.kt, signs v2+v3 and verifies; stdin is not a terminal, so it never prompts.
           if ! python3 tools/package_with_model.py --apk "${apks[0]}" --model "$model" --out "$out" --keystore "$keystore" \
-              --ks-alias "$APK_KEY_ALIAS" --build-tools "$ANDROID_HOME/build-tools/34.0.0" < /dev/null; then
+              --ks-alias "$APK_KEY_ALIAS" --build-tools "$ANDROID_HOME/build-tools/36.0.0" < /dev/null; then
             fail "tools/package_with_model.py could not package the model (see the ERROR above). No release APK without the model is published."
           fi
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$out" > "$RUNNER_TEMP/model-apk-certificate.txt" || fail "apksigner could not verify the packaged APK."
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$out" > "$RUNNER_TEMP/model-apk-certificate.txt" || fail "apksigner could not verify the packaged APK."
           certificate="$(sed -nE 's/^(Signer #1|V3\.0 Signer:) certificate SHA-256 digest: //p' "$RUNNER_TEMP/model-apk-certificate.txt" | head -1)"
           # Same pinned digest as "Verify signed APK" (read from that step's test line by package_with_model.pinned_certificate).
           if [ "$pinned" = - ] || [ "$certificate" != "$pinned" ]; then

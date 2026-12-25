@@ -234,7 +234,7 @@ class Pipeline(Dirs):
     def test_steps_flags_and_sidecar(self):
         result, log = self.go()
         cmds = [c for c, _ in log]
-        self.assertIn(['za', '-p', '-f', '4'], [c[:4] for c in cmds])
+        self.assertIn(['za', '-P', '16', '-f', '4'], [c[:5] for c in cmds])
         sign = next(c for c in cmds if c[:2] == ['as', 'sign'])
         for flag, value in (('--v2-signing-enabled', 'true'), ('--v3-signing-enabled', 'true')):
             self.assertEqual(sign[sign.index(flag) + 1], value)

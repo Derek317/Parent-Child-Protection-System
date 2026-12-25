@@ -144,7 +144,7 @@ class ReleaseCarriesTheModel(unittest.TestCase):
             self.assertNotIn(forbidden, run)
         self.assertIn('mktemp "$RUNNER_TEMP/ig-guard-key.', run)
         self.assertIn('trap \'rm -f "$keystore"', run)
-        self.assertIn('--build-tools "$ANDROID_HOME/build-tools/34.0.0"', run)
+        self.assertIn('--build-tools "$ANDROID_HOME/build-tools/36.0.0"', run)
         self.assertIn('< /dev/null', run)
         self.assertNotIn('secrets.', yaml.safe_dump(JOBS['release']))
 
