@@ -25,11 +25,14 @@ data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacy
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 13), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 15), java.io.Closeable {
     companion object {
         private val openLock=Any()
         private const val DAY=86_400_000L
         private const val PENDING_TTL=3*DAY
+        /** What the child queues for the parent waits longer, so that a relay outage of days delays an alert instead of losing it.
+         *  The parent's own queue keeps PENDING_TTL: a child refuses a rotation or release older than RELAYED_COMMAND_LIFETIME_MS. */
+        private const val CHILD_PENDING_TTL=7*DAY
         @Volatile internal var contentLookups=0
         private const val SENT_LOG_CAP=200
         private const val SENT_LOG_DAYS=30
@@ -106,6 +109,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         riskSchema(db)
         sentLogSchema(db)
         riskTagsSchema(db)
+        addColumn(db,"outbox_lifetimes","queued","INTEGER")
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2)upgradeConversationSchema(db)
@@ -131,6 +135,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(oldVersion<11)addColumn(db,"seen","stored_at","INTEGER")
         if(oldVersion<12)sentLogSchema(db)
         if(oldVersion<13)riskTagsSchema(db)
+        if(oldVersion<15)addColumn(db,"outbox_lifetimes","queued","INTEGER")   // NULL: queued under the 3 days that applied then
         if(oldVersion<9) {
             // Before schema 9 a thread was keyed by account, label and kind and risk_unknown meant "counted, not stored".
             // From 9 a thread is keyed by its label alone and risk_unknown means "set aside as a group", so nothing carries over.
@@ -207,14 +212,14 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     }
     /** Child: distinct events still waiting for a parent receipt, without [excluded] (heartbeats), and the oldest one's enqueue time. */
     fun receiptWaiting(scope:String,excluded:Set<String>):Pair<Int,Long?> {
-        val rows=readableDatabase.rawQuery("SELECT o.event_id,MIN(l.expires) FROM outbox o JOIN outbox_lifetimes l ON l.scope=o.scope AND l.id=o.event_id WHERE o.scope=? AND o.role='child' AND o.receipt=1 GROUP BY o.event_id",arrayOf(scope)).use{c->
-            buildList{while(c.moveToNext())add(c.getString(0) to c.getLong(1)-PENDING_TTL)}
+        val rows=readableDatabase.rawQuery("SELECT o.event_id,MIN(COALESCE(l.queued,l.expires-$PENDING_TTL)) FROM outbox o JOIN outbox_lifetimes l ON l.scope=o.scope AND l.id=o.event_id WHERE o.scope=? AND o.role='child' AND o.receipt=1 GROUP BY o.event_id",arrayOf(scope)).use{c->
+            buildList{while(c.moveToNext())add(c.getString(0) to c.getLong(1))}
         }.filter{it.first !in excluded}
         return rows.size to rows.minOfOrNull{it.second}
     }
     /** When [id] was first queued here (its lifetime started then), or null. */
-    fun enqueuedAt(scope:String,id:String):Long? = readableDatabase.rawQuery("SELECT expires FROM outbox_lifetimes WHERE scope=? AND id=?",arrayOf(scope,id))
-        .use{if(it.moveToFirst())it.getLong(0)-PENDING_TTL else null}
+    fun enqueuedAt(scope:String,id:String):Long? = readableDatabase.rawQuery("SELECT COALESCE(queued,expires-$PENDING_TTL) FROM outbox_lifetimes WHERE scope=? AND id=?",arrayOf(scope,id))
+        .use{if(it.moveToFirst())it.getLong(0) else null}
     fun pruneExpired(scope:String,now:Long=System.currentTimeMillis(),pruneSeen:Boolean=false):Int {
         val db=writableDatabase;db.beginTransaction()
         try {
@@ -816,7 +821,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(kind in setOf("data","urgent") && hasSeen(scope,event) && find(scope,event)==null){db.setTransactionSuccessful();return}
         val now=System.currentTimeMillis()
         repairClock(scope,now)
-        db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires) VALUES(?,?,?)",arrayOf(scope,event,now+PENDING_TTL))
+        db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires,queued) VALUES(?,?,?,?)",arrayOf(scope,event,now+(if(role=="child")CHILD_PENDING_TTL else PENDING_TTL),now))
         val expired=db.rawQuery("SELECT 1 FROM outbox_lifetimes WHERE scope=? AND id=? AND (expires<=? OR blocked=1)",arrayOf(scope,event,now.toString())).use{it.moveToFirst()}
         if(expired){db.setTransactionSuccessful();return}
         val retry=db.rawQuery("SELECT retry_at,attempts FROM outbox WHERE scope=? AND role=? AND relay_kind=? AND relay_version=1 AND accepted=0 AND attempts>0 ORDER BY retry_at LIMIT 1",arrayOf(scope,role,kind)).use{if(it.moveToFirst())it.getLong(0) to it.getInt(1) else 0L to 0}
@@ -929,7 +934,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 while(c.moveToNext())add(ContentValues().apply{put("scope",new);put("id",c.getString(0));put("wire",rekey(c.getString(1)));put("attempts",0);put("retry_at",0);put("receipt",c.getInt(2));put("accepted",0);put("event_id",c.getString(3));put("priority",c.getInt(4));put("role",c.getString(5));put("relay_kind",c.getString(6));put("relay_version",c.getInt(7))})
             } }
             for(row in pending)db.insertWithOnConflict("outbox",null,row,SQLiteDatabase.CONFLICT_IGNORE)
-            db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires,blocked) SELECT ?,id,expires,blocked FROM outbox_lifetimes WHERE scope=?",arrayOf(new,old))
+            db.execSQL("INSERT OR IGNORE INTO outbox_lifetimes(scope,id,expires,blocked,queued) SELECT ?,id,expires,blocked,queued FROM outbox_lifetimes WHERE scope=?",arrayOf(new,old))
             db.execSQL("UPDATE outbox_lifetimes SET expires=MIN(expires,COALESCE((SELECT expires FROM outbox_lifetimes old WHERE old.scope=? AND old.id=outbox_lifetimes.id),expires)),blocked=MAX(blocked,COALESCE((SELECT blocked FROM outbox_lifetimes old WHERE old.scope=? AND old.id=outbox_lifetimes.id),blocked)) WHERE scope=?",arrayOf(old,old,new))
             // A family can return to an earlier scope: the newest choice counts, not what that scope had.
             db.execSQL("INSERT OR REPLACE INTO retention_settings(scope,days) SELECT ?,days FROM retention_settings WHERE scope=?",arrayOf(new,old))
@@ -1005,7 +1010,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             // Bound incomplete authenticated input; completed evidence is not subject to this cap.
             val incomplete=incompleteCount(scope)
             if(incomplete>=100 && !db.rawQuery("SELECT 1 FROM fragments WHERE scope=? AND id=?",arrayOf(scope,id)).use{it.moveToFirst()})return null
-            val expiry=db.rawQuery("SELECT MIN(expires) FROM fragments WHERE scope=? AND id=?",arrayOf(scope,id)).use{it.moveToFirst();if(it.isNull(0))System.currentTimeMillis()+PENDING_TTL else it.getLong(0)}
+            val expiry=db.rawQuery("SELECT MIN(expires) FROM fragments WHERE scope=? AND id=?",arrayOf(scope,id)).use{it.moveToFirst();if(it.isNull(0))System.currentTimeMillis()+CHILD_PENDING_TTL else it.getLong(0)}
             if(expiry<=System.currentTimeMillis()) {
                 db.execSQL("INSERT OR IGNORE INTO seen(scope,id) VALUES(?,?)",arrayOf(scope,id))
                 db.delete("fragments","scope=? AND id=?",arrayOf(scope,id));db.setTransactionSuccessful();return null
