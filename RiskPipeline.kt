@@ -489,6 +489,7 @@ internal object RiskLocal {
         val ended = if (captureHeld(ctx) || agreed && readsNothing(ctx)) "held" else if (agreed) "off" else null
         if (ended != null) prefs(ctx).edit().putString(ENDED_BY_PAIRING, ended).commit()
         wipeData(ctx)
+        if (GuardEngine.isChildMode(ctx)) GuardEngine.skipMissedNotifications(ctx)   // nothing that arrived before goes to another family
         // The family ended: its queued reports could never be delivered. The chat text is already gone, so a failure here leaves nothing private behind.
         retrying("report") { RiskReporter.purgeQueued(ctx, GuardEngine.getChannelTopic(ctx)) }
         retrying("sent log") { FamilyEvidence(ctx).use { it.clearSentLog(GuardEngine.getChannelTopic(ctx)) } }

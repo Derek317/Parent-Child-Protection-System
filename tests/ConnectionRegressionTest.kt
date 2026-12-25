@@ -33,7 +33,8 @@ class ConnectionRegressionTest {
     @Before fun reset(){
         ctx.deleteDatabase("family_evidence.db");prefs.edit().clear().commit()
         GuardEngine.setFamilyToken(ctx,UUID.randomUUID().toString());GuardEngine.setRole(ctx,"child")
-        prefs.edit().putLong("next_heartbeat_at_ms",System.currentTimeMillis()+3_600_000L).commit()
+        // The invented messages are older than this moment's pairing, where reading would start.
+        prefs.edit().putLong("next_heartbeat_at_ms",System.currentTimeMillis()+3_600_000L).remove("notif_read_from_ms").commit()
         original=ProxySelector.getDefault()
         ProxySelector.setDefault(object:ProxySelector(){
             override fun select(u:URI)=if(u.host=="ntfy.sh")listOf(Proxy(Proxy.Type.HTTP,InetSocketAddress("127.0.0.1",9)))else original?.select(u)?:listOf(Proxy.NO_PROXY)
@@ -87,13 +88,15 @@ class ConnectionRegressionTest {
     @Test fun messagesOlderThanTheListenerConnectionAreNotJudgedAgainButTheNewestIs(){
         val c=Robolectric.buildService(IgNotificationListener::class.java).create()
         try {
-            c.get().onListenerConnected()
             val now=System.currentTimeMillis()
+            // First access half an hour ago, seen working until now, then a new connection.
+            GuardEngine.wallClock={now-1_800_000L};c.get().onListenerConnected();GuardEngine.wallClock={System.currentTimeMillis()}
+            c.get().onListenerDisconnected();c.get().onListenerConnected()
             c.get().onNotificationPosted(posted(sender="stale",messages=listOf("send me a pic","hi"),times=listOf(now-3_600_000L,now)))
             assertFalse("a message from before the connection was handled earlier",queued().any{it.optString("sender")=="stale" && it.optString("reason")=="sexual_or_grooming_content"})
             c.get().onNotificationPosted(posted(sender="fresh",messages=listOf("send me a pic","hi"),times=listOf(now-60_000L,now)))
             assertTrue(queued().any{it.optString("sender")=="fresh" && it.optString("reason")=="sexual_or_grooming_content"})
-        }finally{c.destroy()}
+        }finally{GuardEngine.wallClock={System.currentTimeMillis()};c.destroy()}
     }
     @Test fun oldUnverifiedAutoDetectedIdentityDoesNotKeepSuppressingPeerAfterUpgrade(){
         prefs.edit().putString("child_self_handle","outsider").commit()

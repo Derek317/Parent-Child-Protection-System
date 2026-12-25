@@ -590,6 +590,17 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     /** Child: content-free marker so a re-read message is neither stored nor alerted twice. True when [id] is new. */
     fun captured(scope:String,id:String,now:Long=System.currentTimeMillis()):Boolean = readableDatabase.rawQuery("SELECT 1 FROM capture_seen WHERE scope=? AND id=?",arrayOf(scope,id)).use{it.moveToFirst()}
         .also{if(it)writableDatabase.execSQL("UPDATE capture_seen SET stored_at=? WHERE scope=? AND id=? AND (stored_at IS NULL OR stored_at<?)",arrayOf(now,scope,id,now-DAY))}
+    /** Child, alerts only: true when the message [sig] was reported within [repeatMs]. Kept as a blind index with the time of the report. */
+    fun reported(scope:String,sig:String,now:Long,repeatMs:Long):Boolean {
+        val id=reportedId(sig)
+        if(repeatMs==Long.MAX_VALUE)return captured(scope,id,now)
+        val at=readableDatabase.rawQuery("SELECT stored_at FROM capture_seen WHERE scope=? AND id=?",arrayOf(scope,id)).use{if(it.moveToFirst())it.getLong(0) else return false}
+        return now-at in 0 until repeatMs
+    }
+    fun markReported(scope:String,sig:String,now:Long) {
+        writableDatabase.insertWithOnConflict("capture_seen",null,ContentValues().apply{put("scope",scope);put("id",reportedId(sig));put("stored_at",now)},SQLiteDatabase.CONFLICT_REPLACE)
+    }
+    private fun reportedId(sig:String):String { writableDatabase;return "reported:"+LocalVault.blindIndex(app,"reported",sig) }   // opening the database creates the key
     fun markCaptured(scope:String,id:String,now:Long=System.currentTimeMillis()):Boolean = !captured(scope,id,now) &&
         writableDatabase.insertWithOnConflict("capture_seen",null,ContentValues().apply{put("scope",scope);put("id",id);put("stored_at",now)},SQLiteDatabase.CONFLICT_IGNORE)!=-1L
     /**

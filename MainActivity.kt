@@ -275,6 +275,7 @@ object GuardEngine {
     fun resumeCollection(ctx: Context) = synchronized(pollLock) {
         check(isChildMode(ctx))
         discardPendingKeepingScores(ctx)
+        skipMissedNotifications(ctx)
         check(prefs(ctx).edit().putBoolean("collection_withdrawn", false).remove("capture_local_ack_id").commit())
         relayGeneration++; CloudRelay.disconnect(); refreshMonitoringDisclosure(ctx)
     }
@@ -355,20 +356,31 @@ object GuardEngine {
             "(裸照|露點|色情|做愛|扑嘢|約炮|援交|包養|兼職女友|自慰|手淫|私密照|閃卡|J圖|咸相|鹹相|裸聊|電愛|唔好同(屋企人|阿媽|阿爸|父母)講|拍片比我睇|除衫)"
     )
 
+    // Not in SEXUAL_PATTERN: a two-way record may quote only phrases that every paired version knows.
+    private val MORE_KEYWORDS = keywordRegex("\\bsend ((me )?(a )?pics|me (a |some )?(photos?|pictures?))\\b(?! of (the |your |ur )?(homework|worksheet|notes|answers|project))")
+    /** The keyword list on the text as written and as [forMatching] reads it. */
+    fun keywordMatch(text: String): Boolean = SEXUAL_PATTERN.containsMatchIn(text) || forMatching(text).let { SEXUAL_PATTERN.containsMatchIn(it) || MORE_KEYWORDS.containsMatchIn(it) }
+
+    // Whole labels only: a message that merely starts like one is a message.
     private val IGNORED_NOTIFICATIONS = Regex(
-        "^(Instagram|Checking for new messages|正在檢查新訊息|Uploading|傳送中|\\d+ new messages|\\d+ 則新訊息).*$",
+        "^(Instagram|(Checking for new messages|正在檢查新訊息|傳送中)[\\s.…]*|Uploading( (your )?(photo|video|story|reel|post|message)s?)?[\\s.…\\d%]*|" +
+            "\\d+ new messages?( from \\d+ (chats?|conversations?|people))?|\\d+ 則新訊息)$",
         RegexOption.IGNORE_CASE
     )
 
+    // What Instagram writes after Seen, Active, Sent or Delivered: a time, or (group chats) by whom.
+    private const val STATUS_TIME = "(\\s+(just now|now|today|recently|yesterday|((today|yesterday|on|at|mon|tue|wed|thu|fri|sat|sun)[a-z]*\\s+)*\\d{1,2}:\\d{2}(\\s?[ap]m)?|(mon|tues|wednes|thurs|fri|satur|sun)day|" +
+        "(an?|\\d+)\\s?(s|sec|m|min|h|hr|d|w|second|minute|hour|day|week)s?( ago)?|by [^\\s,]{1,30}(, [^\\s,]{1,30})*( (and|\\+) \\d+ others?)?|" +
+        "剛剛|剛才|今天|今日|昨天|昨日|[上下]午\\s?\\d{1,2}:\\d{2}|\\d+\\s?(秒|分鐘|小時|天|日|週|周)([之以]?前)?))?"
     // Filters out Instagram DM / Story / Comment chrome labels, timestamps, and status indicators
     val NON_MESSAGE_UI_PATTERN = Regex(
         "^(" +
             "message\\.{0,3}|發送訊息\\.{0,3}|傳送訊息\\.{0,3}|send message|傳送訊息|發送訊息|write a message\\.{0,3}|" +
             "add a comment\\.{0,3}|新增留言\\.{0,3}|reply\\.{0,3}|回覆\\.{0,3}|" +
-            "comments|留言|replies|查看回覆|view all .* comments|查看全部.*則留言|" +
-            "recently seen(\\s+.*)?|seen(\\s+.*)?|active(\\s+.*)?|online|typing\\.{0,3}|" +
-            "已讀(\\s+.*)?|最近上線(\\s+.*)?|目前在線上|幾分鐘前上線|小時前上線|輸入中\\.{0,3}|" +
-            "sent(\\s+.*)?|delivered(\\s+.*)?|已傳送|已送達|" +
+            "comments|留言|replies|查看回覆|view all [\\d,.]+k? comments|查看全部\\s?[\\d,.]+\\s?則留言|" +
+            "(recently seen|seen|active)$STATUS_TIME|online|typing\\.{0,3}|" +
+            "(已讀|最近上線)$STATUS_TIME|目前在線上|幾分鐘前上線|小時前上線|輸入中\\.{0,3}|" +
+            "(sent|delivered)$STATUS_TIME|已傳送|已送達|" +
             "tap and hold to react|長按即可傳送心情|double tap to like|連按兩下即可讚好|" +
             "accept|delete|block|report|接受|刪除|封鎖|檢舉|" +
             "follow|following|追蹤|追蹤中|requested|已要求|" +
@@ -498,6 +510,7 @@ object GuardEngine {
     fun reportNoticePause(ctx: Context, answered: Boolean = false) = synchronized(pollLock) {
         if (!isChildMode(ctx) || !collectionAllowed(ctx)) return@synchronized
         val paused = capturePausedByNotice(ctx)
+        if (paused) skipMissedNotifications(ctx)
         if (!paused && prefs(ctx).contains(NOTICE_PAUSE_SINCE)) prefs(ctx).edit().remove(NOTICE_PAUSE_SINCE).apply()
         if (paused == prefs(ctx).getBoolean(NOTICE_PAUSE_REPORTED, false)) return@synchronized
         if (paused && !answered) {
@@ -1215,6 +1228,7 @@ object GuardEngine {
         synchronized(pollLock) {
             val previous = getRole(ctx)
             if (previous != role) {relayGeneration++;CloudRelay.disconnect()}
+            if (role == "child" && previous != "child") skipMissedNotifications(ctx)
             prefs(ctx).edit().putString("role", role).apply()
             // Leaving the child role (including a remote reset) ends scores-only mode and deletes the scoring store.
             if (previous == "child" && role != "child") { RiskLocal.resetFamily(ctx); forgetChildKey(ctx); prefs(ctx).edit().remove(CHILD_QR_PAIRED).remove(DeliveryHealth.EXPIRED_AT_MS).remove(DeliveryHealth.HEARTBEAT_IDS).apply() }
@@ -1683,6 +1697,7 @@ object GuardEngine {
     fun confirmFullCapture(ctx:Context,textWording:Boolean):Boolean = synchronized(pollLock) {
         if(!isChildMode(ctx) || !hasSecureParentCommands(ctx) || pendingCapturePolicy(ctx).isEmpty())return@synchronized false
         if(!textWording && !RiskLocal.contentFree(ctx))return@synchronized false
+        skipMissedNotifications(ctx)   // the wider scope starts with what arrives from now on
         if(!prefs(ctx).edit().putString("capture_local_ack_id",pendingCapturePolicy(ctx)).putBoolean(CAPTURE_ACK_TEXT,textWording).commit())return@synchronized false
         val token=getOrCreateFamilyToken(ctx)
         postEncryptedToChannel(ctx,getChannelTopicForToken(token),token,JSONObject().put("type","capture_ack")
@@ -1700,7 +1715,7 @@ object GuardEngine {
                 require(observations.size<=128){"Capture batch exceeds 128 observations"}
                 val rows=observations;val now=System.currentTimeMillis()
                 // Scores-only mode: text is stored on this phone, never queued; keyword alerts go out without text.
-                val riskMode=RiskLocal.captureMode(ctx);val contentFreeAlerts=mutableListOf<JSONObject>()
+                val riskMode=RiskLocal.captureMode(ctx);val contentFreeAlerts=mutableListOf<JSONObject>();val keywordAlerts=mutableListOf<JSONObject>()
                 if(riskMode==RiskCapture.UPLOAD)return emptyList()
                 val hashes=rows.map { c->AlertFrames.digest(JSONArray().put(c.direction).put(c.author).put(c.text).put(c.messageTime).toString().toByteArray(Charsets.UTF_8)) }
                 FamilyEvidence(ctx).use { db ->
@@ -1732,8 +1747,13 @@ object GuardEngine {
                             }
                             if(c.sourceKey.isNotEmpty())r.put("event_id","capture:"+AlertFrames.digest(JSONArray().put(r.getString("conversation_key")).put(c.source).put(c.sourceKey).toString().toByteArray(Charsets.UTF_8)))
                             if(!captureObservationAllowed(ctx,c,contact.isNotBlank() && isTrustedSender(ctx,contact,c.text),contact.isNotBlank() && isFlaggedOffender(ctx,contact)))continue
+                            // A keyword that a record cannot quote to every paired version: the record stays as it is and an alert goes with it.
+                            val keywordOnly=r.getString("reason")!="sexual_or_grooming_content" && keywordMatch(c.text)
                             if(riskMode!=RiskCapture.NORMAL){
-                                if(RiskLocal.captureContentFree(ctx,db,scope,r,riskMode==RiskCapture.ACTIVE,now)){accepted.add(r);if(ConversationCapture.actionable(r))contentFreeAlerts.add(r)}
+                                if(RiskLocal.captureContentFree(ctx,db,scope,r,riskMode==RiskCapture.ACTIVE,now)){
+                                    if(keywordOnly)r.put("reason","sexual_or_grooming_content")
+                                    accepted.add(r);if(ConversationCapture.actionable(r))contentFreeAlerts.add(r)
+                                }
                                 continue
                             }
                             if(db.captured(scope,r.getString("event_id")))continue
@@ -1741,7 +1761,7 @@ object GuardEngine {
                             r.put("time",SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).format(Date(stamp)))
                             val outer=signedForParent(ctx,r.toString(),r.getString("event_id"),true,childKey) ?: r.put("receipt_requested",true)
                             val frames=AlertFrames.split(outer).mapIndexed { n,f -> "${r.getString("event_id")}:$n" to encryptPayload(token,f.toString()) }
-                            if(db.enqueueCaptured(scope,r.getString("event_id"),frames,true,ConversationCapture.priority(r)))accepted.add(r)
+                            if(db.enqueueCaptured(scope,r.getString("event_id"),frames,true,ConversationCapture.priority(r))){accepted.add(r);if(keywordOnly)keywordAlerts.add(r)}
                         }
                         if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start else 0)
                         sql.setTransactionSuccessful()
@@ -1750,6 +1770,9 @@ object GuardEngine {
                 // Alerts without text tell the teen where they are queued.
                 tellTeen=riskMode==RiskCapture.NORMAL && accepted.any{it.optString("reason")=="sexual_or_grooming_content"}
                 RiskLocal.sendContentFreeAlerts(ctx,contentFreeAlerts,expectedSession)
+                // An alert has no direction, so the child's own words are not repeated in it.
+                for(r in keywordAlerts)sendAlertFromChild(ctx,"sexual_or_grooming_content",r.getString("conversation_label"),if(r.getString("direction")=="outgoing")"" else r.getString("text"),
+                    bypassDedupe=true,fromNotification=r.optString("capture_source")=="notification",expectedSession=expectedSession)
             }
         } catch(e:Exception) {
             accepted.clear();cpLastHttpStatus=L("未能保留對話 · ${e.javaClass.simpleName} · 請保持畫面並重試", "Could not keep the conversation · ${e.javaClass.simpleName} · keep the screen open and try again")
@@ -1848,6 +1871,52 @@ object GuardEngine {
         prefs(ctx).edit().putString("flagged_offenders_csv", remainingOffenders.joinToString(",")).apply()
     }
 
+    /**
+     * Child, alerts only: runs [send] unless the message [sig] was reported within [repeatMs], also before a restart.
+     * True when it is reported now or was; false when it could not be queued, so the next look tries again.
+     */
+    fun reportOnce(ctx: Context, sig: String, repeatMs: Long, send: () -> Boolean): Boolean = try {
+        val scope = getChannelTopic(ctx); val now = wallClock()
+        FamilyEvidence(ctx).use { it.reported(scope, sig, now, repeatMs) } ||
+            send().also { if (it) FamilyEvidence(ctx).use { db -> db.markReported(scope, sig, now) } }
+    } catch (_: Exception) { false }
+
+    // Child: reading of notifications starts here (set at every moment at which it was not allowed); the time of the newest message that came
+    // while it was not allowed, by Instagram's own clock; and when notification access was last known to work.
+    private const val NOTIF_READ_FROM = "notif_read_from_ms"
+    private const val NOTIF_SKIP_UP_TO = "notif_skip_up_to_ms"
+    private const val NOTIF_CONNECTED_AT = "notif_connected_at_ms"
+    /** Whether anything in a notification may be read now. While it may not, each notification moves the starting point ([skipMissedNotifications]). */
+    fun notificationReadingAllowed(ctx: Context): Boolean = captureServicesAvailable && collectionAllowed(ctx) && monitoringNoticeAllowed(ctx) && !RiskLocal.uploadOnly(ctx)
+    /**
+     * Child: nothing that arrived up to now is ever read from a notification afterwards. Call it at the end of any time in which nothing may
+     * be read. [messageTimeMs] is the time of the newest message in a notification that came during it (its text is not read).
+     */
+    fun skipMissedNotifications(ctx: Context, messageTimeMs: Long = 0L) {
+        val p = prefs(ctx)
+        p.edit().putLong(NOTIF_READ_FROM, wallClock()).putLong(NOTIF_SKIP_UP_TO, maxOf(p.getLong(NOTIF_SKIP_UP_TO, 0L), messageTimeMs)).apply()
+    }
+    /**
+     * The newest message of a notification counts by when it was posted: message times come from another clock, and a phone whose
+     * date runs ahead must not lose what arrives now.
+     */
+    fun mayReadMessage(ctx: Context, messageTimeMs: Long, newest: Boolean, postTimeMs: Long): Boolean {
+        val p = prefs(ctx); val from = p.getLong(NOTIF_READ_FROM, 0L)
+        if (from > wallClock()) { p.edit().putLong(NOTIF_READ_FROM, wallClock()).apply(); return newest }   // the date was corrected back
+        if (messageTimeMs in 1..p.getLong(NOTIF_SKIP_UP_TO, 0L)) return false
+        return (if (newest || messageTimeMs <= 0L) postTimeMs else messageTimeMs) >= from
+    }
+    /** Child: the time from which messages in notifications may not have been handled yet; the first connection starts now. */
+    internal fun notificationCatchUpFrom(ctx: Context): Long {
+        if (!prefs(ctx).contains(NOTIF_READ_FROM)) skipMissedNotifications(ctx)
+        return prefs(ctx).getLong(NOTIF_CONNECTED_AT, wallClock())
+    }
+    /** At most once a minute: this writes sealed settings. */
+    internal fun noteNotificationAccess(ctx: Context) {
+        val now = wallClock()
+        if (now - prefs(ctx).getLong(NOTIF_CONNECTED_AT, 0L) !in 0 until 60_000L) prefs(ctx).edit().putLong(NOTIF_CONNECTED_AT, now).apply()
+    }
+
     @Synchronized
     fun isNewNotificationMessageTimestamp(sig: String): Boolean {
         if (seenNotifMsgTimestamps.contains(sig)) return false
@@ -1858,6 +1927,10 @@ object GuardEngine {
         seenNotifMsgTimestamps.add(sig)
         return true
     }
+
+    /** The message could not be queued: the next look tries again. */
+    @Synchronized
+    fun forgetNotificationMessage(sig: String) { seenNotifMsgTimestamps.remove(sig) }
 
     @Synchronized
     fun shouldSendAlert(key: String, windowMs: Long, bypassDedupe: Boolean = false): Boolean {
@@ -1888,11 +1961,8 @@ object GuardEngine {
     fun evaluateMessage(ctx: Context, senderTitle: String, msgBody: String): String? {
         val text = msgBody.trim()
         if (text.isEmpty()) return null
-        if (IGNORED_NOTIFICATIONS.matches(text)) return null
-        if (isNonMessageUiString(text)) return null
-        if (isChildSelfHandle(ctx, senderTitle)) return null
-
-        if (SEXUAL_PATTERN.containsMatchIn(text)) {
+        // Before every filter: neither a status-like beginning nor a shown name takes a keyword message out.
+        if (keywordMatch(text)) {
             return "sexual_or_grooming_content"
         }
 
@@ -1900,12 +1970,17 @@ object GuardEngine {
             return "sexual_or_grooming_content"
         }
 
+        if (IGNORED_NOTIFICATIONS.matches(text)) return null
+        if (isNonMessageUiString(text)) return null
+        if (isChildSelfHandle(ctx, senderTitle)) return null
+
         if (!isTrustedSender(ctx, senderTitle, text)) {
             return "stranger_message"
         }
         return null
     }
 
+    /** True when the alert is in the queue, or the same one was sent moments ago. */
     fun sendAlertFromChild(
         ctx: Context,
         reason: String,
@@ -1920,12 +1995,12 @@ object GuardEngine {
         /** A notice someone waits for: it does not take over the retry time of older records. */
         dueNow: Boolean = false,
         onComplete: ((Boolean, String) -> Unit)? = null
-    ) {
+    ): Boolean {
         if (!transferAllowed(ctx) || stopping.let { it != null && it.only != eventId }) {
-            completeAlertCallback(onComplete, false, L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off")); return
+            completeAlertCallback(onComplete, false, L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off")); return false
         }
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
-            completeAlertCallback(onComplete,false,L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped"));return
+            completeAlertCallback(onComplete,false,L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped"));return false
         }
         val token=expectedSession?.second ?: getOrCreateFamilyToken(ctx)
         val topic=getChannelTopicForToken(token)
@@ -1940,7 +2015,7 @@ object GuardEngine {
         if (!shouldSendAlert(dedupeKey, windowMs = windowMs, bypassDedupe = bypass)) {
             addCheckpointLog(ctx, "CP2-DEDUPE", L("略過重複警報", "Skipped a duplicate alert"))
             onComplete?.invoke(false, "Duplicate suppressed")
-            return
+            return true
         }
 
         addCheckpointLog(ctx, "CP2-MATCH", L("[$reason] 已擷取警報；診斷記錄不含訊息內容", "[$reason] Alert captured; the diagnostic record has no message content"))
@@ -1962,7 +2037,9 @@ object GuardEngine {
         }.toString()
 
         postEncryptedToChannel(ctx, topic, token, plain, onComplete,expectedSession,dueNow)
-        if (!bypass && !runCatching { FamilyEvidence(ctx).use { it.hasQueuedEvent(topic, eventId) } }.getOrDefault(false)) recentAlerts.remove(dedupeKey)
+        val queued = runCatching { FamilyEvidence(ctx).use { it.hasQueuedEvent(topic, eventId) } }.getOrDefault(false)
+        if (!bypass && !queued) recentAlerts.remove(dedupeKey)
+        return queued
     }
 
     fun syncTrustedFromParent(ctx: Context) {
@@ -2736,15 +2813,16 @@ object GuardEngine {
 
 // 1. CHILD ONLY: Intercepts Instagram DM notifications, auto-detects Child IG ID, ignores Child's own outgoing replies, and forwards stranger/grooming alerts to Parent
 class IgNotificationListener : NotificationListenerService() {
-    private companion object { const val STALE_MESSAGE_MS = 5 * 60_000L }
+    private companion object { const val STALE_MESSAGE_MS = 5 * 60_000L }   // how far the last known connection may lie before the real one ended
 
     private val heartbeatHandler = Handler(Looper.getMainLooper())
-    private var connectedAtMs = 0L
+    private var catchUpFromMs = 0L
     private val periodicCheckRunnable = object : Runnable {
         override fun run() {
             if (GuardEngine.isChildMode(this@IgNotificationListener)) {
                 GuardEngine.checkPasswordLockoutRemainingSec(this@IgNotificationListener)
                 GuardEngine.reportNoticePause(this@IgNotificationListener)
+                GuardEngine.noteNotificationAccess(this@IgNotificationListener)
                 GuardEngine.checkAndSendChildHeartbeatIfDue(this@IgNotificationListener)
                 GuardEngine.retryPendingAlerts(applicationContext)
                 thread { GuardEngine.pollChannelOnce(applicationContext, since = "all") }
@@ -2760,13 +2838,16 @@ class IgNotificationListener : NotificationListenerService() {
             requestUnbind()
             return
         }
-        connectedAtMs = GuardEngine.wallClock()
+        catchUpFromMs = GuardEngine.notificationCatchUpFrom(this) - STALE_MESSAGE_MS
+        GuardEngine.noteNotificationAccess(this)
         GuardEngine.cpNotifConnected = true
         GuardEngine.retryPendingAlerts(applicationContext,force=true)
         GuardEngine.refreshMonitoringDisclosure(this)
         GuardEngine.addCheckpointLog(this, "CP1-NOTIF", L("Instagram 通知讀取已連接", "Instagram notification access connected"))
         heartbeatHandler.removeCallbacks(periodicCheckRunnable)
         heartbeatHandler.postDelayed(periodicCheckRunnable, 15_000L)
+        // What Instagram posted while the access was interrupted is still showing.
+        try { activeNotifications.orEmpty().sortedBy { it.postTime }.forEach { read(it, reread = true) } } catch (_: Exception) { }
     }
 
     override fun onListenerDisconnected() {
@@ -2788,17 +2869,22 @@ class IgNotificationListener : NotificationListenerService() {
         super.onDestroy()
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+    override fun onNotificationPosted(sbn: StatusBarNotification?) = read(sbn, reread = false)
+
+    /** [reread]: the notification was showing already when the access came back, so its messages may have been handled before. */
+    private fun read(sbn: StatusBarNotification?, reread: Boolean) {
         if (!GuardEngine.isChildMode(this)) return
         if (sbn?.packageName != GuardEngine.INSTAGRAM_PKG) return
-        if(!GuardEngine.captureServicesAvailable || !GuardEngine.collectionAllowed(this))return
+        if(!GuardEngine.captureServicesAvailable)return
         val observationSession=GuardEngine.captureRelaySession(this)
-        GuardEngine.checkAndSendChildHeartbeatIfDue(this)
-        if(!GuardEngine.monitoringNoticeAllowed(this))return
-        if(RiskLocal.uploadOnly(this))return   // manual upload: nothing in a notification is read
-
+        if(!reread && GuardEngine.collectionAllowed(this))GuardEngine.checkAndSendChildHeartbeatIfDue(this)
         val notif = sbn.notification ?: return
         val extras = notif.extras ?: return
+        if(!GuardEngine.notificationReadingAllowed(this)) {   // includes manual upload: only the times are looked at, so that nothing is read later
+            GuardEngine.skipMissedNotifications(this,getParcelableArrayCompat(extras,Notification.EXTRA_MESSAGES)?.maxOfOrNull{(it as? Bundle)?.getLong("time") ?: 0L} ?: 0L)
+            return
+        }
+        GuardEngine.noteNotificationAccess(this)
 
         GuardEngine.cpNotifConnected = true
         GuardEngine.cpLastNotifTime = GuardEngine.nowTimeStr()
@@ -2829,7 +2915,11 @@ class IgNotificationListener : NotificationListenerService() {
 
         val bundles = getParcelableArrayCompat(extras, Notification.EXTRA_MESSAGES)?.map { it as? Bundle }.orEmpty()
         for ((index, bundle) in bundles.ifEmpty { listOf(null) }.withIndex()) {
-            if (index < bundles.lastIndex && bundle != null && bundle.containsKey("time") && bundle.getLong("time") < connectedAtMs - STALE_MESSAGE_MS) continue
+            val newest = index >= bundles.lastIndex
+            val messageTime = bundle?.getLong("time") ?: 0L
+            if (!GuardEngine.mayReadMessage(this, messageTime, newest, sbn.postTime)) continue
+            // Handled before the access was interrupted.
+            if ((!newest || reread) && (if (messageTime > 0L) messageTime else sbn.postTime) < catchUpFromMs) continue
             var resolvedSender = ""
             var resolvedMessage = ""
             var resolvedTime = sbn.postTime
@@ -2844,9 +2934,6 @@ class IgNotificationListener : NotificationListenerService() {
                 }
 
                 if (bundleSender.isNotEmpty()) {
-                    if (selfDisplayName.isNotEmpty() && bundleSender.equals(selfDisplayName, ignoreCase = true)) {
-                        continue
-                    }
                     resolvedSender = bundleSender
                 } else if (selfDisplayName.isNotEmpty()) {
                     continue
@@ -2858,33 +2945,37 @@ class IgNotificationListener : NotificationListenerService() {
             }
 
             if (resolvedSender.isEmpty()) {
-                val candidateHeader = cleanTitle.ifEmpty { convHeader }
-                if (selfDisplayName.isNotEmpty() && candidateHeader.equals(selfDisplayName, ignoreCase = true)) continue
-                resolvedSender = candidateHeader
+                resolvedSender = cleanTitle.ifEmpty { convHeader }
             }
 
             if (resolvedMessage.isEmpty() || resolvedSender.isEmpty()) continue
+            // Shown with the child's own name: the child's reply, or someone who uses that name. Only a keyword is reported, without the text.
+            val ownName = selfDisplayName.isNotEmpty() && resolvedSender.equals(selfDisplayName, ignoreCase = true) || GuardEngine.isChildSelfHandle(this, resolvedSender)
+            if (ownName && !GuardEngine.keywordMatch(resolvedMessage)) continue
 
+            if(GuardEngine.captureRelaySession(this)!=observationSession)return
             val tsSig = "$resolvedSender|$resolvedTime|$resolvedMessage"
             if (!GuardEngine.isNewNotificationMessageTimestamp(tsSig)) {
                 continue
             }
 
-            if(GuardEngine.captureRelaySession(this)!=observationSession)return
             val reason = GuardEngine.evaluateMessage(this, resolvedSender, resolvedMessage)
             if (reason == null) {
                 GuardEngine.addCheckpointLog(this, "CP2-TRUSTED", L("已略過信任對象、自己或狀態訊息", "Skipped a trusted contact, yourself or a status message"))
                 continue
             }
 
-            GuardEngine.sendAlertFromChild(
-                this,
-                reason = reason,
-                sender = resolvedSender,
-                text = resolvedMessage,
-                fromNotification = true,
-                expectedSession = observationSession
-            )
+            val done = GuardEngine.reportOnce(this, tsSig, Long.MAX_VALUE) {
+                GuardEngine.sendAlertFromChild(
+                    this,
+                    reason = reason,
+                    sender = resolvedSender,
+                    text = if (ownName) "" else resolvedMessage,
+                    fromNotification = true,
+                    expectedSession = observationSession
+                )
+            }
+            if (!done) GuardEngine.forgetNotificationMessage(tsSig)
         }
     }
 
@@ -2914,13 +3005,24 @@ class IgNotificationListener : NotificationListenerService() {
                 peers.singleOrNull() ?: if(peers.isEmpty())title.takeIf{it.isNotBlank() && !it.equals("Instagram",true) && !own(it) &&
                     it.split(':','：').none{part->own(part.trim())}}.orEmpty() else ""
         }
+        // Where no record can be made (the chat cannot be named, or a sender is shown with the child's own name), a keyword is still reported,
+        // under the shown name. With the child's own name it may be the child's reply, so without the text.
+        for((index,parcel) in bundles.orEmpty().withIndex()) {
+            val b=parcel as? Bundle ?: continue
+            val author=authorOf(b);val text=b.getCharSequence("text")?.toString().orEmpty();val stamp=b.getLong("time",0)
+            if(author.isEmpty() || !(conversation.isBlank() || own(author) && !GuardEngine.outgoingCaptureAllowed(this)) || !GuardEngine.keywordMatch(text) ||
+                !GuardEngine.mayReadMessage(this,stamp,index==bundles!!.lastIndex,sbn.postTime))continue
+            GuardEngine.reportOnce(this,"$author|${if(stamp>0)stamp else sbn.postTime}|$text",Long.MAX_VALUE) {
+                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",author,if(own(author))"" else text,fromNotification=true,expectedSession=observationSession)
+            }
+        }
         if(conversation.isBlank())return
         val observed=mutableListOf<CapturedText>()
         val occurrences=mutableMapOf<String,Int>()
-        for(bundle in bundles.orEmpty()) {
+        for((index,bundle) in bundles.orEmpty().withIndex()) {
             val b=bundle as? Bundle ?: continue
             val text=b.getCharSequence("text")?.toString().orEmpty()
-            if(text.isBlank())continue
+            if(text.isBlank() || !GuardEngine.mayReadMessage(this,b.getLong("time",0),index==bundles!!.lastIndex,sbn.postTime))continue
             val author=authorOf(b)
             val outgoing=author.isEmpty() || own(author)
             val direction=if(outgoing)"outgoing" else "incoming"
@@ -2930,7 +3032,7 @@ class IgNotificationListener : NotificationListenerService() {
             observed.add(CapturedText(conversation,text,direction,if(outgoing)account.ifEmpty{self.ifEmpty{"子女"}} else author,
                 account,"notification",stamp,"$identity:$occurrence",stamp<=0,conversationKind))
         }
-        if(bundles.isNullOrEmpty()) {
+        if(bundles.isNullOrEmpty() && GuardEngine.mayReadMessage(this,0L,true,sbn.postTime)) {
             val text=(extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
             val direction=if(title.isNotBlank() && !title.equals("Instagram",true) && !own(title))"incoming" else "unknown"
             if(text.isNotBlank() && !GuardEngine.NON_MESSAGE_UI_PATTERN.matches(text.trim()) && !GuardEngine.isNotificationSummary(text))observed.add(CapturedText(conversation,text,direction,if(direction=="incoming")title else "",account,
@@ -2958,9 +3060,14 @@ class IgAccessibilityService : AccessibilityService() {
 
     private var lastScanMs = 0L
     private var lastRemoteSyncMs = 0L
-    private var lastCapturedBottomMsg = ""
-    private var lastKeywordSig = ""
-    private var lastKeywordAt = 0L
+    /** Alerts only: what this service reported or looked up, by monotonic time, so an open chat is not looked up again on every scan. */
+    private val lookedUp = object : LinkedHashMap<String, Long>() { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 200 }
+    /** One alert for the message [parts] stand for, at most once in [repeatMs], whichever chats are opened in between. */
+    private fun alertOnce(reason: String, sender: String, text: String, repeatMs: Long, session: Triple<String, String, Int>, vararg parts: Any) {
+        val sig = JSONArray(listOf(sender.lowercase(Locale.ROOT), text) + parts).toString(); val now = GuardEngine.monotonicClock()
+        if (lookedUp[sig]?.let { now - it in 0 until repeatMs } == true) return
+        if (GuardEngine.reportOnce(this, sig, repeatMs) { GuardEngine.sendAlertFromChild(this, reason = reason, sender = sender, text = text, expectedSession = session) }) lookedUp[sig] = now
+    }
     private var pendingScan:Runnable? = null
 
     private val debounceHandler = Handler(Looper.getMainLooper())
@@ -3075,7 +3182,9 @@ class IgAccessibilityService : AccessibilityService() {
             return
         }
 
-        val header=ConversationCapture.threadHeader(items.map{it.visible()}.filterNot{GuardEngine.isChildSelfHandle(this,it.text)},screenHeight)
+        val shown=items.map{it.visible()}
+        // The child's own handle is skipped first; a chat that shows nothing else is with someone who uses that name.
+        val header=ConversationCapture.threadHeader(shown.filterNot{GuardEngine.isChildSelfHandle(this,it.text)},screenHeight) ?: ConversationCapture.threadHeader(shown,screenHeight)
         val topHeaderSender=header?.text?.trim()?.removePrefix("@").orEmpty()
 
         // Check if bottom navigation bar (Home/Search/Reels/Profile tabs) is visible -> If visible, user is on Feed/Reels/Explore/Profile, NOT inside a DM chat!
@@ -3147,40 +3256,18 @@ class IgAccessibilityService : AccessibilityService() {
 
         if (incomingLeftBubbles.isEmpty()) return
 
-        // Check for sexual/grooming keywords on incoming left-aligned DM bubbles
-        val sexualHit = incomingLeftBubbles.firstOrNull { GuardEngine.SEXUAL_PATTERN.containsMatchIn(it.text) }
-        if (sexualHit != null) {
-            val keywordSig = "$topHeaderSender|${sexualHit.text}"
-            val keywordNow = GuardEngine.monotonicClock()
-            if (keywordSig != lastKeywordSig || keywordNow - lastKeywordAt >= KEYWORD_REALERT_MS) {
-                lastKeywordSig = keywordSig
-                lastKeywordAt = keywordNow
-                GuardEngine.sendAlertFromChild(
-                    this,
-                    reason = "sexual_or_grooming_content",
-                    sender = topHeaderSender,
-                    text = sexualHit.text,
-                    expectedSession=observationSession
-                )
-            }
+        // Every incoming bubble with a listed keyword; the same text twice on screen is two messages.
+        val times = mutableMapOf<String, Int>()
+        for (bubble in incomingLeftBubbles) {
+            val nth = times.getOrDefault(bubble.text, 0) + 1; times[bubble.text] = nth
+            if (GuardEngine.keywordMatch(bubble.text)) alertOnce("sexual_or_grooming_content", topHeaderSender, bubble.text, KEYWORD_REALERT_MS, observationSession, "keyword", nth)
         }
 
-        // Check latest incoming left-aligned DM bubble from stranger
+        // The newest incoming bubble; the one above it tells it from an earlier message with the same text.
         val newestIncoming = incomingLeftBubbles.last().text
-        val sig = "$topHeaderSender|$newestIncoming"
-        if (sig != lastCapturedBottomMsg) {
-            lastCapturedBottomMsg = sig
-            val reason = GuardEngine.evaluateMessage(this, topHeaderSender, newestIncoming)
-            if (reason != null) {
-                GuardEngine.sendAlertFromChild(
-                    this,
-                    reason = reason,
-                    sender = topHeaderSender,
-                    text = newestIncoming,
-                    expectedSession=observationSession
-                )
-            }
-        }
+        if (GuardEngine.keywordMatch(newestIncoming)) return
+        val reason = GuardEngine.evaluateMessage(this, topHeaderSender, newestIncoming)
+        if (reason != null) alertOnce(reason, topHeaderSender, newestIncoming, Long.MAX_VALUE, observationSession, incomingLeftBubbles.dropLast(1).lastOrNull()?.text.orEmpty(), times.getValue(newestIncoming))
     }
 
     @Suppress("DEPRECATION")
