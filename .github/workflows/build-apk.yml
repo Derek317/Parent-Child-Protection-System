@@ -103,8 +103,8 @@ jobs:
           set -euo pipefail
 
           case "${IG_GUARD_EDITION:-full}" in
-            full) CAPTURE_SERVICES=true; APP_ID=app.family.igguard ;;
-            play) CAPTURE_SERVICES=false; APP_ID=app.family.convoy ;;
+            full) CAPTURE_SERVICES=true; APP_ID=app.family.igguard; POLICY=ig-guard-privacy-policy.md ;;
+            play) CAPTURE_SERVICES=false; APP_ID=app.family.convoy; POLICY=convoy-play-privacy-policy.md ;;
             *) echo "ERROR: IG_GUARD_EDITION must be full or play, not '$IG_GUARD_EDITION'." >&2; exit 1 ;;
           esac
 
@@ -115,6 +115,7 @@ jobs:
           cp *.kt app/src/main/java/app/family/igguard/
           mkdir -p app/src/main/assets
           cp docs/ig-guard-terms-of-service.md app/src/main/assets/ig-guard-terms-of-service.md
+          cp "docs/$POLICY" app/src/main/assets/privacy-policy.md
           python3 scripts/relay-config.py --output app/relay-config.json
 
           # ZXing core 3.5.3 (QR codes): the jar is vendored in third_party/ and compiled in only if its bytes match the
@@ -727,6 +728,7 @@ jobs:
             test "$code" -gt 150
             unzip -p "$apk" assets/ig-guard-terms-of-service.md > "$RUNNER_TEMP/apk-terms.md"
             cmp docs/ig-guard-terms-of-service.md "$RUNNER_TEMP/apk-terms.md"
+            unzip -p "$apk" assets/privacy-policy.md | cmp docs/ig-guard-privacy-policy.md -
             if grep -q '^application-debuggable' "$RUNNER_TEMP/apk-badging.txt"; then
               echo "::error::A debuggable APK cannot replace the release download."
               exit 1
@@ -860,6 +862,7 @@ jobs:
           gradle bundleRelease --no-daemon --dependency-verification strict
           bundle=app/build/outputs/bundle/release/app-release.aab
           unzip -l "$bundle" | grep -q "model_pack/assets/risk/${IG_GUARD_MODEL_PACK##*/}"
+          unzip -p "$bundle" base/assets/privacy-policy.md | cmp docs/convoy-play-privacy-policy.md -
           if ! unzip -p "$bundle" base/manifest/AndroidManifest.xml | grep -a -q app.family.convoy.INTERNAL; then
             echo "::error::The Play bundle must use the package name app.family.convoy."
             exit 1

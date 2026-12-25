@@ -3387,12 +3387,12 @@ class ParentAlertService : Service() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
         val monitorCh = NotificationChannel(
             "ig_guard_monitor",
-            "Parent Background Connection",
+            L("家長手機背景連線", "Parent background connection"),
             NotificationManager.IMPORTANCE_LOW
         )
         val alertCh = NotificationChannel(
             "ig_guard_alerts",
-            "Child Safety Alerts (Urgent)",
+            L("子女安全提醒（緊急）", "Child safety alerts (urgent)"),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             enableVibration(true)
@@ -3587,7 +3587,7 @@ class MainActivity : Activity() {
     )
     // Light "Morning sky" / dark "Clear Sky". accentSeafoam = brand primary, accentPowderSky = secondary (borders only), warningButtonBg = attention.
     // navPill / navPillInk = the selected bottom tab's highlight and its icon and label (bgChip carries accent text elsewhere).
-    private fun currentTheme(): ThemeColors = themeColors(GuardEngine.isBrightTheme(this))
+    private fun currentTheme(): ThemeColors = themeColors(brightOrDefault())
     /** The saved theme, or the phone's dark mode when none is saved or the encrypted preferences cannot be read: consent and storage-failure pages. */
     private fun brightOrDefault(): Boolean = try { GuardEngine.isBrightTheme(this) } catch (_: RuntimeException) { !GuardEngine.phoneIsDark(this) }
     private fun themeColors(bright: Boolean): ThemeColors {
@@ -5280,6 +5280,10 @@ class MainActivity : Activity() {
                 showSheet(L("使用條款與同意記錄", "Terms of use and consent record")) { _ -> addView(label(AppConsent.reviewText(this@MainActivity), 14f, t.textPrimary).apply { setTextIsSelectable(true) }) }
             }.show()
     }
+    /** Offline and read-only, from the first consent page and from Settings. */
+    internal fun showPrivacyPolicy() = showSheet(L("私隱政策", "Privacy policy")) { _ ->
+        addView(label(AppConsent.policy(this@MainActivity), 14f, currentTheme().textPrimary).apply { tag = "privacy_policy_text"; setTextIsSelectable(true) })
+    }
     private fun maybeShowCaptureNotice() {
         if(!activityVisible || !GuardEngine.isChildMode(this) || section=="role" || activeSheet?.isShowing==true)return
         val id=GuardEngine.pendingCapturePolicy(this)
@@ -5927,6 +5931,7 @@ class MainActivity : Activity() {
                 addView(label(AppConsent.reviewText(this@MainActivity), 14f, t.textPrimary).apply { setTextIsSelectable(true) })
             }
         }.apply { tag = "terms_review" })
+        rootContainer.addView(row("info", L("私隱政策", "Privacy policy"), L("查看 Convoy 如何處理資料", "See how Convoy handles data"), t) { showPrivacyPolicy() }.apply { tag = "privacy_policy" })
         rootContainer.addView(row("bell-simple", if (GuardEngine.isParentMode(this)) L("家長警報通知", "Parent alert notifications") else L("監察狀態通知", "Monitoring status notice"), if (!GuardEngine.isParentMode(this) && GuardEngine.capturePausedByNotice(this)) GuardEngine.noticeOffStatus(this) else L("管理系統通知的顯示方式", "Manage how system notifications appear"), t) { requestAppNotifications() })
         rootContainer.addView(row("shield", L("權限與相容性", "Permissions and compatibility"), L("了解 Android 授權及銀行 App 提醒", "Learn about Android permissions and banking app warnings"), t) {
             showSheet(L("清楚了解，每一份授權。", "Understand every permission clearly.")) { dialog ->

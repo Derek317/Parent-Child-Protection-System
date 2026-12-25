@@ -1,5 +1,7 @@
 # Convoy Privacy Policy
 
+本政策只有英文版本。 This policy is available in English only.
+
 Updated: **25 December 2026 (Hong Kong)**. This notice describes **Convoy 6.2**, bundled Terms revision **2026-11-30-v11**. See the [release notes and known limits](releases/6.2.md). Safe Guard operates the project and can be reached at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com).
 
 ## Initial choice on each phone

@@ -326,8 +326,8 @@ class PlayBundle(unittest.TestCase):
         self.assertIn('[RELAY_CONFIG] Deploy and configure the relay before release packaging.', TEXT)
 
     def test_the_play_edition_has_its_own_package_name_and_the_full_edition_keeps_its_own(self):
-        self.assertIn('full) CAPTURE_SERVICES=true; APP_ID=app.family.igguard ;;', TEXT)
-        self.assertIn('play) CAPTURE_SERVICES=false; APP_ID=app.family.convoy ;;', TEXT)
+        self.assertIn('full) CAPTURE_SERVICES=true; APP_ID=app.family.igguard; ', TEXT)
+        self.assertIn('play) CAPTURE_SERVICES=false; APP_ID=app.family.convoy; ', TEXT)
         self.assertIn('applicationId "$APP_ID"', TEXT)
         self.assertNotIn('app.family.igguard.INTERNAL', TEXT)
         self.assertEqual(2, TEXT.count('android:name="${applicationId}.INTERNAL"'))
