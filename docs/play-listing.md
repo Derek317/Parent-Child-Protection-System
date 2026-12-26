@@ -59,7 +59,7 @@ Limits you should know
 | Item | Why the app needs it |
 |---|---|
 | `INTERNET` | Encrypted relay connection between the two phones |
-| `POST_NOTIFICATIONS` | The permanent monitoring notice, alerts to the parent, the notice to the teen |
+| `POST_NOTIFICATIONS` | The monitoring notice, alerts to the parent, the notice to the teen |
 | `CAMERA` | The teen's phone scans the parent's pairing QR code; no image is stored or sent |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_DATA_SYNC` | The parent's phone keeps the relay connection to receive alerts. Play asks for a declaration and a short video for foreground service types |
 | `RECEIVE_BOOT_COMPLETED`, job scheduling | Background check-in about every 15 minutes |
