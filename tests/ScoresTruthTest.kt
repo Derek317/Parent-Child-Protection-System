@@ -54,6 +54,20 @@ class ScoresTruthTest : UploadTestBase() {
         assertFalse(RiskLocal.reconsentNoticeDue(ctx, state("accepted"))); assertFalse("another policy", RiskLocal.reconsentNoticeDue(ctx, state("reconsent", "p0")))
         assertTrue(RiskLocal.reconsentNoticeDue(ctx, state("reconsent"))); assertFalse(RiskLocal.reconsentNoticeDue(ctx, state("reconsent")))
     }
+    @Test fun textThatCouldNotBeDeletedBlocksTheNewAgreementUntilItIsGone() {
+        fun failDeletes(on: Boolean) = FamilyEvidence(ctx).use { it.writableDatabase.execSQL(if (on) "CREATE TRIGGER keep_rows BEFORE DELETE ON risk_store BEGIN SELECT RAISE(ABORT,'forced'); END" else "DROP TRIGGER keep_rows") }
+        fun imported() { resetChild(); activate(ScoresMethod.UPLOAD); assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(export())).result); assertTrue(count("risk_store") > 0) }
+        imported(); shadowOf(manager).setNotificationsEnabled(true); manager.cancelAll(); failDeletes(true)
+        oldAgreement("2026-11-30-scores-v4"); RiskLocal.enforceWording(ctx)
+        assertTrue(count("risk_store") > 0); assertFalse("the notice says that the messages were deleted", ScoresChildCopy.RECONSENT_NOTICE_TITLE in notices())
+        assertFalse(RiskLocal.accept(ctx)); assertEquals("reconsent", RiskLocal.consentState(ctx))
+        failDeletes(false); RiskLocal.enforceWording(ctx)
+        assertEquals(0, count("risk_store")); assertTrue(ScoresChildCopy.RECONSENT_NOTICE_TITLE in notices()); assertTrue(RiskLocal.accept(ctx))
+        // The same after a withdrawal and a new request, whose text could not be deleted either.
+        imported(); failDeletes(true); assertTrue(RiskLocal.withdraw(ctx)); RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true, ScoresMethod.UPLOAD)
+        assertTrue(count("risk_store") > 0); assertFalse(RiskLocal.accept(ctx))
+        failDeletes(false); assertTrue(RiskLocal.accept(ctx)); assertEquals(0, count("risk_store"))
+    }
     @Test fun afterAnUpdateTheParentPhoneSaysOnceWhatItCanRead() {
         GuardEngine.setRole(ctx, "parent"); RiskLocal.saveParentPolicy(ctx, "p1", true, 1L, ScoresMethod.UPLOAD)
         val agreed = ChildScoresState("p1", "valid", "accepted", false, null, 1L, 0, 0, true)

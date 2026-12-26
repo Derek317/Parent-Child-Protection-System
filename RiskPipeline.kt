@@ -375,7 +375,8 @@ internal object RiskLocal {
         val state = consentState(ctx)
         if ((state != "reconsent" && state != "withdrawn") || prefs(ctx).getBoolean(RECONSENT_WIPED, false)) return
         if (state == "withdrawn" && receipt(ctx) != null) return   // a readable withdrawal wiped the store itself
-        wipeStore(ctx)
+        wipeData(ctx)
+        if (prefs(ctx).getBoolean(WIPE_PENDING, false)) return   // not deleted yet: tried again at the next chance, and nothing says otherwise
         prefs(ctx).edit().putBoolean(RECONSENT_WIPED, true).commit()
         // Once per wording: analysis stands still until the child decides, so it must not wait to be noticed.
         if (state == "reconsent" && pendingPolicy(ctx)) try { notifyChild(ctx, RECONSENT_NOTICE_ID, android.app.NotificationManager.IMPORTANCE_DEFAULT, ScoresChildCopy.RECONSENT_NOTICE_TITLE, ScoresChildCopy.RECONSENT_NOTICE_TEXT) } catch (_: RuntimeException) { /* The card in the app is the record. */ }
@@ -754,14 +755,16 @@ internal object RiskLocal {
         if (policyId(ctx) != shownPolicyId || policyMethod(ctx) != shownMethod) return@withSessionLock false
         val now = System.currentTimeMillis()
         val method = policyMethod(ctx)
-        val methodChanged = agreedMethod(ctx)?.let { it != method } ?: false
+        // Text kept for the earlier method must not mix with the new one's: a method change deletes it (queued score reports stay).
+        if (prefs(ctx).getBoolean(WIPE_PENDING, false) || agreedMethod(ctx)?.let { it != method } == true) {
+            wipeData(ctx)
+            if (prefs(ctx).getBoolean(WIPE_PENDING, false)) return@withSessionLock false   // no new agreement over text that should be gone
+        }
         val receipt = JSONObject().put("version", WORDING_VERSION).put("policy_id", policyId(ctx)).put("method", method).put("accepted_at", now).put("withdrawn_at", 0L)
         LocalVault.preferences(ctx)
         if (!receiptPrefs(ctx).edit().putString("receipt", LocalVault.seal(ctx, RECEIPT_PURPOSE, receipt.toString())).commit()) return@withSessionLock false
         // Only queued records that can carry message text go; tamper, unlock, pairing, heartbeat and control records stay.
         discardTextPending(ctx)
-        // Text kept for the earlier method must not mix with the new one's: a method change deletes it (queued score reports stay).
-        if (methodChanged) wipeData(ctx)
         prefs(ctx).edit().putString(CHANGE_NOTICE, "on").remove(RECONSENT_WIPED).remove(CAPTURE_HELD).commit()
         prefs(ctx).edit().remove(PAUSED_AT).putLong(BASELINE, now).commit()
         ctx.getSystemService(android.app.NotificationManager::class.java)?.cancel(RECONSENT_NOTICE_ID)
