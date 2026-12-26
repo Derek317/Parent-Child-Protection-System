@@ -97,7 +97,7 @@ class LeftoverParentDataTest {
     }
     @Test fun leavingRemovesTheModeTheCodeTheMarksAndThisFamilysNotices() {
         val settings=listOf("scores_parent_policy_id","scores_parent_policy_enabled","scores_parent_policy_method","scores_parent_policy_at_ms","scores_policy_repost_ms","scores_parent_flags_sent",
-            "scores_parent_reconsent_told","scores_parent_import_request_ms","synced_15m_code","synced_15m_exp","control_state_json","seen_msg_ids")
+            "scores_parent_reconsent_told","scores_parent_import_request_ms","trusted_sent_ms","synced_15m_code","synced_15m_exp","control_state_json","seen_msg_ids")
         val manager=ctx.getSystemService(android.app.NotificationManager::class.java)
         val notice=android.app.Notification.Builder(ctx,"ig_guard_alerts").setSmallIcon(android.R.drawable.ic_dialog_info).build()
         for(delete in listOf(false,true)) {
