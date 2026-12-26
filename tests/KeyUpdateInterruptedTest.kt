@@ -68,6 +68,18 @@ class KeyUpdateInterruptedTest : UploadTestBase() {
         assertNull("the card does not also show the result of the import that is gone", InstagramImport.last)
         assertEquals("the teen is told", 1, told())
     }
+    @Test fun theNoticeIsNotPostedWhileTheImportCouldNotBeDeleted() {
+        fun failDeletes(on: Boolean) = FamilyEvidence(ctx).use { it.writableDatabase.execSQL(if (on) "CREATE TRIGGER keep_rows BEFORE DELETE ON risk_store BEGIN SELECT RAISE(ABORT,'forced'); END" else "DROP TRIGGER keep_rows") }
+        activate(ScoresMethod.UPLOAD); imported()
+        known {
+            val next = UUID.randomUUID().toString(); failDeletes(true)
+            FamilyEvidence(ctx).use { it.enqueue(scope, "broken:0", "unreadable") }
+            assertEquals(RelayConsumption.RETRY, update(next)); assertTrue(count("risk_store") > 0)
+            assertEquals("nothing says that it was deleted", 0, told())
+            failDeletes(false); FamilyEvidence(ctx).use { db -> db.writableDatabase.execSQL("DELETE FROM outbox WHERE wire='unreadable'") }
+            assertEquals(next, token); RiskLocal.maintain(ctx); assertEquals(0, count("risk_store")); assertTrue(RiskLocal.importLost(ctx))
+        }
+    }
     /** The process ends when the deletion is stored, before the new key is written down; the relay then hands the command over again. */
     @Test fun aKeyUpdateStoppedRightAfterTheDeletionStillSaysThatTheImportMustBeDoneAgain() {
         class Ended : Error()
