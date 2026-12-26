@@ -3053,6 +3053,8 @@ object GuardEngine {
                     // The Google Play edition takes no message text in, also not from a child phone that does not know yet that it need not send any.
                     if(!captureServicesAvailable && RiskLocal.aboutAContact(inner.optString("reason")) && inner.optString("text").isNotEmpty())inner.put("text","").put("content_free",true)
                     val inserted = recordParentAlert(ctx, inner, "relay:$msgId")
+                    // At once: if a later step fails, the record comes again and is then no longer new here.
+                    if(inserted && (ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert"))onNewAlertForParent?.invoke(inner)
                     sendDeliveryReceipt(ctx,inner.optString("event_id"),inner.optBoolean("receipt_requested"))
                     if (!inserted) return RelayConsumption.CONSUMED
                     // Only a newly stored record, and only one newer than the record that set the stored handle.
@@ -3075,7 +3077,6 @@ object GuardEngine {
                     val pending = try { JSONObject(prefs(ctx).getString("pending_rotation_json", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
                     if (token == pending.optString("new_token")) prefs(ctx).edit().remove("pending_rotation_json").apply()
                     addCheckpointLog(ctx, "CP4-RECV", L("已解密 $reason", "Decrypted $reason"))
-                    if(ConversationCapture.actionable(inner) || reason=="test_alert")onNewAlertForParent?.invoke(inner)
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
