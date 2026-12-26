@@ -160,6 +160,17 @@ class RelayConnectionTest {
         assertTrue(result.message, result.accepted); assertEquals("one connection", 1, relay.server.requestCount)
     }
 
+    @Config(sdk = [34]) // without the permission the monitoring notice cannot show, so messages are held
+    @Test fun aHeldRecordIsReportedAsKeptAndOnlyAMissingOneAsGone() {
+        child(); val room = startRelay(); val wire = queued("alert")
+        CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }
+        val held = CloudRelay.publishBlocking(ctx, token, "alert:0", wire, "urgent")
+        assertFalse(held.accepted); assertTrue(held.message, held.waiting && held.message.contains("記錄保留"))
+        val gone = CloudRelay.publishBlocking(ctx, token, "gone:0", wire, "urgent")
+        assertFalse(gone.accepted || gone.waiting); assertTrue(gone.message, gone.message.contains("已到期或已移除"))
+        assertTrue(synchronized(relay) { room.published.none { it.second == "alert:0" } }); FamilyEvidence(ctx).use { assertTrue(it.hasQueuedEvent(scope, "alert")) }
+    }
+
     /** Whether private time is running could not be read when a record's turn came. */
     @Test fun aRecordWaitsWhilePrivateTimeCannotBeChecked() {
         child(); val room = startRelay(); val wires = listOf("one", "two").associateWith { queued(it) }
