@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.2 — documented 26 December 2026 (Hong Kong)
+
+Signed pairings only, private time, the privacy policy in the app. Full notes: [6.2 release notes](docs/releases/6.2.md).
+
+- Update both phones, the parent phone first. Pairings made through a chat invitation have ended; pair again with the QR code. This replaces the earlier end date of 1 April 2027.
+- The child is asked to agree to AI risk analysis again. Instagram exports must be in JSON format.
+- Privacy: the policy can be read in the app; the 15-minute unlock is private time in which no message is read, stored, analysed or sent.
+- Pairing: neither phone can choose the check digits; the child phone's secure hardware can prove its key; only a verifier of the master password is kept.
+- Analysis: every new message is analysed in blocks of 30; up to 600 messages per chat are kept for at most 14 days.
+- Delivery: unsent records are kept for 7 days; every message with a listed keyword raises one alert.
+- Screens: one language at a time; the Google Play edition describes only what it does.
+- Relay: limits for every connection and room; deleting a room needs its own signed proof.
+- Build: signed APK, unsigned Google Play bundle and SHA-256 sums, or no release at all.
+- Terms revision 2026-12-25-v12.
+
 ## 6.1-hotfix.3 — documented 1 December 2026 (Hong Kong)
 
 - The Google Play edition's consent page now describes manual upload only: what the phone sends (scores, the other account's name, agreed labels, times, status, phone model), that message text is never sent, and how to pause or withdraw. It no longer mentions capture or Android access permissions. The GitHub edition's consent page is unchanged.
