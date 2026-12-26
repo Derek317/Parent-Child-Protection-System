@@ -1822,7 +1822,7 @@ object GuardEngine {
     private fun replacedRoomsWith(ctx: Context, tokens: List<String>, now: Long = System.currentTimeMillis()): Set<String> =
         (replacedRooms(ctx).filter { it.second !in tokens } + tokens.map { now to it }).takeLast(REPLACED_MAX).map { "${it.first}:${it.second}" }.toSet()
     /** App start and the daily job: best effort, never throws; a room the relay has not confirmed gone is tried again next time. Never
-     *  the current room, one a held child phone may return to, or one a pending key change still uses. */
+     *  the current room, one a held child phone may return to, or the old and new room of a key change no report has confirmed. */
     fun retireReplacedRooms(ctx: Context, now: Long = System.currentTimeMillis()) {
         try {
             val due = synchronized(pollLock) {
@@ -1831,7 +1831,9 @@ object GuardEngine {
                 // A time ahead of now was written while this phone's date was wrong: the wait starts now.
                 val rooms = replacedRooms(ctx).map { minOf(it.first, now) to it.second }
                 check(prefs(ctx).edit().putStringSet(REPLACED_ROOMS, rooms.map { "${it.first}:${it.second}" }.toSet()).commit())
-                val used = heldFamilies(ctx).map { it.getString("token") } + getOrCreateFamilyToken(ctx) + pendingRotation(ctx).let { if (getOrCreateFamilyToken(ctx) == it.optString("old_token")) listOf(it.optString("new_token")) else emptyList() }
+                fun inUse(token: String, update: JSONObject) = listOf(update.optString("old_token"), update.optString("new_token")).let { if (token in it) it else listOf(token) }
+                val used = inUse(getOrCreateFamilyToken(ctx), pendingRotation(ctx)) + heldFamilies(ctx).flatMap { held ->
+                    inUse(held.getString("token"), try { JSONObject(held.getJSONObject("prefs").getString("pending_rotation_json")) } catch (_: Exception) { JSONObject() }) }
                 rooms.filter { now - it.first > FamilySecurity.RELAYED_COMMAND_LIFETIME_MS && it.second !in used }.map { it.second }
             }
             for (token in due) CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) synchronized(pollLock) {
