@@ -45,6 +45,7 @@ abstract class UploadTestBase {
         })
     }
     @After fun cleanupChild() {
+        GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES
         RiskModelStore.abiProbe = { android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a") }
         ProxySelector.setDefault(original); original = null
         RiskModelStore.expectation = RiskModelStore.Expectation(RiskModelSpec.FILE_BYTES, RiskModelSpec.FILE_SHA256)
