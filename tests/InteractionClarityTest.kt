@@ -111,10 +111,10 @@ class InteractionClarityTest {
     @Test fun shorterThreadIntroductionKeepsOrderingLimitationsAvailable(){
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
-            thread(a);button(a,"排序與擷取說明").performClick()
+            val full=BuildConfig.CAPTURE_SERVICES
+            thread(a);button(a,if(full)"排序與擷取說明" else "排序說明").performClick()
             val text=all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<TextView>().joinToString(" "){it.text}
-            assertTrue(text.contains("通知時間與畫面順序可能無法互相對齊"))
-            assertTrue(text.contains("未顯示或未擷取的訊息無法復原"))
+            for(limit in if(full)listOf("通知時間與畫面順序可能無法互相對齊","未顯示或未擷取的訊息無法復原") else listOf("按訊息時間或收到的先後排列","這不是完整 Instagram 對話備份"))assertTrue(limit,text.contains(limit))
         }finally{c.stop().destroy()}
     }
     @Test fun appearanceButtonsExposeTheCurrentTheme(){

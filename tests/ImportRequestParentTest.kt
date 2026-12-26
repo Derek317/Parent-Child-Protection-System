@@ -106,7 +106,7 @@ class ImportRequestParentTest {
         assertTrue(GuardEngine.sendImportRequest(ctx))
         val sent = requests().single()
         val payload = JSONObject(sent.getString("payload"))
-        assertEquals(setOf("type", "scope", "command_id", "ts_ms"), payload.keys().asSequence().toSet())
+        assertEquals(setOf("type", "scope", "command_id", "ts_ms") + if (BuildConfig.CAPTURE_SERVICES) emptySet() else setOf("text_free"), payload.keys().asSequence().toSet())   // a Play parent says that it takes no message text
         assertEquals(GuardEngine.getChannelTopic(ctx), payload.getString("scope"))
         val pub = LocalVault.preferences(ctx).getString("parent_signing_public", null)!!
         assertNotNull("the child's check accepts it", FamilySecurity.readCommand(sent, pub, GuardEngine.getChannelTopic(ctx), System.currentTimeMillis()))
