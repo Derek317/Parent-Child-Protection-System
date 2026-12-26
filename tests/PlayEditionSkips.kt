@@ -43,9 +43,12 @@ internal object PlayEditionSkips {
             DiagnosticPrivacyTest: childIgnoringATrustedSenderDoesNotLogTheirName
             MonitoringNoticeGateTest: alertOnlyModeIsGatedToo captureRunsWhileTheNoticeCanShow
             OutboxTextFilterTest: acceptingScoresModeDiscardsQueuedTextOnAQrPairedChild changingCaptureOptionsKeepsTamperAndScoreRecordsButDropsText
+            PrivateTimeTest: endingItByHandLetsLaterMessagesThrough laterNotificationsLeaveOutWhatWasWrittenInIt nothingIsStoredOrAnalysedInScoresOnlyMode
+                nothingIsTakenFromNotificationsOrTheScreenAndCheckInsContinue theScreenAfterwardsIsOnlyAStartingPoint
             RecoveryFlowTest: structuredIncomingSenderCannotBeReplacedByBodyPrefix
             ScoresAlertNameTest: anAlertAboutAGroupNamesTheWriterAndNeverTheGroupsTitle anAlertOnTheChildsOwnWordsSaysThatTheChildWroteThem
-                withoutACurrentAgreementAnAlertCarriesNothingNew
+                withoutACurrentAgreementAnAlertCarriesNothingNew aGroupNoticeWithoutAMessageListNeverSendsItsTitleNorDoesALaterScreenRead
+                aTitleThatWasAGroupsBeforeScoresOnlyModeOrAKeyUpdateIsStillNotSent withoutACurrentAgreementTheWriterInAGroupIsNotNamed
             ScoresGroupRuleTest: aGroupWithTheTitleOfAPrivateChatDoesNotEndThatChatsAnalysis aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle
             ScoresModeChildTest: aLongThreadIsScoredInBlocksOf30WithTheExactPrompt theMessageLimitPerThreadAndFourteenDaysAreEnforced
                 aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes

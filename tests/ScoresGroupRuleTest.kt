@@ -68,7 +68,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
         assertFalse(outbox().any { it.toString().contains("PRIVATE") })
         // The teen is told as well, and a repeat adds no row.
         val (_, body) = ScoresChildCopy.exportResult(r)
-        assertTrue(body, body.contains("2 more chats were not analysed") && body.contains("needs review"))
+        assertTrue(body, body.contains("另有 2 個對話沒有分析") && body.contains("需要檢視"))
         val before = rows().size; import(zip(normal, second, twin, twinCase)); assertEquals(before, rows().size)
     }
     @Test fun aNameOfOnlyASignIsStillAPersonAndStaysInTheReport() {
@@ -93,7 +93,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
         activate(ScoresMethod.UPLOAD)
         val r = import(zip(normal, second, "quiet_8" to chat(listOf("Bea Friend", "Silent Third", teen), Triple("Bea Friend", "PRIVATE plan", 5), Triple(teen, "ok", 6))))
         assertEquals(1, r.groups); assertEquals(2, r.conversations); assertEquals(1, RiskLocal.status(ctx).unknownThreads)
-        assertTrue(ScoresChildCopy.exportResult(r).second.contains("1 group chats skipped"))
+        assertTrue(ScoresChildCopy.exportResult(r).second.contains("略過群組聊天 1 個"))
         run(); assertEquals(1, lastReport().getJSONObject("state").getInt("unknown_threads")); assertFalse(outbox().any { it.toString().contains("PRIVATE") })
         // The parent page says what the count means.
         val text = ScoresUi.unknownText(1)
