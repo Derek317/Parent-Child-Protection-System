@@ -88,7 +88,8 @@ class BusyDatabaseTest : UploadTestBase() {
     }
     @Test fun nothingWaitingGoesToAnotherFamily() {
         busy { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "old family", bypassDedupe = true); GuardEngine.captureMessages(ctx, listOf(note("old note")))
-            (GuardEngine::class.java.getDeclaredField("relayGeneration").apply { isAccessible = true }).let { it.setInt(GuardEngine, it.getInt(GuardEngine) + 1) } }
+            val lock = GuardEngine::class.java.getDeclaredField("pollLock").apply { isAccessible = true }.get(GuardEngine)   // as every real change of family does
+            synchronized(lock) { (GuardEngine::class.java.getDeclaredField("relayGeneration").apply { isAccessible = true }).let { it.setInt(GuardEngine, it.getInt(GuardEngine) + 1) } } }
         settle(); assertTrue(text("old family").isEmpty()); assertTrue(text("old note").isEmpty())
     }
     @Test fun collectionDoesNotStartAgainBeforeTheStoredMessagesAreCleared() {
