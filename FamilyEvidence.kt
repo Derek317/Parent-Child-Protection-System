@@ -864,10 +864,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 if(old!=null && row.scoredAt<old.first)continue
                 val tomb=db.rawQuery("SELECT deleted_at,notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
+                // Compared as the child dated it, stored no later than it arrived: a clock that is wrong on either phone hides no later score.
+                val at=minOf(row.scoredAt,receivedAt)
                 var first=old?.second ?: tomb?.second
-                if(row.score!=null && row.score>=50.0 && (first==null || first<row.scoredAt-RiskLimits.DAYS*DAY)){first=row.scoredAt;reached++}
+                if(row.score!=null && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
                 val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).toString()
-                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",row.scoredAt);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
+                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",at);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
                     if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)
             }

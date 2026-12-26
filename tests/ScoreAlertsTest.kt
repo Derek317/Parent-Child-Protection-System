@@ -93,4 +93,24 @@ class ScoreAlertsTest {
         val stored = FamilyEvidence(ctx).use { it.riskScores(scope) }.single()
         assertEquals(90.0, stored.score!!, 0.0001); assertTrue(stored.scoredAt <= System.currentTimeMillis()); assertEquals(listOf("scores"), lists())
     }
+    /** What this phone stored while its own clock was three hours later than it is now. */
+    private fun storedBeforeTheClockWentBack(at: Long, label: String, score: Double) = FamilyEvidence(ctx).use {
+        it.storeScoresReport(scope, ParsedScoresReport(UUID.randomUUID().toString(), at, ChildScoresState(null, "valid", "accepted", false, null, at, 1, 0, true), listOf(ScoresReportRow(label, score, null, at - 1000))), at)
+    }
+    @Test fun aNewerScoreIsStoredAndToldAfterTheParentClockWasSetBack() {
+        val then = System.currentTimeMillis() + 3 * 3_600_000L; storedBeforeTheClockWentBack(then, "invented_a", 20.0)
+        val later = then + 3_600_000L; deliver(later, row("invented_a", 90.0, later - 1000))
+        val stored = FamilyEvidence(ctx).use { it.riskScores(scope) }.single()
+        assertEquals(90.0, stored.score!!, 0.0001); assertTrue(stored.scoredAt <= System.currentTimeMillis()); assertEquals(listOf("scores"), lists())
+        // An older one is still not taken in its place.
+        storedBeforeTheClockWentBack(System.currentTimeMillis() - 3_600_000L, "invented_a", 10.0)
+        assertEquals(90.0, FamilyEvidence(ctx).use { it.riskScores(scope) }.single().score!!, 0.0001)
+    }
+    @Test fun aNewScoreIsStoredAfterADeletionAndAParentClockSetBack() {
+        val then = System.currentTimeMillis() + 3 * 3_600_000L; storedBeforeTheClockWentBack(then, "invented_a", 20.0)
+        FamilyEvidence(ctx).use { it.deleteArchive(scope); it.writableDatabase.execSQL("UPDATE risk_tombstones SET deleted_at=?,up_to=?", arrayOf(then, then)) }
+        deliver(then - 60_000L, row("invented_a", 20.0, then - 61_000L)); assertEquals("scored before the deletion", 0, FamilyEvidence(ctx).use { it.riskScores(scope) }.size)
+        val later = then + 3_600_000L; deliver(later, row("invented_a", 90.0, later - 1000))
+        assertEquals(90.0, FamilyEvidence(ctx).use { it.riskScores(scope) }.single().score!!, 0.0001); assertEquals(listOf("scores"), lists())
+    }
 }
