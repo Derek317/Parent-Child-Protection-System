@@ -77,6 +77,16 @@ class AddChildWhilePairingTest {
         assertFalse(first.retired()); relay.deleteAnswer = null
     }
 
+    /** That phone finishes, and its first signed report arrives. */
+    private fun firstReport(first: Waiting) {
+        assertTrue(first.child.confirm()); until("paired") { first.stored != null }; val child = first.stored!!
+        val record = JSONObject().put("type", "alert").put("event_id", UUID.randomUUID().toString()).put("capture_source", "app_or_visible_screen")
+            .put("reason", "pairing_verified").put("sender", "Pixel 7").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "x").put("trusted_csv", "").put("child_self_handle", "")
+        val frame = ChildRecords.wrapForParent(record.toString(), record.getString("event_id"), GuardEngine.relayPublicKey(ctx), child.childKey, { FamilySecurity.signChildBytes(it, child.childKeyAlias) }, true)
+        assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, JSONObject().put("event", "message").put("id", UUID.randomUUID().toString())
+            .put("message", GuardEngine.encryptPayload(child.token, frame.toString())).toString(), "parent", null))
+    }
+
     @Test fun aRoomTheRelayDidNotDeleteGoesWhenTheNextPhoneIsPaired() {
         val first = Waiting(); cancelledInVain(first)
         // The child phones are other phones: their machines do not run in the parent's process.
@@ -97,17 +107,25 @@ class AddChildWhilePairingTest {
         try {
             tapAddAChild(a); question()!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); idle()
             // The screen lock prompt is open: that phone finishes, and its first signed report arrives.
-            assertTrue(first.child.confirm()); until("paired") { first.stored != null }; val child = first.stored!!
-            val record = JSONObject().put("type", "alert").put("event_id", UUID.randomUUID().toString()).put("capture_source", "app_or_visible_screen")
-                .put("reason", "pairing_verified").put("sender", "Pixel 7").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "x").put("trusted_csv", "").put("child_self_handle", "")
-            val frame = ChildRecords.wrapForParent(record.toString(), record.getString("event_id"), GuardEngine.relayPublicKey(ctx), child.childKey, { FamilySecurity.signChildBytes(it, child.childKeyAlias) }, true)
-            assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, JSONObject().put("event", "message").put("id", UUID.randomUUID().toString())
-                .put("message", GuardEngine.encryptPayload(child.token, frame.toString())).toString(), "parent", null))
+            firstReport(first)
             ShadowAlertDialog.reset(); authenticated(a); idle()
             assertEquals("it stays paired", GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx)); assertFalse(first.retired())
             assertNotNull("the parent is asked about the phone that is paired now", question())
             val title = shadowOf(question()!!).title.toString(); assertTrue(title, title.contains("取代目前的子女手機"))
         } finally { c.pause().stop().destroy() }
+    }
+
+    /** An undo that stopped half-way has noted the room for deletion, but then that phone confirms: its room is in use. */
+    @Test fun aRoomNotedByAnUnfinishedUndoIsNotDeletedOnceItsPhoneHasConfirmed() {
+        val first = Waiting(); val token = GuardEngine.getOrCreateFamilyToken(ctx)
+        GuardEngine.rememberRendezvous(ctx, token); firstReport(first)
+        assertFalse(GuardEngine.childPairingPending(ctx))
+        // A key update makes it the old room, where the child phone still has to fetch the new key.
+        CloudRelay.connect(ctx); val next = GuardEngine.rotateKeyAndNotifyChild(ctx, false)
+        until("the relay has the key update") { GuardEngine.getOrCreateFamilyToken(ctx) == next }
+        GuardEngine.forgetLivePairingsForTest(); GuardEngine.retireLeftoverRendezvous(ctx)
+        val end = System.currentTimeMillis() + 1_500; while (System.currentTimeMillis() < end) { idle(); Thread.sleep(50) }
+        assertFalse("the room is still needed", first.retired())
     }
 
     @Test fun addingAChildFirstCancelsThePairingThatWaits() {

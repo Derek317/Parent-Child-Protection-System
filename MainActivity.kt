@@ -2910,6 +2910,8 @@ object GuardEngine {
         }
         val verified = gate as? ChildRecords.GateResult.Verified
         if(verified!=null&&prefs(ctx).contains(PAIRING_PENDING_MS)) {
+            // An undo that stopped half-way may have noted this room for deletion; it is in use now.
+            forgetRendezvous(ctx, token)
             check(prefs(ctx).edit().remove(PAIRING_PENDING_MS).commit())
             // A newly paired child starts without the scores mode: send it now, not after the child's next daily report.
             if(RiskLocal.parentPolicy(ctx)?.enabled==true)try{resendScoresModePolicy(ctx)}catch(_:Exception){}
@@ -3282,7 +3284,7 @@ object GuardEngine {
             val inserted = db.append(scope, id, alertObj)
             alertObj.put("_id", id)
             if (inserted) onNew()
-            // Replaying a committed archive row can finish a statistics write interrupted by process death.
+            // Replaying a committed archive row can finish an interrupted statistics write, but only for a record that arrives in one piece.
             stats.record(id, alertObj)
             check(prefs(ctx).edit().putString("weekly_stats_json", stats.state.toString()).commit())
             inserted
