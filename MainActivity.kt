@@ -3053,9 +3053,9 @@ object GuardEngine {
                     if (verified != null && inner.optString("reason") == "pairing_verified") checkPhoneProof(ctx, proof)
                     // The Google Play edition takes no message text in, also not from a child phone that does not know yet that it need not send any.
                     if(!captureServicesAvailable && RiskLocal.aboutAContact(inner.optString("reason")) && inner.optString("text").isNotEmpty())inner.put("text","").put("content_free",true)
-                    val inserted = recordParentAlert(ctx, inner, "relay:$msgId")
-                    // At once: if a later step fails, the record comes again and is then no longer new here.
-                    if(inserted && (ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert"))onNewAlertForParent?.invoke(inner)
+                    val inserted = recordParentAlert(ctx, inner, "relay:$msgId") {
+                        if(ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert")onNewAlertForParent?.invoke(inner)
+                    }
                     sendDeliveryReceipt(ctx,inner.optString("event_id"),inner.optBoolean("receipt_requested"))
                     if (!inserted) return RelayConsumption.CONSUMED
                     // Only a newly stored record, and only one newer than the record that set the stored handle.
@@ -3155,7 +3155,7 @@ object GuardEngine {
         check(prefs(ctx).edit().putLong(DeliveryHealth.NOTICE_MS, now).commit())
         val notice = JSONObject().put("type", "alert").put("event_id", "delivery:" + UUID.randomUUID()).put("reason", "tamper_attempt")
             .put("sender", DeliveryHealth.NOTICE_SENDER).put("text", DeliveryHealth.NOTICE_TEXT).put("ts_ms", now).put("time", nowDateTimeStr())
-        if (recordParentAlert(ctx, notice, notice.getString("event_id"))) onNewAlertForParent?.invoke(notice)
+        recordParentAlert(ctx, notice, notice.getString("event_id")) { onNewAlertForParent?.invoke(notice) }
     }
 
     /** One content-free local evidence row for a refused frame (design 3.5), at most one per hour. Never a sign of life. */
@@ -3165,7 +3165,7 @@ object GuardEngine {
         check(prefs(ctx).edit().putLong(timer, now).commit())
         val notice = JSONObject().put("type", "alert").put("event_id", "tamper:" + UUID.randomUUID()).put("reason", "tamper_attempt")
             .put("sender", sender).put("text", text).put("ts_ms", now).put("time", nowDateTimeStr())
-        if (recordParentAlert(ctx, notice, notice.getString("event_id"))) onNewAlertForParent?.invoke(notice)
+        recordParentAlert(ctx, notice, notice.getString("event_id")) { onNewAlertForParent?.invoke(notice) }
         ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
     }
 
@@ -3176,7 +3176,7 @@ object GuardEngine {
         check(prefs(ctx).edit().putLong(ENDED_PAIRING_NOTICE_MS, now).commit())
         val notice = JSONObject().put("type", "alert").put("event_id", "ended:" + UUID.randomUUID()).put("reason", "tamper_attempt")
             .put("sender", ChildRecords.TAMPER_SENDER).put("text", ENDED_PAIRING_TEXT).put("ts_ms", now).put("time", nowDateTimeStr())
-        if (recordParentAlert(ctx, notice, notice.getString("event_id"))) onNewAlertForParent?.invoke(notice)
+        recordParentAlert(ctx, notice, notice.getString("event_id")) { onNewAlertForParent?.invoke(notice) }
         ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
     }
     internal const val ENDED_PAIRING_TEXT_ZH = "與子女手機的舊配對已結束：它在舊版本以聊天邀請建立，未能證明記錄來自子女手機，因此不再接收。請在兩部手機更新 Convoy，然後以 QR 碼重新配對。"
@@ -3248,7 +3248,8 @@ object GuardEngine {
         if(isParentMode(ctx)){migrateEvidence(ctx);FamilyEvidence(ctx).use{it.pruneExpired(getChannelTopic(ctx))}}
     }
     fun hasUnmigratedEvidence(ctx: Context): Boolean = prefs(ctx).contains("parent_alerts_json")
-    fun recordParentAlert(ctx: Context, alertObj: JSONObject, eventId: String): Boolean = synchronized(pollLock) {
+    /** [onNew] raises the notification: directly after the alert is stored, because an alert that comes again is no longer new. */
+    fun recordParentAlert(ctx: Context, alertObj: JSONObject, eventId: String, onNew: () -> Unit = {}): Boolean = synchronized(pollLock) {
         if (!isParentMode(ctx)) return false
         migrateEvidence(ctx)
         val id = alertObj.optString("event_id").takeIf { it.matches(Regex("[A-Za-z0-9:_-]{1,160}")) }
@@ -3260,6 +3261,7 @@ object GuardEngine {
             val stats = loadParentStatistics(ctx)
             val inserted = db.append(scope, id, alertObj)
             alertObj.put("_id", id)
+            if (inserted) onNew()
             // Replaying a committed archive row can finish a statistics write interrupted by process death.
             stats.record(id, alertObj)
             check(prefs(ctx).edit().putString("weekly_stats_json", stats.state.toString()).commit())
@@ -3964,12 +3966,9 @@ class ParentAlertService : Service() {
                     put("time", GuardEngine.nowDateTimeStr())
                 }
                 // The service, the job and the relay now share the database: a busy moment must not use up the only alert.
-                val stored = try { GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}") }
+                val stored = try { GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}") { fireNativeParentNotification(missingAlert) } }
                     catch (_: android.database.SQLException) { GuardEngine.rearmHeartbeatMissingAlert(applicationContext); return false }
-                if (stored) {
-                    fireNativeParentNotification(missingAlert)
-                    sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
-                }
+                if (stored) sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
             }
             return true
         }
