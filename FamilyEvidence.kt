@@ -268,7 +268,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 db.execSQL("DELETE FROM seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM evidence e WHERE e.scope=seen.scope AND e.id=seen.id)",arrayOf(scope,now-seenKeep))
             }
             db.execSQL("UPDATE capture_seen SET stored_at=? WHERE scope=? AND stored_at IS NULL",arrayOf(now,scope))
-            db.execSQL("DELETE FROM capture_seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.scope=capture_seen.scope AND o.event_id=capture_seen.id)",arrayOf(scope,now-CAPTURE_SEEN_KEEP))
+            db.execSQL("DELETE FROM capture_seen WHERE scope=? AND scope<>'$GROUP_TITLES' AND stored_at<? AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.scope=capture_seen.scope AND o.event_id=capture_seen.id)",arrayOf(scope,now-CAPTURE_SEEN_KEEP))
             pruneRisk(db,scope,now)
             db.execSQL("DELETE FROM sent_log WHERE scope=? AND sent_at<?",arrayOf(scope,now-SENT_LOG_DAYS*DAY))
             db.setTransactionSuccessful();return evidence+fragments+outbox+windows
