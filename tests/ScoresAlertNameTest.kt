@@ -19,6 +19,17 @@ class ScoresAlertNameTest : UploadTestBase() {
     private fun capture(vararg t: CapturedText) = GuardEngine.captureMessages(ctx, t.toList())
     private fun alerts() = outbox().filter { it.optString("type") == "alert" && it.optBoolean("content_free") }
 
+    @Test fun theParentReadsTheFixedNamesInItsOwnLanguageAndAContactsNameAsItIs() {
+        fun shown(stored: String): List<String> = listOf(AlertText.sender(JSONObject().put("type", "alert").put("reason", "stranger_message").put("sender", stored)), ConversationCapture.displayLabel(stored, false),
+            ScoresUi.parentView(listOf(RiskScoreRow(stored, 60.0, null, 1L))).single().label)
+        fun sent(language: String) = run { Lang.choose(ctx, language); listOf(RiskLocal.GROUP_NAME, RiskLocal.UNCONFIRMED_NAME, RiskReporter.NO_NAME) }
+        val names = mapOf("zh" to listOf("群組聊天", "未能確認的聊天", "（沒有名稱）"), "en" to listOf("group chat", "unconfirmed chat", "(no name)"))
+        try {
+            for (child in names.keys) { val stored = sent(child); for ((parent, expected) in names) { Lang.choose(ctx, parent)
+                for ((name, want) in stored.zip(expected)) { assertEquals("$child to $parent", List(3) { want }, shown(name)); assertTrue(ScoresUi.rowDescription(RiskScoreRow(name, 60.0, null, 1L)).contains(want)) }
+                assertEquals(List(3) { "Group chat fans" }, shown("Group chat fans")) } }
+        } finally { Lang.choose(ctx, "auto") }
+    }
     @Test fun anAlertAboutAGroupNamesTheWriterAndNeverTheGroupsTitle() {
         activate(ScoresMethod.CAPTURE)
         capture(note("Form 3 trip with Miss Lee", "send nudes PRIVATE", "Mallory", "group"), note("Another private title", "send nudes PRIVATE too", "", "group"))

@@ -41,6 +41,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         private val SENT_KINDS=setOf("heartbeat","score_report","alert","message","control")
         /** Longer than any message is met again on the way back through a chat; every sighting starts the time anew. */
         private const val CAPTURE_SEEN_KEEP=180*DAY
+        /** Child: where the marks of group titles are kept: with no family, so neither a new one nor the age of handled ids ends them. Only the newest ones stay. */
+        private const val GROUP_TITLES="group-titles"
+        internal const val GROUP_TITLES_KEPT=5_000
         private const val SEEN_KEEP=2*FamilySecurity.CONTENT_RECORD_WINDOW_MS
     }
     private val app=ctx.applicationContext
@@ -265,17 +268,17 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 db.execSQL("DELETE FROM seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM evidence e WHERE e.scope=seen.scope AND e.id=seen.id)",arrayOf(scope,now-seenKeep))
             }
             db.execSQL("UPDATE capture_seen SET stored_at=? WHERE scope=? AND stored_at IS NULL",arrayOf(now,scope))
-            db.execSQL("DELETE FROM capture_seen WHERE scope=? AND stored_at<? AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.scope=capture_seen.scope AND o.event_id=capture_seen.id)",arrayOf(scope,now-CAPTURE_SEEN_KEEP))
+            db.execSQL("DELETE FROM capture_seen WHERE scope=? AND scope<>'$GROUP_TITLES' AND stored_at<? AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.scope=capture_seen.scope AND o.event_id=capture_seen.id)",arrayOf(scope,now-CAPTURE_SEEN_KEEP))
             pruneRisk(db,scope,now)
             db.execSQL("DELETE FROM sent_log WHERE scope=? AND sent_at<?",arrayOf(scope,now-SENT_LOG_DAYS*DAY))
             db.setTransactionSuccessful();return evidence+fragments+outbox+windows
         }finally{db.endTransaction()}
     }
-    /** Child: forgets the handled message ids of every family but [current], unless records of that family still wait to be sent. */
+    /** Child: forgets the handled message ids of every family but [current], unless records of that family still wait to be sent. Group titles stay. */
     fun forgetOtherCaptures(current:String) {
         val db=writableDatabase;db.beginTransaction()
         try {
-            for(table in listOf("capture_seen","seen","outbox_lifetimes"))db.execSQL("DELETE FROM $table WHERE scope<>? AND scope NOT IN (SELECT scope FROM outbox)",arrayOf(current))
+            for(table in listOf("capture_seen","seen","outbox_lifetimes"))db.execSQL("DELETE FROM $table WHERE scope NOT IN (?,?) AND scope NOT IN (SELECT scope FROM outbox)",arrayOf(current,GROUP_TITLES))
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
     }
@@ -684,9 +687,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun riskExcluded(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_unknown WHERE scope=? AND thread_index=? AND seen_at>=?",
         arrayOf(scope,index(scope,"conversation",threadKey),(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst()}
     /** Child: remembers that [title] named a group chat, so it is never sent as an account name. A blind index only, also kept when the scoring store is wiped or the family key changes. */
-    fun noteGroupTitle(scope:String,title:String) { markCaptured(scope,groupTitleId(title)) }
-    fun isGroupTitle(scope:String,title:String):Boolean = captured(scope,groupTitleId(title))
-    private fun groupTitleId(title:String)="group:"+index("group","title",title)   // not bound to the scope, so a key change can copy it
+    fun noteGroupTitle(title:String) {
+        if(markCaptured(GROUP_TITLES,groupTitleId(title)))writableDatabase.execSQL("DELETE FROM capture_seen WHERE scope=? AND rowid NOT IN (SELECT rowid FROM capture_seen WHERE scope=? ORDER BY stored_at DESC,rowid DESC LIMIT $GROUP_TITLES_KEPT)",arrayOf(GROUP_TITLES,GROUP_TITLES))
+    }
+    fun isGroupTitle(title:String):Boolean = captured(GROUP_TITLES,groupTitleId(title))
+    private fun groupTitleId(title:String)="group:"+index("group","title",title)
     /** Child: records an incoming author of an unknown-kind thread (blind index only) and returns how many distinct ones it has shown. */
     fun noteRiskAuthor(scope:String,threadKey:String,author:String,now:Long):Int {
         val db=writableDatabase;val thread=index(scope,"conversation",threadKey)

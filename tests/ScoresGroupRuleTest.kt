@@ -49,14 +49,38 @@ class ScoresGroupRuleTest : UploadTestBase() {
         // On the screen nothing tells the two apart, so what is read there stays out.
         capture(screen("Bea", "seen on the screen")); assertEquals(2, count("risk_store")); assertEquals(0, run().scored)
     }
-    @Test fun aGroupNamedLikeAPersonDoesNotKeepThePrivateChatOutForGood() {
-        activate(ScoresMethod.CAPTURE)
-        capture(note("Bea", "group words", "Bea", "group", 9000)); capture(screen("Bea", "seen too early")); assertEquals(0, count("risk_store"))
-        // Later the set-aside mark has lapsed; only notifications of the private chat tell whose name it is.
-        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("DELETE FROM risk_unknown") }
-        capture(screen("Bea", "still not told apart")); assertEquals(0, count("risk_store"))
-        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("DELETE FROM risk_unknown") }
-        capture(note("Bea", "private words", "Bea", "direct", 8000)); capture(screen("Bea", "seen on the screen")); assertEquals(2, count("risk_store"))
+    @Test fun aScreenReadUnderAGroupsTitleIsNeverStoredAlsoWhenAPrivateChatHasThatName() {
+        activate(ScoresMethod.CAPTURE); val day = 24 * hour; val start = System.currentTimeMillis()
+        fun keep(c: CapturedText, now: Long) = FamilyEvidence(ctx).use { RiskLocal.captureContentFree(ctx, it, scope, ConversationCapture.record(if (c.source == "notification") c.copy(messageTime = now - hour) else c, now, false, false), true, now) }
+        fun setAside(now: Long) = FamilyEvidence(ctx).use { it.riskExcluded(scope, "bea", now) }
+        capture(note("Bea", "group words", "Mallory", "group", 9000)); assertTrue(setAside(start))
+        // Each screen read keeps the chat set aside for another 14 days.
+        keep(screen("Bea", "on the screen"), start + 13 * day); assertTrue(setAside(start + 26 * day))
+        val later = start + 45 * day; ArchiveMaintenance.pruneAll(ctx, later); assertFalse(setAside(later))
+        keep(note("Bea", "private words", "Bea", "direct", 0), later); assertEquals("a notification tells whose words they are", 1, count("risk_store"))
+        assertFalse("the private chat itself is not set aside", setAside(later))
+        keep(screen("Bea", "group words on the screen"), later); assertEquals(1, count("risk_store")); assertTrue(setAside(later))
+        // An alert from that screen names neither chat; under a title that only a group has, it says so.
+        fun alert() = outbox().last { it.optBoolean("content_free") }.getString("sender")
+        capture(note("Bea", "hello again", "Bea", "direct", 5000)); val kept = count("risk_store")
+        capture(screen("Bea", "send nudes now")); assertEquals("not stored", kept, count("risk_store")); assertEquals(RiskLocal.UNCONFIRMED_NAME, alert())
+        assertEquals("the alerts-only route agrees", RiskLocal.UNCONFIRMED_NAME, RiskLocal.screenAlertName(ctx, "Bea"))
+        capture(note("Club", "group words", "Mallory", "group", 4000)); capture(screen("Club", "send nudes too")); assertEquals(RiskLocal.GROUP_NAME, alert()); assertEquals(RiskLocal.GROUP_NAME, RiskLocal.screenAlertName(ctx, "Club"))
+    }
+    @Test fun aGroupsTitleIsRememberedPastTheCleanUpAndANewPairing() {
+        GuardEngine.setRole(ctx, "unconfigured"); QrPairing.pairChild(ctx); val old = scope; val far = System.currentTimeMillis() + 400L * 24 * hour
+        FamilyEvidence(ctx).use { it.noteGroupTitle("form 3 trip"); it.markCaptured(old, "an ordinary message") }
+        ArchiveMaintenance.pruneAll(ctx, far); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "an ordinary message")); it.markCaptured(old, "another message") }
+        QrPairing.pairChild(ctx, password = QrPairing.PASSWORD); assertNotEquals(old, scope)
+        FamilyEvidence(ctx).use { assertTrue("at once", it.isGroupTitle("form 3 trip")) }
+        ArchiveMaintenance.pruneAll(ctx); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "another message")) }
+    }
+    @Test fun onlyTheNewestGroupTitlesAreRemembered() = FamilyEvidence(ctx).use { db ->
+        val now = System.currentTimeMillis(); db.noteGroupTitle("first"); val sql = db.writableDatabase
+        sql.execSQL("UPDATE capture_seen SET stored_at=?", arrayOf(now - 1000L * 24 * hour)); sql.beginTransaction()
+        for (n in 1 until FamilyEvidence.GROUP_TITLES_KEPT) sql.execSQL("INSERT INTO capture_seen(scope,id,stored_at) SELECT scope,?,? FROM capture_seen LIMIT 1", arrayOf("group:$n", now - n)); sql.setTransactionSuccessful(); sql.endTransaction()
+        assertEquals(FamilyEvidence.GROUP_TITLES_KEPT, count("capture_seen"))
+        db.noteGroupTitle("newest"); assertEquals(FamilyEvidence.GROUP_TITLES_KEPT, count("capture_seen")); assertTrue(db.isGroupTitle("newest")); assertFalse(db.isGroupTitle("first"))
     }
     @Test fun aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle() {
         activate(ScoresMethod.CAPTURE)
