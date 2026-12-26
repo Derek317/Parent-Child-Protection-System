@@ -110,6 +110,12 @@ class MissedAlertsTest : UploadTestBase() {
         l.get().onNotificationPosted(reply(1)); alertsOnly(); advance(minute); l.get().onNotificationPosted(reply(2))
         assertEquals("both routes", List(2) { "invented_friend: own.handle|$key|" }, sent()); assertTrue(rows().all { it.optBoolean("same_name") }); l.destroy()
     }
+    @Test fun aGroupsTitleIsRememberedAlsoWhenItsNotificationMakesNoRecord() {
+        val l = listener(); l.get().onListenerConnected(); advance(minute)
+        l.get().onNotificationPosted(plain(1, "Invented Club 7: own.handle", "hello there").apply {
+            notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle"); notification.extras.putBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, true) })
+        assertTrue(sent().isEmpty()); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle(RiskLocal.groupTitles("Invented Club 7", "").single())); assertFalse(it.isGroupTitle("invented_friend")) }; l.destroy()
+    }
     @Test fun theSameHoldsWhenTheChatHasATitleOfItsOwn() {
         val l = listener(); l.get().onListenerConnected()
         for ((n, outgoing) in listOf(true, false).withIndex()) {

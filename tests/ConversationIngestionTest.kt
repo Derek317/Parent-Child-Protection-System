@@ -66,15 +66,14 @@ class ConversationIngestionTest {
         assertEquals("child",capturedRows().single().getString("conversation_label"))
         assertEquals("group",capturedRows().single().getString("conversation_kind"))
     }
-    @Test fun plainNotificationWithOwnTitleDoesNotInventIncomingAuthorship(){
+    @Test fun plainNotificationWithOwnTitleMayBeTheChildsReplyAndIsNotRecorded(){
         val n=Notification.Builder(ctx,"test").setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("Child Display Name").setContentText("sender not exposed").build()
         n.extras.putCharSequence(Notification.EXTRA_CONVERSATION_TITLE,"Alice")
         n.extras.putParcelable(Notification.EXTRA_MESSAGING_PERSON,Person.Builder().setName("Child Display Name").build())
         val c=Robolectric.buildService(IgNotificationListener::class.java).create()
         try{c.get().onNotificationPosted(StatusBarNotification("com.instagram.android","com.instagram.android",77,null,0,0,0,n,android.os.UserHandle.getUserHandleForUid(0),2000))}finally{c.destroy()}
-        val row=capturedRows().single()
-        assertEquals("Alice",row.getString("conversation_label"));assertEquals("unknown",row.getString("direction"));assertEquals("",row.getString("author"))
+        assertTrue(capturedRows().isEmpty())
     }
     @Test fun selfTitleWithSeveralUnknownPeersDoesNotInventOneDirectConversation(){
         val me=Person.Builder().setName("child").build()

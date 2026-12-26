@@ -228,6 +228,11 @@ object GuardEngine {
             }
         }, waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
+    /** Child: a notification without a record of its own showed this title as a group's. */
+    fun noteGroupTitles(ctx: Context, titles: List<String>) {
+        fun note() = FamilyEvidence(ctx).use { db -> titles.forEach(db::noteGroupTitle) }
+        try { note() } catch (e: Exception) { if (locked(e)) writeLater("group:$titles") { note() } }
+    }
     /** Tests only: runs on a delivery worker as it ends, before it gives the delivery slot back. */
     @Volatile internal var beforeDeliveryWorkerEndsForTest: (() -> Unit)? = null
     /** A QR-join password check runs off the main thread; set and cleared on it, so the UI-thread checks refuse meanwhile and every attempt stays in order. */
@@ -3510,6 +3515,7 @@ class IgNotificationListener : NotificationListenerService() {
         // "friend: child" can be the child's reply: no record of it, whatever the chat is called.
         val mine=title.split(':','：').any{own(it.trim())}
         if(conversation.isBlank() || plain!=null && mine) {
+            if(conversationKind=="group" && conversation.isNotBlank())GuardEngine.noteGroupTitles(this,RiskLocal.groupTitles(conversation,title))
             if(plain!=null && GuardEngine.keywordMatch(plain))GuardEngine.reportOnce(this,"$title|${sbn.postTime}|$plain",Long.MAX_VALUE) { id ->
                 GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",RiskLocal.screenAlertName(this,title),if(mine)"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
                     extra=if(mine)JSONObject().put("same_name",true) else null)

@@ -38,7 +38,7 @@ internal object PlayEditionSkips {
                 flaggedIncomingFollowUpIsCapturedAndTheNotificationIsLeftAlone groupKeywordDoesNotFlagTheIndividualWhoseNameMatchesTheGroupTitle
                 groupTitleCannotGiveAnUnapprovedAuthorAnotherContactsTrust notificationBundleRetainsEarlierTrustedMessagesAndNullSenderOutgoing
                 oversizedNotificationBundleIsProcessedInBatchesWithoutLosingLaterMessages
-                ownNotificationTitleUsesTheStructuredPeerAndRecognizesTheChildPerson plainNotificationWithOwnTitleDoesNotInventIncomingAuthorship
+                ownNotificationTitleUsesTheStructuredPeerAndRecognizesTheChildPerson plainNotificationWithOwnTitleMayBeTheChildsReplyAndIsNotRecorded
                 unprefixedNotificationDoesNotInheritAccountFromEarlierNotification
             DiagnosticPrivacyTest: childIgnoringATrustedSenderDoesNotLogTheirName
             MonitoringNoticeGateTest: alertOnlyModeIsGatedToo captureRunsWhileTheNoticeCanShow
