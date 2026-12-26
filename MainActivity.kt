@@ -2170,8 +2170,19 @@ object GuardEngine {
             put("ts_ms", System.currentTimeMillis())
             put("time", nowDateTimeStr())
         }.toString()
+        prefs(ctx).edit().putLong(TRUSTED_SENT_MS, System.currentTimeMillis()).apply()
         postEncryptedToChannel(ctx, topic, token, plain, null)
     }
+
+    /** Parent: the child's verified record names another trusted list than this phone's (an update was lost or came too late, for example
+     *  while the child phone was stopped): send the list again, an hour after the last time at the earliest. */
+    private fun repostTrustedIfDifferent(ctx: Context, record: JSONObject, now: Long = System.currentTimeMillis()) {
+        val self = getChildSelfHandle(ctx)
+        val onChild = (record.opt("trusted_csv") as? String ?: return).split(",").filter { it.isNotEmpty() && it != self }.toSet()
+        if (onChild == getTrustedHandles(ctx) || now - prefs(ctx).getLong(TRUSTED_SENT_MS, 0L) in 0 until 3_600_000L) return
+        syncTrustedFromParent(ctx)
+    }
+    private const val TRUSTED_SENT_MS = "trusted_sent_ms"
 
     /** Runs [block] while holding the session lock, so a state change cannot interleave with a capture or a relay line. */
     internal fun <T> withSessionLock(block: () -> T): T = synchronized(pollLock) { block() }
@@ -2740,6 +2751,7 @@ object GuardEngine {
                     if (reason in setOf("heartbeat_ok", "pairing_verified", "tamper_attempt", "test_alert") && verified != null) {
                         recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs, report = inner.optString("sender") == HEARTBEAT_SENDER, receipt = DeliveryHealth.receipt(inner))
                     }
+                    if (verified != null) try { repostTrustedIfDifferent(ctx, inner) } catch (_: Exception) {}
                     // The child's own time, but never longer than a private time can be.
                     if (reason == "unlock_used" && verified != null && inner.has(PRIVATE_UNTIL)) prefs(ctx).edit()
                         .putLong(PRIVATE_UNTIL, minOf(inner.optLong(PRIVATE_UNTIL), msgTs + UNLOCK_CODE_MS, wallClock() + UNLOCK_CODE_MS)).apply()
