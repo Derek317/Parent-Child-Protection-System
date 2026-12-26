@@ -279,7 +279,7 @@ internal object ScoresUi {
             L("子女已同意，但子女手機目前沒有在分析（可能是雙向擷取尚未確認，或擷取已停止）。在恢復之前不會有新的分數；在這個模式下你也不會收到訊息內容。", "Your child agreed, but their phone is not analysing right now (two-way capture may not be confirmed yet, or capture has stopped). There will be no new scores until it resumes; in this mode you do not receive message content."),
             L("下一步：請確認子女手機已確認雙向擷取的範圍，而且手機有在充電。", "Next step: check that your child's phone has confirmed the two-way capture scope and that the phone is charging."))
         ScoresPage.WITHDRAWN -> StateCopy(L("子女已撤回同意", "Your child withdrew agreement"),
-            L("子女已撤回同意，分析已停止，子女手機上儲存的訊息已刪除。你之前收到的分數仍會留在這裡，但不再更新。", "Your child withdrew agreement, analysis has stopped, and the messages stored on your child's phone were deleted. Scores you received earlier stay here but are no longer updated."),
+            L("子女已撤回同意，分析已停止。子女手機會刪除為分析儲存的訊息；如一時未能刪除，會自動再試。你之前收到的分數仍會留在這裡，但不再更新。", "Your child withdrew agreement and analysis has stopped. Your child's phone deletes the messages stored for analysis; if it cannot do so at once, it tries again by itself. Scores you received earlier stay here but are no longer updated."),
             L("下一步：如要再次使用，請先在「家庭」頁關閉僅分數模式，再重新開啟；子女需要重新同意。", "Next step: to use it again, first turn off scores-only mode on the \"Family\" page, then turn it on again; your child needs to agree again."))
         ScoresPage.EMPTY -> if (m.method == ScoresMethod.UPLOAD) StateCopy(L("暫時沒有分數", "No scores to show yet"),
             L("在子女匯入 Instagram 資料、而手機充電並完成分析之前，沒有任何對話被檢查。", "Nothing is checked until your teen imports an Instagram export and their phone has analysed it while charging.") +
@@ -456,7 +456,7 @@ internal object ScoresChildCopy {
     val EXPORT_RUNNING get() = L("正在讀取檔案…\nReading the file…", "Reading the file…")
     val EXPORT_CANCEL get() = L("取消匯入 / Cancel import", "Cancel import")
     val KEY_CHANGED_TITLE get() = L("Convoy · 請再匯入 Instagram 資料 (Please import again)", "Convoy · Please import again")
-    val KEY_CHANGED_TEXT get() = L("家庭金鑰已更新，這部手機上已匯入的訊息已刪除。請再匯入一次。\nThe family key changed, and the messages imported on this phone were deleted. Please import again.", "The family key changed, and the messages imported on this phone were deleted. Please import again.")
+    val KEY_CHANGED_TEXT get() = L("家庭金鑰已更新，這部手機上已匯入的訊息不能再使用，並會刪除。請再匯入一次。\nThe family key changed. The messages imported on this phone can no longer be used and are deleted. Please import again.", "The family key changed. The messages imported on this phone can no longer be used and are deleted. Please import again.")
     val RECONSENT_NOTICE_TITLE get() = L("Convoy · 請再次決定 (Please decide again)", "Convoy · Please decide again")
     val RECONSENT_NOTICE_TEXT get() = L("AI 風險分析的說明已更新，分析已停止，為分析儲存的訊息已刪除。打開 Convoy 閱讀並決定。\nThe explanation of AI risk analysis was updated. Analysis has stopped and the messages stored for it were deleted. Open Convoy to read it and decide.", "The explanation of AI risk analysis was updated. Analysis has stopped and the messages stored for it were deleted. Open Convoy to read it and decide.")
     val EXPORT_PICKER_MISSING get() = L("找不到檔案選擇器。\nNo file picker is available.", "No file picker is available.")
