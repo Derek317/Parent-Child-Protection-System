@@ -81,6 +81,7 @@ class PlayWordingTest : UploadTestBase() {
         activate(ScoresMethod.UPLOAD); policy(false)
         fun cards() = on("overview") { a -> UiSupport.all(UiSupport.current(a)).count { it.tag == "scores_hold_card" } }
         assertFalse(RiskLocal.captureHeld(ctx)); assertEquals(0, cards())
+        assertEquals("the gate stays shut", RiskCapture.UPLOAD, RiskLocal.captureMode(ctx)); assertTrue(RiskLocal.uploadOnly(ctx))
         // A phone that an earlier version left waiting for that answer is not asked either.
         prefs.edit().putBoolean("scores_capture_held", true).commit()
         assertFalse(RiskLocal.captureHeld(ctx)); assertEquals(0, cards())
