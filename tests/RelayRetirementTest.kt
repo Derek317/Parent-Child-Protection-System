@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 @Config(sdk=[28])
 class RelayRetirementTest {
     private val ctx:Application get()=RuntimeEnvironment.getApplication()
-    @Before fun reset(){LocalVault.preferences(ctx).edit().clear().commit();GuardEngine.setRole(ctx,"parent")}
+    @Before fun reset(){LocalVault.preferences(ctx).edit().clear().commit();GuardEngine.setRole(ctx,"parent");Lang.choose(ctx,"zh")}
     private var lastMessage=""
     private fun retire(url:String):Boolean {
         val method=CloudRelay::class.java.getDeclaredMethod("retireRoom",android.content.Context::class.java,String::class.java,kotlin.jvm.functions.Function2::class.java)
