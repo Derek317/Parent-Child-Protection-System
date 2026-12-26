@@ -115,7 +115,7 @@ class RiskTagsTest {
         assertEquals(emptySet<String>(), RiskTags.of(listOf(me("keep this between us, add me on snap"), them("ok"))))
     }
 
-    @Test fun everyTagHasABilingualLabel() {
-        for (tag in RiskTags.IDS) assertTrue(tag, RiskTags.label(tag).matches(Regex("""\p{IsHan}.* · [a-z].*""")))
+    @Test fun everyTagHasAChineseLabelWithoutTheEnglishCopy() {
+        for (tag in RiskTags.IDS) assertTrue(tag, RiskTags.label(tag).matches(Regex("""\p{IsHan}+""")))
     }
 }

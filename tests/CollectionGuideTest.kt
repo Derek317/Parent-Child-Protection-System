@@ -186,7 +186,7 @@ class CollectionGuideTest : UploadTestBase() {
         val r = import(oneFile()); assertEquals(ImportResult.OK, r.result); assertEquals(1, count("risk_store")); assertNotNull("scored at the next charge", afterImportJob())
         assertEquals(0L, RiskLocal.lastImport(ctx)); assertTrue(RiskLocal.importReminderDue(ctx, System.currentTimeMillis() + 8 * day))
         assertTrue("the parent's request stays open", RiskLocal.importRequestPending(ctx))
-        val line = "not the whole .zip, so the weekly reminder stays"
+        val line = "所以每週提醒會繼續"
         assertTrue(ScoresChildCopy.exportResult(r).second.contains(line))
         val all = import(export()); assertFalse(ScoresChildCopy.exportResult(all).second.contains(line)); assertTrue(RiskLocal.lastImport(ctx) > 0); assertFalse(RiskLocal.importRequestPending(ctx))
     }

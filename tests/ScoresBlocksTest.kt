@@ -169,7 +169,7 @@ class ScoresBlocksTest : UploadTestBase() {
         try {
             UiSupport.nav(c.get(), "overview"); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val line = UiSupport.all(c.get().window.decorView).filterIsInstance<android.widget.TextView>().single { it.tag == "scores_partly_read" }.text.toString()
-            assertTrue(line, line.contains("3") && line.contains("messages not analysed"))
+            assertTrue(line, line.contains("部分訊息未分析的聊天：3 個"))
         } finally { c.pause().stop().destroy() }
         assertNull(ScoresUi.partlyReadText(0)); assertNull(ScoresChildCopy.partlyRead(0))
         assertTrue(ScoresUi.partlyReadText(2)!!.let { it.contains("2") && it.contains("部分訊息") })

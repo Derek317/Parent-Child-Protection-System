@@ -47,7 +47,7 @@ class ImportFileSafetyTest : UploadTestBase() {
             assertEquals(name, ImportResult.HTML_FORMAT, InstagramImport.run(ctx, ByteArrayInputStream(bytes)).result); assertEquals(name, 0, count("risk_store"))
         }
         val (title, body) = ScoresChildCopy.exportResult(ImportSummary(ImportResult.HTML_FORMAT))
-        assertTrue(title.contains("HTML")); for (words in listOf("JSON", "Format", "格式", "Nothing was stored")) assertTrue(words, body.contains(words))
+        assertTrue(title.contains("HTML")); for (words in listOf("JSON", "格式", "沒有儲存任何內容")) assertTrue(words, body.contains(words))
         assertTrue("the guide says so before the download", ScoresChildCopy.EXPORT_GUIDE_STEPS.any { it.contains("JSON") && it.contains("HTML") })
         assertTrue("other pages in the zip do not matter", InstagramExport.parse(ByteArrayInputStream(zip("start_here.html" to page, "inbox/bea_1/message_1.json" to export(message("hi")))), null).result == ImportResult.OK)
     }
@@ -56,7 +56,7 @@ class ImportFileSafetyTest : UploadTestBase() {
         val unlisted = JSONObject().put("messages", JSONArray(listOf(friend, teen).map { JSONObject().put("sender_name", it).put("timestamp_ms", System.currentTimeMillis() - 3_600_000L).put("content", "hi") })).toString().toByteArray()
         val r = InstagramImport.run(ctx, ByteArrayInputStream(zip("inbox/chat/message_1.json" to unlisted)))
         assertEquals(ImportResult.TEEN_UNKNOWN, r.result); assertEquals(0, count("risk_store"))
-        val body = ScoresChildCopy.exportResult(r).second; assertTrue(body, body.contains("Ask Instagram for the export again") && body.contains("JSON")); assertFalse(body.contains("single HTML file"))
+        val body = ScoresChildCopy.exportResult(r).second; assertTrue(body, body.contains("JSON") && body.contains("要求匯出")); assertFalse(body.contains("HTML"))
     }
     @Test fun aHugeHtmlFileIsRefusedFromItsFirstCharacters() {
         val file = Endless("<html><ul>".toByteArray(), ' '.code.toByte())
@@ -93,7 +93,7 @@ class ImportFileSafetyTest : UploadTestBase() {
         })
         assertTrue(InstagramImport.start(ctx, uri))
         assertFalse(InstagramImport.running); assertEquals(ImportResult.TIMED_OUT, InstagramImport.last!!.result); assertEquals(0, count("risk_store"))
-        assertTrue(ScoresChildCopy.exportResult(InstagramImport.last!!).second.contains("Nothing was stored"))
+        assertTrue(ScoresChildCopy.exportResult(InstagramImport.last!!).second.contains("沒有儲存任何內容"))
     }
     @Test fun anImportWhoseFileNeverAnswersEndsAfterFifteenMinutes() {
         activate(ScoresMethod.UPLOAD)
