@@ -113,8 +113,8 @@ class ParentAlertsTest {
                 if (code[i++] != '"') continue
                 val s = StringBuilder()
                 while (i < code.length && code[i] != '"') {
-                    if (code.startsWith("${"$"}{", i)) { var depth = 0; do { if (code[i] == '{') depth++ else if (code[i] == '}') depth--; i++ } while (depth > 0); s.append('5') }
-                    else { if (code[i] == '\\') i++; s.append(code[i++]) }
+                    if (code.startsWith("${"$"}{", i)) { var depth = 0; i++; do { if (code[i] == '{') depth++ else if (code[i] == '}') depth--; i++ } while (depth > 0); s.append('5') }
+                    else if (code[i] == '\\') { s.append(if (code[i + 1] == 'n') '\n' else code[i + 1]); i += 2 } else s.append(code[i++])
                 }
                 i++; found += s.toString()
             }

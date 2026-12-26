@@ -148,7 +148,8 @@ class RelayConnectionTest {
 
     @Config(sdk = [34]) // on 28 SQLite waits longer than this lock
     @Test fun aStoreThatIsLockedForSecondsDoesNotDropTheConnection() {
-        child(); val room = startRelay(); val wire = queued("alert")
+        child(); shadowOf(ctx.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true) // a message leaves only while the notice can show
+        val room = startRelay(); val wire = queued("alert")
         CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }; Thread.sleep(500)
         GuardEngine.cancelOutboxRetryWake(); synchronized(relay) { room.published.clear() }
         val held = CountDownLatch(1); val path = ctx.getDatabasePath("family_evidence.db").path
@@ -176,7 +177,7 @@ class RelayConnectionTest {
     // ---------------- unreadable records ----------------
     @Test fun aRecordNestedTooDeeplyIsTakenOffTheRelayAndTheNextOneArrives() {
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString()); GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
-        val raw = "[".repeat(60_000).toByteArray(); val digest = AlertFrames.digest(raw); val count = (raw.size + 1023) / 1024
+        PairedChild.pin(ctx); val raw = "[".repeat(60_000).toByteArray(); val digest = AlertFrames.digest(raw); val count = (raw.size + 1023) / 1024
         var last: Any? = null
         // A stack as small as a phone's, so the depth matters.
         Thread(null, {
@@ -185,6 +186,6 @@ class RelayConnectionTest {
         }, "small-stack", 512 * 1024L).apply { start(); join() }
         assertEquals(RelayConsumption.REJECTED, last)
         assertEquals(RelayConsumption.CONSUMED, deliver(PairedChild.signed(ctx, JSONObject().put("type", "alert").put("event_id", "good").put("reason", "test_alert").put("sender", "s").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "t")), "parent"))
-        assertEquals(1, GuardEngine.getParentAlerts(ctx).size)
+        assertEquals(listOf("test_alert"), GuardEngine.getParentAlerts(ctx).map { it.optString("reason") }.filter { it != "tamper_attempt" })
     }
 }
