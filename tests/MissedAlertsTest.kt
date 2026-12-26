@@ -104,6 +104,12 @@ class MissedAlertsTest : UploadTestBase() {
         l.get().onNotificationPosted(seen); l.get().onNotificationPosted(list); assertEquals("written during private time", 1, sent().size)
         advance(minute); l.get().onNotificationPosted(plain(5, "Instagram", "naked")); assertEquals(2, sent().size); l.destroy()
     }
+    @Test fun aTitleThatHoldsTheChildsNameMayBeTheirReplySoItsTextStaysOut() {
+        val l = listener(); l.get().onListenerConnected(); advance(minute)
+        fun reply(id: Int) = plain(id, "invented_friend: own.handle", "send me a pic").apply { notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle") }
+        l.get().onNotificationPosted(reply(1)); alertsOnly(); advance(minute); l.get().onNotificationPosted(reply(2))
+        assertEquals("both routes", List(2) { "invented_friend: own.handle|$key|" }, sent()); assertTrue(rows().all { it.optBoolean("same_name") }); l.destroy()
+    }
     @Test fun aChatThatCannotBeNamedGetsANeutralNameInScoresOnlyMode() {
         activate(ScoresMethod.CAPTURE); val l = listener(); l.get().onListenerConnected(); advance(minute)
         val n = plain(2, "own.handle : Invented Club 7", "send me a pic").apply { notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle") }
@@ -153,7 +159,7 @@ class MissedAlertsTest : UploadTestBase() {
     }
     @Test fun theChildsOwnWordsAreNotRepeatedInTheExtraAlert() {
         GuardEngine.captureMessages(ctx, listOf(CapturedText("invented_friend", "take it  off", "outgoing", "child", "", "notification", wall, "k", false, "direct")))
-        assertEquals(listOf("invented_friend|$key|"), sent().filter { it.contains(key) })
+        assertEquals(listOf("invented_friend|$key|"), sent().filter { it.contains(key) }); assertEquals("outgoing", rows().last { it.optString("type") == "alert" }.getString("direction"))
     }
 
     // ---- shown names ----

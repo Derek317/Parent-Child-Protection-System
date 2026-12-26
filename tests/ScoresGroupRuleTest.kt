@@ -67,6 +67,18 @@ class ScoresGroupRuleTest : UploadTestBase() {
         assertEquals("the alerts-only route agrees", RiskLocal.UNCONFIRMED_NAME, RiskLocal.screenAlertName(ctx, "Bea"))
         capture(note("Club", "group words", "Mallory", "group", 4000)); capture(screen("Club", "send nudes too")); assertEquals(RiskLocal.GROUP_NAME, alert()); assertEquals(RiskLocal.GROUP_NAME, RiskLocal.screenAlertName(ctx, "Club"))
     }
+    @Test fun aChatOnTheScreenThatNoNotificationHasNamedYetGetsANeutralName() {
+        activate(ScoresMethod.CAPTURE); capture(screen("Invented Club 7", "send nudes"))
+        assertEquals(RiskLocal.UNCONFIRMED_NAME, outbox().last { it.optBoolean("content_free") }.getString("sender")); assertFalse(outbox().toString().contains("Invented Club"))
+        FamilyEvidence(ctx).use { it.noteRiskDirect(scope, "bea", System.currentTimeMillis()) }
+        capture(screen("bea", "send nudes please")); assertEquals("bea", outbox().last { it.optBoolean("content_free") }.getString("sender"))
+    }
+    @Test fun anImportIsNotDeletedByAnEarlierDeletionThatStillWaited() {
+        activate(ScoresMethod.UPLOAD); prefs.edit().putBoolean("scores_wipe_pending", true).commit()
+        val now = System.currentTimeMillis()
+        val file = zip(normal)
+        assertEquals(ImportResult.OK, import(file).result); assertTrue(count("risk_store") > 0); assertTrue(RiskLocal.lastImport(ctx) >= now); assertFalse(RiskLocal.wipePending(ctx))
+    }
     @Test fun aGroupsTitleIsRememberedPastTheCleanUpAndANewPairing() {
         GuardEngine.setRole(ctx, "unconfigured"); QrPairing.pairChild(ctx); val old = scope; val far = System.currentTimeMillis() + 400L * 24 * hour
         FamilyEvidence(ctx).use { it.noteGroupTitle("form 3 trip"); it.markCaptured(old, "an ordinary message") }
