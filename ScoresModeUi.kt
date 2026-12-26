@@ -456,7 +456,7 @@ internal object ScoresChildCopy {
     val EXPORT_RUNNING get() = L("正在讀取檔案…\nReading the file…", "Reading the file…")
     val EXPORT_CANCEL get() = L("取消匯入 / Cancel import", "Cancel import")
     val KEY_CHANGED_TITLE get() = L("Convoy · 請再匯入 Instagram 資料 (Please import again)", "Convoy · Please import again")
-    val KEY_CHANGED_TEXT get() = L("家庭金鑰已更新，這部手機上已匯入的訊息已刪除。請再匯入一次。\nThe family key changed, and the messages imported on this phone were deleted. Please import again.", "The family key changed, and the messages imported on this phone were deleted. Please import again.")
+    val KEY_CHANGED_TEXT get() = L("家庭金鑰已更新，這部手機上已匯入的訊息不能再使用，並會刪除。請再匯入一次。\nThe family key changed. The messages imported on this phone can no longer be used and are deleted. Please import again.", "The family key changed. The messages imported on this phone can no longer be used and are deleted. Please import again.")
     val RECONSENT_NOTICE_TITLE get() = L("Convoy · 請再次決定 (Please decide again)", "Convoy · Please decide again")
     val RECONSENT_NOTICE_TEXT get() = L("AI 風險分析的說明已更新，分析已停止，為分析儲存的訊息已刪除。打開 Convoy 閱讀並決定。\nThe explanation of AI risk analysis was updated. Analysis has stopped and the messages stored for it were deleted. Open Convoy to read it and decide.", "The explanation of AI risk analysis was updated. Analysis has stopped and the messages stored for it were deleted. Open Convoy to read it and decide.")
     val EXPORT_PICKER_MISSING get() = L("找不到檔案選擇器。\nNo file picker is available.", "No file picker is available.")
