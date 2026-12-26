@@ -417,8 +417,8 @@ internal object RiskLocal {
         listOf(label, if (label == nameKey(author)) label.lastIndexOfAny(charArrayOf(':', '\uFF1A')).let { if (it > 0) label.take(it).trim() else label } else label).filter { it.isNotEmpty() }.distinct()
     }
     private fun groupTitles(r: JSONObject) = groupTitles(r.optString("conversation_label"), r.optString("author"))
-    /** Said to be a group once, by a notification, or set aside as one in the last 14 days. */
-    private fun knownGroup(db: FamilyEvidence, scope: String, r: JSONObject, now: Long) = groupTitles(r).any { db.isGroupTitle(scope, it) || db.riskExcluded(scope, it, now) }
+    /** Set aside as a group in the last 14 days, or said to be one at any time, unless notifications now call that name one-to-one: a group named like a person must not end the analysis of the private chat for good. */
+    private fun knownGroup(db: FamilyEvidence, scope: String, r: JSONObject, now: Long) = groupTitles(r).any { db.riskExcluded(scope, it, now) || db.isGroupTitle(scope, it) && !db.riskDirect(scope, it, now) }
     private fun nameKey(name: String) = name.trim().removePrefix("@").lowercase(Locale.ROOT)
 
     private val background = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "Risk report").apply { isDaemon = true } }

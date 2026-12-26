@@ -652,7 +652,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun noteRiskDirect(scope:String,threadKey:String,now:Long) {
         writableDatabase.insertWithOnConflict("risk_authors",null,ContentValues().apply{put("scope",scope);put("thread_index",index(scope,"direct_thread",threadKey));put("author_index","direct");put("seen_at",now)},SQLiteDatabase.CONFLICT_REPLACE)
     }
-    private fun riskDirect(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",
+    fun riskDirect(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",
         arrayOf(scope,index(scope,"direct_thread",threadKey),(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst()}
     /**
      * Child: sets a thread aside as a group chat (a group record, or a second incoming author): marks it first, then deletes
