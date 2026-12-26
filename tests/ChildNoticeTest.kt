@@ -83,17 +83,18 @@ class ChildNoticeTest {
             assertEquals("child",GuardEngine.getRole(ctx));assertTrue(queued().none{it.optString("reason")=="tamper_attempt"})
         } finally {c.pause().stop().destroy()}
     }
+    private val what=if(BuildConfig.CAPTURE_SERVICES)"擷取" else "分析"
     @Test fun withdrawingCollectionSendsOneContentFreeNoticeBeforeTransferStops() {
         var seen:List<JSONObject> = emptyList()
         GuardEngine.beforeFamilySwitch={seen=queued()}
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
             call(a,"showCapturePrivacy",MainActivity::class.java.getDeclaredMethod("currentTheme").apply{isAccessible=true}.invoke(a))
-            all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="停止擷取及傳送，並捨棄待傳內容"}.performClick()
+            all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="停止${what}及傳送，並捨棄待傳內容"}.performClick()
             waitFor("withdrawal"){!GuardEngine.collectionAllowed(ctx)}
             val notice=seen.filter{it.optString("reason")=="tamper_attempt"}
             assertEquals(1,notice.size)
-            assertTrue(notice[0].optString("text").contains("停止擷取"))
+            assertTrue(notice[0].optString("text").contains("停止$what"))
             assertFalse(GuardEngine.transferAllowed(ctx))
         } finally {c.pause().stop().destroy()}
     }
@@ -132,7 +133,7 @@ class ChildNoticeTest {
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
             call(a,"showCapturePrivacy",MainActivity::class.java.getDeclaredMethod("currentTheme").apply{isAccessible=true}.invoke(a))
-            val button=all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="停止擷取及傳送，並捨棄待傳內容"}
+            val button=all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="停止${what}及傳送，並捨棄待傳內容"}
             GuardEngine.withdrawFault={throw IllegalStateException("simulated failure while applying the stop")}
             button.performClick()
             waitFor("failure message"){org.robolectric.shadows.ShadowToast.shownToastCount()>=2}

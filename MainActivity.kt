@@ -308,7 +308,7 @@ object GuardEngine {
                     if (discardPending) discardAllPending(ctx)
                     relayGeneration++; CloudRelay.disconnect()   // ends a delivery that is running
                 }
-                told = noticeToParent(ctx, "Capture Control", "子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。", noticeWaitMs, event)
+                told = noticeToParent(ctx, "Capture Control", if (captureServicesAvailable) "子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。" else "子女已在此手機停止分析與傳送。之後不會再有新的分數或提醒送到家長手機。", noticeWaitMs, event)
                 if (told) prefs(ctx).edit().putLong("withdraw_notice_rt", monotonicClock()).putString("withdraw_notice_boot", bootMarker(ctx)).apply()
             }
         } catch (_: Exception) { }
@@ -1538,7 +1538,7 @@ object GuardEngine {
         val notification = Notification.Builder(ctx, "child_disclosure")
             .setSmallIcon(notificationIcon(ctx)).setColor(NOTIFICATION_COLOR)
             .setContentTitle(if (collectionAllowed(ctx) && privateUntil.isNotEmpty()) L("Convoy · 私人時間至 $privateUntil", "Convoy · Private time until $privateUntil") else if (!collectionAllowed(ctx)) (if (!captureServicesAvailable) L("Convoy · 分析及傳送已停止", "Convoy · Analysis and sending stopped") else L("Convoy · 擷取及傳送已停止", "Convoy · Capture and sending stopped")) else if (active) L("Convoy · 子女監察模式", "Convoy · Child monitoring mode") else L("Convoy · 子女模式等待設定", "Convoy · Child mode waiting for setup"))
-            .setContentText(if (collectionAllowed(ctx) && privateUntil.isNotEmpty()) L("現時不讀取、分析或傳送訊息。", "No messages are read, analysed or sent now.") else if(!collectionAllowed(ctx))(if(!captureServicesAvailable)L("不分析新內容，也不傳送待傳記錄。", "Not analysing new content or sending queued records.") else L("不擷取新內容，也不傳送任何記錄；只會查看家長有否解除配對或更新金鑰。", "Not capturing new content or sending any records. It only checks whether your parent released this phone or updated the key.")) else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else if(!captureServicesAvailable)ScoresChildCopy.PLAY_EDITION else L("IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。", "Instagram alerts are sent encrypted to the paired parent. Tap to see permissions and status.")))
+            .setContentText(if (collectionAllowed(ctx) && privateUntil.isNotEmpty()) L("現時不讀取、分析或傳送訊息。", "No messages are read, analysed or sent now.") else if(!collectionAllowed(ctx))(if(!captureServicesAvailable)L("不分析新內容，也不傳送任何記錄；只會查看家長有否解除配對或更新金鑰。", "Not analysing new content or sending any records. It only checks whether your parent released this phone or updated the key.") else L("不擷取新內容，也不傳送任何記錄；只會查看家長有否解除配對或更新金鑰。", "Not capturing new content or sending any records. It only checks whether your parent released this phone or updated the key.")) else RiskLocal.disclosure(ctx,if(fullCaptureEnabled(ctx))captureScopeSummary(ctx) else if(!captureServicesAvailable)ScoresChildCopy.PLAY_EDITION else L("IG 警報會加密傳送給已配對的家長。點按查看權限及狀態。", "Instagram alerts are sent encrypted to the paired parent. Tap to see permissions and status.")))
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
         try { manager.notify(7001, notification) } catch (_: SecurityException) { /* Permission changed while posting. */ }
     }
