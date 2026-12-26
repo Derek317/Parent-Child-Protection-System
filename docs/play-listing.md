@@ -18,7 +18,7 @@ A teen shares risk scores for Instagram chats with a parent. No message text.
 
 **Full description (English):**
 
-Convoy is a family safety app for a parent and a teen who both agree to use it. It is a monitoring app: the parent receives information from the teen's phone, and the teen's phone shows a permanent notice while Convoy is set up. If notifications are not allowed, the notice cannot show and analysis pauses.
+Convoy is a family safety app for a parent and a teen who both agree to use it. It is a monitoring app: the parent receives information from the teen's phone, and the teen's phone shows a permanent notice while Convoy is set up. If notifications are not allowed, the notice cannot show and analysis pauses. On recent Android versions the notice can be swiped away; the app then shows it again by itself later.
 
 How it works
 - The teen downloads their own Instagram data, in JSON format, with Instagram's "Export your information" tool and imports the file into Convoy on their own phone.
@@ -49,7 +49,7 @@ Limits you should know
 | Requirement | How the build meets it |
 |---|---|
 | `isMonitoringTool` manifest flag | `child_monitoring`, set in every build |
-| Persistent notification while the app runs | Shown on the teen's phone whenever it is paired. If notifications are not allowed it cannot show, and analysis pauses |
+| Persistent notification while the app runs | Shown on the teen's phone whenever it is paired. If notifications are not allowed it cannot show, and analysis pauses. If it is swiped away, the app shows it again by itself later |
 | No hiding or disguising | The app has a launcher icon and name on both phones; no stealth mode exists |
 | Listing discloses all monitoring | The "How it works" section above lists everything the parent receives |
 | Only parents monitoring children | Stated in the listing and in the Terms; both phones must accept the Terms |
