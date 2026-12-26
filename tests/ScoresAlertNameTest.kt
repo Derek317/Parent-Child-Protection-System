@@ -82,6 +82,7 @@ class ScoresAlertNameTest : UploadTestBase() {
             for (quiet in listOf(unsaid, forged)) assertEquals("帳戶 · someone（未說明誰寫）", shown(quiet))
         } finally { c.pause().stop().destroy() }
         assertTrue("the consent page says it", ScoresChildCopy.consentPoints(false, ScoresMethod.CAPTURE).any { it.second.contains("also when you wrote it") })
+        assertTrue(ScoresChildCopy.consentPoints(false, ScoresMethod.CAPTURE).any { it.second.contains("Its title is then sent as the account name") && it.second.contains("群組名稱會當作帳戶名稱傳送") })
         assertTrue("manual upload raises no alerts", ScoresChildCopy.consentPoints(false, ScoresMethod.UPLOAD).none { it.second.contains("also when you wrote it") })
     }
     @Test fun withoutACurrentAgreementAnAlertCarriesNothingNew() {
