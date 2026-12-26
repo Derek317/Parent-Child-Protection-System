@@ -43,6 +43,8 @@ internal object PlayEditionSkips {
             DiagnosticPrivacyTest: childIgnoringATrustedSenderDoesNotLogTheirName
             MonitoringNoticeGateTest: alertOnlyModeIsGatedToo captureRunsWhileTheNoticeCanShow
             OutboxTextFilterTest: acceptingScoresModeDiscardsQueuedTextOnAQrPairedChild changingCaptureOptionsKeepsTamperAndScoreRecordsButDropsText
+            PrivateTimeTest: endingItByHandLetsLaterMessagesThrough laterNotificationsLeaveOutWhatWasWrittenInIt nothingIsStoredOrAnalysedInScoresOnlyMode
+                nothingIsTakenFromNotificationsOrTheScreenAndCheckInsContinue theScreenAfterwardsIsOnlyAStartingPoint
             RecoveryFlowTest: structuredIncomingSenderCannotBeReplacedByBodyPrefix
             ScoresAlertNameTest: anAlertAboutAGroupNamesTheWriterAndNeverTheGroupsTitle anAlertOnTheChildsOwnWordsSaysThatTheChildWroteThem
                 withoutACurrentAgreementAnAlertCarriesNothingNew aGroupNoticeWithoutAMessageListNeverSendsItsTitleNorDoesALaterScreenRead
