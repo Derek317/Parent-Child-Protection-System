@@ -76,7 +76,7 @@ class PhoneProofTest {
         prefs.edit().clear().commit(); ctx.deleteDatabase("family_evidence.db"); GuardEngine.forgetLivePairingsForTest(); Lang.choose(ctx, "en"); ParentUiAuthFixture.autoApprove = true
         PhoneProof.roots = setOf(MessageDigest.getInstance("SHA-256").digest(root.public.encoded).joinToString("") { "%02x".format(it) })
     }
-    @After fun restore() { PhoneProof.roots = PhoneProof.GOOGLE_ROOTS }
+    @After fun restore() { PhoneProof.roots = PhoneProof.GOOGLE_ROOTS; Lang.choose(ctx, "auto") }
 
     @Test fun onlyAStatementThatHoldsInEveryPartIsAProof() {
         assertTrue(proves(statement(challenge))); assertTrue(proves(statement(challenge, level = 2, name = "app.family.convoy")))
