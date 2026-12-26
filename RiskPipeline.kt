@@ -153,9 +153,13 @@ internal object RiskModelStore {
     fun engineUnavailable(ctx: Context): Boolean = prefs(ctx).getString(NATIVE_UNAVAILABLE, "") == installKey(ctx)
     /** The library is missing or cannot load: report engine_unavailable until the app is updated. */
     fun markNativeUnavailable(ctx: Context) { prefs(ctx).edit().putString(NATIVE_UNAVAILABLE, installKey(ctx)).commit() }
-    /** Deletes a `.part` file left by an interrupted import (not while an import is running). */
+    /** Deletes a `.part` file left by an interrupted import and an earlier version's model (not while an import is running). */
     fun cleanStale(ctx: Context) {
-        if (!importing.get()) File(directory(ctx), RiskModelSpec.FILE_NAME + ".part").delete()
+        if (!importing.get()) deleteOthers(ctx)
+    }
+    /** Only [file] belongs here. An earlier version's model has another name, is never used again and takes 1.1 GB. */
+    private fun deleteOthers(ctx: Context) {
+        directory(ctx).listFiles()?.forEach { if (it.name != RiskModelSpec.FILE_NAME) it.delete() }
     }
     fun directory(ctx: Context) = File(ctx.applicationContext.filesDir, "risk")
     fun file(ctx: Context) = File(directory(ctx), RiskModelSpec.FILE_NAME)
@@ -204,7 +208,7 @@ internal object RiskModelStore {
         var done = false
         importing.set(true)
         try {
-            part.delete()   // a stale partial file must not count against the free space
+            deleteOthers(ctx)   // a stale partial file or an earlier model must not count against the free space
             if (!dir.isDirectory && !dir.mkdirs()) return RiskImportResult.IO_ERROR
             if (freeSpaceProbe(dir) - SPACE_MARGIN < expectedBytes) return RiskImportResult.NOT_ENOUGH_SPACE
             val digest = MessageDigest.getInstance("SHA-256")
@@ -247,7 +251,7 @@ internal object RiskModelStore {
     /** Deletes the file and wipes the scoring store. */
     fun remove(ctx: Context) {
         file(ctx).delete()
-        File(directory(ctx), RiskModelSpec.FILE_NAME + ".part").delete()
+        deleteOthers(ctx)
         prefs(ctx).edit().remove(VERIFY_FAILED).putBoolean(REMOVED_BY_PARENT, true).commit()
         RiskLocal.wipeData(ctx)
     }

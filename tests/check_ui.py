@@ -66,7 +66,7 @@ class Checks(unittest.TestCase):
   english,chinese=text.split('\n---\n')
   shape=lambda part:[re.match(r'#+ |- |',line).group() for line in part.split('# ',1)[1].splitlines() if line and not line.startswith('繁體中文')]
   self.assertEqual(shape(english),shape(chinese))
-  numbers=lambda part:sorted(re.findall(r'\d+',re.sub(r'\*\*(25 December 2026|2026 年 12 月 25 日)','',part)))
+  numbers=lambda part:sorted(re.findall(r'\d+',re.sub(r'\*\*(26 December 2026|2026 年 12 月 26 日)','',part)))
   self.assertEqual(numbers(english),numbers(chinese))
  def test_play_listing_and_policy_link_to_nothing_outside_the_play_edition(self):
   root=Path(__file__).resolve().parents[1]

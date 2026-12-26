@@ -1,5 +1,10 @@
 # Changelog
 
+## 6.2-hotfix.1 — documented 26 December 2026 (Hong Kong)
+
+- The analysis model is replaced by Beacon 2: in one research test it raised fewer alerts on sexual conversations with no known predator and on general ones, and missed fewer predator conversations; it was no better on newer flirting chats. Results and limits: [report](research/results/stage4-report.md).
+- The child phone deletes the old model file before it copies the new one. The app version stays 6.2.
+
 ## 6.2 — documented 26 December 2026 (Hong Kong)
 
 Signed pairings only, private time, the privacy policy in the app. Full notes: [6.2 release notes](docs/releases/6.2.md).

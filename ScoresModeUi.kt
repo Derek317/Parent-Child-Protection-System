@@ -715,7 +715,7 @@ internal object BundledModel {
     /** After a parent removed the model, installing the included copy again needs the parent's password. */
     fun needsPassword(ctx: Context): Boolean = RiskModelStore.removedByParent(ctx)
 
-    /** Called when the child role is set and when the app starts. Does nothing after a removal, after a failed copy, or while a copy runs. */
+    /** Called when the child role is set, when the app starts and at the child's regular check-in. Does nothing after a removal, after a failed copy, or while a copy runs. */
     fun maybeAutoInstall(ctx: Context): Boolean {
         val app = ctx.applicationContext
         if (ModelImportJob.running || RiskModelStore.removedByParent(app) || RiskModelStore.autoBlocked(app)) return false

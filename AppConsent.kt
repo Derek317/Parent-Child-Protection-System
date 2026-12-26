@@ -18,7 +18,7 @@ import java.time.Instant
 
 /** Installation-level acceptance; capture-scope and Android permission grants remain separate. */
 object AppConsent {
-    const val VERSION = "2026-12-25-v12"
+    const val VERSION = "2026-12-26-v13"
     const val TERMS_ASSET = "ig-guard-terms-of-service.md"
     /** This edition's own policy, copied by the build. Only shown: it is never part of the consent record. */
     const val POLICY_ASSET = "privacy-policy.md"

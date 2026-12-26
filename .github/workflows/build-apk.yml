@@ -645,7 +645,7 @@ jobs:
     env:
       # The one place the release model is fetched from (uploaded by hand to the `model-beacon` release; never in git).
       # Its last path segment must equal RiskModelSpec.FILE_NAME in RiskModel.kt; the packaging step checks that.
-      MODEL_URL: https://github.com/Derek317/Parent-Child-Protection-System/releases/download/model-beacon/qwen3-1.7b-beacon-Q4_K_M.gguf
+      MODEL_URL: https://github.com/Derek317/Parent-Child-Protection-System/releases/download/model-beacon/qwen3-1.7b-beacon2-Q4_K_M.gguf
     outputs:
       signed_verified: ${{ steps.verify.outputs.signed_verified }}
       model_packaged: ${{ steps.package_model.outputs.model_packaged }}

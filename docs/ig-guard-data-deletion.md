@@ -1,6 +1,6 @@
 # Convoy Data Deletion Instructions
 
-Updated: **25 December 2026 (Hong Kong)**. These steps describe **Convoy 6.2**, bundled Terms revision **2026-12-25-v12**. See the [release notes and known limits](releases/6.2.md). Safe Guard handles privacy requests at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com).
+Updated: **26 December 2026 (Hong Kong)**. These steps describe **Convoy 6.2**, bundled Terms revision **2026-12-26-v13**. See the [release notes and known limits](releases/6.2.md). Safe Guard handles privacy requests at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com).
 
 ## Declining initial terms is separate from deletion
 

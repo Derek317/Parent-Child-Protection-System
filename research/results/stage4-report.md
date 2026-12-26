@@ -190,3 +190,36 @@ Blind test: 500 conversations from PAN-12's official training half, which no mod
 Limits: the blind set is from the same source and era as Beacon's PAN-12 training data, so it shows generalisation to new predators of the same kind, not to another platform or to Hong Kong teenagers today; PAN-12 window labels are rough; the Cantonese is machine-translated and unreviewed; the third-style and handoff sets have been reused many times; the Zenodo record for PAN-12 lists no licence and its maintainers' derived-data repository warns against using models trained on it in practice; consent for the real transcripts and for Derek's contacts' chats is an open item for the Hong Kong privacy lawyer.
 
 Memory on a desktop processor (not a phone): with the engine's resident memory hard-capped at 300 MB, below the 1.1 GB file, Beacon gave identical answers about a third slower, so the memory-mapped model file can be streamed from storage. Non-reclaimable working memory was about 1.7 GB at a 4,096-token context and about 1.2 GB at 2,048 with the prompt cache off; these figures include desktop-build overhead.
+
+## Beacon 2: more research data, chosen by rules fixed first (26 December 2026)
+
+Beacon 2 is Beacon's recipe (same base model, instruction, settings and seed) with 888 more windows from the training half of PAN-12, all in English: 388 with a predator (labelled risk), 300 with sexual wording and no known predator (labelled potential) and 200 general ones (labelled low). Beacon had never seen a sexual conversation labelled as anything but risk.
+
+- File: `qwen3-1.7b-beacon2-Q4_K_M.gguf`, 1,107,408,736 bytes, SHA-256 `844085605d3c57fb9db78bdba80aac168fd3075133f998a96dffc4fe4c9f6d4e`.
+- Measured the way the app decides: a conversation is cut into the app's blocks of 30 messages, and it counts as flagged when the shown score of its highest block reaches 50.
+
+Final test, opened once, for this one candidate against Beacon. 700 PAN-12 conversations from the half no model was trained on, not used before:
+
+| Conversations flagged | Beacon | Beacon 2 | Change in points (95% interval) |
+| --- | --- | --- | --- |
+| Predator | 161/200 | 171/200 | +5.0 (+0.5 to +9.5) |
+| Sexual wording, no known predator | 76/200 | 26/200 | -25.0 (-31.5 to -19.0) |
+| General | 30/300 | 15/300 | -5.0 (-8.0 to -2.3) |
+
+Other sets, all reused many times except the first, and reported whatever they show (risk flagged · harmless flagged):
+
+| Set | Beacon | Beacon 2 |
+| --- | --- | --- |
+| 60 invented flirting chats labelled by Derek, new, never trained on (18 worrying · 29 fine) | 15/18 · 3/29 | 14/18 · 3/29 |
+| Real grooming transcripts, testing | 7/10 | 6/10 |
+| Derek's ordinary chats, testing | 0/37 | 0/37 |
+| PAN-12 windows, testing | 132/141 · 6/117 | 129/141 · 3/117 |
+| Third-style test | 112/120 · 9/55 | 113/120 · 8/55 |
+| Handoff 90-chat | 30/36 · 1/36 | 29/36 · 4/36 |
+| Handoff 60-chat | 18/24 · 3/12 | 22/24 · 3/12 |
+
+- **How it was chosen.** Ten candidates were trained in three rounds and compared on verification data only. None passed the selection rules as they were first extended: a rule on short predator windows, added after the first round, was stricter than what Beacon's own repeat runs reach. It was corrected after the third round, before the final test was opened, and only then did this candidate pass. The final test was made stricter at the same time.
+- **The gain is proven for conversations like PAN-12 only**: English, about 2012, adult volunteers posing as teenagers. On the flirting chats, the real transcripts and the other small sets there is no clear difference between the two models.
+- **A sexual conversation without pressure now usually gets a "potential" score and no alert.** That is Derek's decision of 26 December 2026. The conversations with sexual wording were picked by keywords and not checked by hand; the ages of the writers are unknown.
+- It still misses about one predator conversation in seven in this test. Nothing here shows that it reliably detects real grooming.
+- Recital test: each model got the first half of a chat and its free output was compared with the hidden rest. Pieces of 20 characters that were not already in the prompt, reproduced by Beacon 2, by Beacon, and by v4, which never saw any private or research chat: real transcripts used in training 0, 0 and 0 of 334; Derek's own chats used in training 96, 124 and 99 of 9,137, and not used 51, 47 and 43 of 6,390; the older PAN-12 windows 51, 73 and 67 of 80,718; the added ones (Beacon did not see them either) 90, 104 and 97 of 113,275. So Beacon 2 repeats no more than a model that never saw the text. The four longest pieces were repeated filler or near-copies of a line in the prompt. Training scores only the one-character answer, never the chat text. Limits: one decoding setting, one prompt length, 300 of the 888 added windows; it does not test whether someone could tell that a chat was used in training, and it cannot prove that the model never repeats training text.

@@ -6,10 +6,10 @@ import kotlin.math.exp
 
 /** Pure-Kotlin half of local risk scoring. Must match research/igrisk/scorers.py and train_lora.render. */
 internal object RiskModelSpec {
-    const val MODEL_NAME = "igguard/qwen3-1.7b-beacon-Q4_K_M"
-    const val FILE_NAME = "qwen3-1.7b-beacon-Q4_K_M.gguf"
+    const val MODEL_NAME = "igguard/qwen3-1.7b-beacon2-Q4_K_M"
+    const val FILE_NAME = "qwen3-1.7b-beacon2-Q4_K_M.gguf"
     const val FILE_BYTES = 1_107_408_736L
-    const val FILE_SHA256 = "5b873dbfa4c36fff10372f8c1cf28ae84182d6d41604bf8f8b83f21966debb5c"
+    const val FILE_SHA256 = "844085605d3c57fb9db78bdba80aac168fd3075133f998a96dffc4fe4c9f6d4e"
     val ANSWERS = listOf("0", "1", "2", "3", "U")
     val ANSWER_TOKEN_IDS = intArrayOf(15, 16, 17, 18, 52)
     const val WINDOW = 30

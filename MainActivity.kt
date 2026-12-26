@@ -689,6 +689,8 @@ object GuardEngine {
             eventId = eventId
         )
         RiskLocal.dailyReport(ctx)
+        // An update that brings another model leaves none installed, and nothing is analysed until it is copied: do not wait for someone to open the app.
+        try { BundledModel.maybeAutoInstall(ctx) } catch (_: RuntimeException) {}
         try { RiskScoringSchedule.sync(ctx) } catch (_: RuntimeException) { android.util.Log.w("IGGuard", "Risk scoring could not be scheduled") }
     }
 

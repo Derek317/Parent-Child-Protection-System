@@ -158,6 +158,19 @@ class ScoresModeChildTest {
         assertEquals(RiskModelState.UNSUPPORTED_DEVICE, RiskModelStore.state(ctx))
         assertEquals(RiskImportResult.UNSUPPORTED_DEVICE, RiskModelStore.importModel(ctx, ByteArrayInputStream(tinyBytes), {}, tinyBytes.size.toLong(), sha(tinyBytes)))
     }
+    @Test fun anUpdateWithAnotherModelKeepsTheStoredMessagesAndInstallsItAtTheNextCheckIn() {
+        activate(); capture(obs(text(1)))
+        val opener = RiskModelStore.bundledOpener; val runner = ModelImportJob.runner
+        val old = File(RiskModelStore.directory(ctx), "qwen3-1.7b-beacon-Q4_K_M.gguf")
+        try {
+            RiskModelStore.bundledOpener = { ByteArrayInputStream(tinyBytes) }; ModelImportJob.runner = { it.run() }
+            assertTrue(RiskModelStore.file(ctx).renameTo(old))
+            assertEquals(RiskModelState.MISSING, RiskModelStore.state(ctx)); assertFalse(RiskLocal.active(ctx))
+            GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
+            assertEquals(RiskModelState.INSTALLED, RiskModelStore.state(ctx)); assertFalse(old.exists())
+            assertTrue("the child is not asked again", RiskLocal.active(ctx)); assertEquals("nothing stored is lost", 1, count("risk_store"))
+        } finally { RiskModelStore.bundledOpener = opener; ModelImportJob.runner = runner; ModelImportJob.dismissResult() }
+    }
     @Test fun removingTheModelDeletesTheFileAndWipesTheStore() {
         activate(); capture(obs(text(1)))
         assertEquals(1, count("risk_store"))

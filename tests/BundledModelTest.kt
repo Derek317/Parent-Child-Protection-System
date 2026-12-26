@@ -66,6 +66,24 @@ class BundledModelTest {
         do shadowOf(Looper.getMainLooper()).idle() while (GuardEngine.passwordCheckRunning.get() && System.currentTimeMillis() < end && run { Thread.sleep(5); true })
     }
 
+    @Test fun anEarlierVersionsModelMakesRoomForTheIncludedOne() {
+        asset()
+        val old = File(RiskModelStore.directory(ctx).apply { mkdirs() }, "qwen3-1.7b-beacon-Q4_K_M.gguf").apply { writeBytes(tiny) }
+        // Room for one model only: the copy fits once the old file is gone.
+        RiskModelStore.freeSpaceProbe = { if (old.exists()) 0L else RiskModelStore.spaceNeeded() }
+        assertEquals(RiskModelState.MISSING, RiskModelStore.state(ctx))
+        assertTrue(BundledModel.maybeAutoInstall(ctx))
+        assertEquals(RiskImportResult.OK, ModelImportJob.result); assertEquals(RiskModelState.INSTALLED, RiskModelStore.state(ctx))
+        assertEquals(listOf(RiskModelSpec.FILE_NAME), RiskModelStore.directory(ctx).list()!!.toList())
+    }
+
+    @Test fun cleaningUpKeepsTheInstalledModelAndDeletesAnEarlierOne() {
+        asset(); assertTrue(BundledModel.maybeAutoInstall(ctx))
+        val old = File(RiskModelStore.directory(ctx), "qwen3-1.7b-beacon-Q4_K_M.gguf").apply { writeBytes(tiny) }
+        RiskModelStore.cleanStale(ctx)
+        assertFalse(old.exists()); assertEquals(RiskModelState.INSTALLED, RiskModelStore.state(ctx)); assertTrue(RiskModelStore.verify(ctx))
+    }
+
     @Test fun childWithMissingModelAndAnIncludedCopyInstallsItWithoutAPassword() {
         asset()
         assertEquals(RiskModelState.MISSING, RiskModelStore.state(ctx)); assertTrue(RiskModelStore.bundledModelPresent(ctx))
