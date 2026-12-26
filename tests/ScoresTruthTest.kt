@@ -131,18 +131,29 @@ class ScoresTruthTest : UploadTestBase() {
     }
 
     // ---------- a new family key ----------
+    /** The parent's own signed command, received as from the relay. */
+    private fun rotateKey() {
+        val parent = FamilySecurity.newSigningIdentity(); prefs.edit().putString("parent_command_public_key", parent.publicKey).commit(); val next = UUID.randomUUID().toString()
+        val command = JSONObject().put("type", "key_rotated").put("scope", scope).put("command_id", UUID.randomUUID().toString()).put("ts_ms", System.currentTimeMillis())
+            .put("new_token", next).put("new_pin", FamilySecurity.passwordVerifier(QrPairing.PASSWORD))
+        assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, JSONObject().put("event", "message").put("id", UUID.randomUUID().toString())
+            .put("message", GuardEngine.encryptPayload(token, FamilySecurity.signCommand(command, parent.privateKey).toString())).toString(), "child", null))
+        assertEquals(next, token)
+    }
     @Test fun aKeyUpdateTellsTheTeenToImportAgain() {
         activate(ScoresMethod.UPLOAD); assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(export())).result)
         InstagramImport.last = ImportSummary(ImportResult.OK, 1, 0, 4); manager.cancelAll()
-        GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true); RiskLocal.noteKeyChange(ctx)
+        rotateKey()
         assertEquals("the messages kept with the old key are gone", 0, count("risk_store"))
         assertNull("the card no longer says that they wait", InstagramImport.last); assertTrue(ScoresChildCopy.KEY_CHANGED_TITLE in notices())
         screen("overview") { assertTrue(tags(it).contains("scores_import_lost")) }
-        assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(export())).result)
+        assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(zipped(export()))).result)
         screen("overview") { assertFalse(tags(it).contains("scores_import_lost")) }
         // Nothing to say to a teen whose phone reads Instagram itself.
-        if (GuardEngine.captureServicesAvailable) { resetChild(); activate(ScoresMethod.CAPTURE); RiskLocal.noteKeyChange(ctx) } else InstagramImport.dismiss()
-        assertFalse(RiskLocal.importLost(ctx))
+        if (GuardEngine.captureServicesAvailable) { resetChild(); activate(ScoresMethod.CAPTURE); rotateKey(); assertFalse(RiskLocal.importLost(ctx)) }
+        // Nor to one who never imported anything.
+        InstagramImport.dismiss(); resetChild(); activate(ScoresMethod.UPLOAD); manager.cancelAll(); rotateKey()
+        assertFalse(RiskLocal.importLost(ctx)); assertFalse(ScoresChildCopy.KEY_CHANGED_TITLE in notices())
     }
 
     @Test fun aKeyUpdateIsConfirmedFirstWhileScoresOnlyModeIsOn() {
@@ -177,7 +188,7 @@ class ScoresTruthTest : UploadTestBase() {
         val state = ScoresModeState("p1", "valid", "accepted", false, null, null, 0, 0, now, now, false, true)
         val upload = ScoresUi.classify(ScoresModePolicy("p1", true, now - 30 * day, ScoresMethod.UPLOAD), state, emptyList(), active = true)
         assertEquals(ScoresPage.EMPTY, upload.page)
-        val copy = ScoresUi.copy(upload); assertTrue(copy.title.contains("尚未分析任何 Instagram 資料")); assertTrue(copy.next.contains("請子女匯入"))
+        val copy = ScoresUi.copy(upload); assertTrue(copy.title.contains("暫時沒有分數")); assertTrue(copy.next.contains("請子女匯入"))
         assertEquals("the overview says the same", copy.title, ScoresUi.overviewSummary(upload)); assertEquals("30 days without a score", ScoresUi.OLD_ANALYSIS_HINT, ScoresUi.oldAnalysisHint(upload, now)); assertNull(ScoresUi.oldAnalysisHint(upload.copy(policySentAt = now - 8 * day), now));
         val capture = ScoresUi.classify(ScoresModePolicy("p1", true, now - 30 * day, ScoresMethod.CAPTURE), state, emptyList(), active = true)
         assertTrue(ScoresUi.copy(capture).title.contains("分析進行中")); assertNull(ScoresUi.oldAnalysisHint(capture, now))

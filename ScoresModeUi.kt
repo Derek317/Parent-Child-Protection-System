@@ -280,7 +280,7 @@ internal object ScoresUi {
         ScoresPage.WITHDRAWN -> StateCopy(L("子女已撤回同意", "Your child withdrew agreement"),
             L("子女已撤回同意，分析已停止，子女手機上儲存的訊息已刪除。你之前收到的分數仍會留在這裡，但不再更新。", "Your child withdrew agreement, analysis has stopped, and the messages stored on your child's phone were deleted. Scores you received earlier stay here but are no longer updated."),
             L("下一步：如要再次使用，請先在「家庭」頁關閉僅分數模式，再重新開啟；子女需要重新同意。", "Next step: to use it again, first turn off scores-only mode on the \"Family\" page, then turn it on again; your child needs to agree again."))
-        ScoresPage.EMPTY -> if (m.method == ScoresMethod.UPLOAD) StateCopy(L("尚未分析任何 Instagram 資料", "No Instagram export has been analysed yet"),
+        ScoresPage.EMPTY -> if (m.method == ScoresMethod.UPLOAD) StateCopy(L("暫時沒有分數", "No scores to show yet"),
             L("在子女匯入 Instagram 資料、而手機充電並完成分析之前，沒有任何對話被檢查。", "Nothing is checked until your teen imports an Instagram export and their phone has analysed it while charging.") +
                 (m.state?.lastRun?.let { L("最近一次分析：${time(it)}，共 ${m.state.scoredCount} 個對話。", " Latest analysis: ${time(it)}, ${m.state.scoredCount} chats in total.") } ?: ""),
             L("下一步：請子女匯入 Instagram 資料。", "Next step: ask your teen to import an Instagram export."))
@@ -442,7 +442,7 @@ internal object ScoresChildCopy {
     fun exportPicker(): Intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
         .putExtra(Intent.EXTRA_MIME_TYPES, EXPORT_MIME_TYPES).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, DOWNLOADS_URI)
     val REMINDER_TITLE get() = L("Convoy · 是時候更新 Instagram 資料", "Convoy · Time to refresh your Instagram export")
-    val REMINDER_TEXT get() = L("你上次匯入 Instagram 資料已超過 7 天。打開 Convoy，按指引再下載及匯入一份新的資料。\nYour last Instagram import is more than 7 days old. Open Convoy and follow the guide to download and import a fresh export.", "Your last Instagram import is more than 7 days old. Open Convoy and follow the guide to download and import a fresh export.")
+    val REMINDER_TEXT get() = L("你已超過 7 天沒有匯入完整的 Instagram .zip。打開 Convoy，按指引再下載及匯入一份新的資料。\nYou have not imported a whole Instagram .zip for more than 7 days. Open Convoy and follow the guide to download and import a fresh export.", "You have not imported a whole Instagram .zip for more than 7 days. Open Convoy and follow the guide to download and import a fresh export.")
     // The parent asked for a fresh export: no content, and the parent is not told whether it was seen.
     val REQUEST_TITLE get() = L("Convoy · 你的家長請你更新 Instagram 資料", "Convoy · Your parent asks you to refresh your Instagram export")
     val REQUEST_TEXT get() = L("打開 Convoy，按指引下載及匯入一份新的資料。\nOpen Convoy and follow the guide to download and import a fresh export.", "Open Convoy and follow the guide to download and import a fresh export.")
@@ -461,8 +461,10 @@ internal object ScoresChildCopy {
             else {
                 val zh = if (s.unclear == 0) "" else "另有 ${s.unclear} 個對話沒有分析，因為檔案分不出當中的兩個人；家長會看到「需要檢視」。"
                 val en = if (s.unclear == 0) "" else " ${s.unclear} more chats were not analysed, because the file does not tell the two people in them apart; your parent sees \"needs review\"."
-                val english = "${s.conversations} one-to-one chats, ${s.messages} new messages; ${s.groups} group chats skipped.$en Analysis runs while the phone is charging. You can now delete the downloaded file from your phone."
-                L("已匯入 / Imported", "Imported") to L("${s.conversations} 個一對一對話，新增 ${s.messages} 則訊息；略過群組聊天 ${s.groups} 個。${zh}分析會在手機充電時進行。你現在可以從手機刪除下載的檔案。\n$english", english)
+                val zhOne = if (s.whole) "" else "這只是一個對話檔案，不是完整的 .zip，所以每週提醒會繼續。"
+                val enOne = if (s.whole) "" else " This was one message file, not the whole .zip, so the weekly reminder stays."
+                val english = "${s.conversations} one-to-one chats, ${s.messages} new messages; ${s.groups} group chats skipped.$en Analysis runs while the phone is charging. You can now delete the downloaded file from your phone.$enOne"
+                L("已匯入 / Imported", "Imported") to L("${s.conversations} 個一對一對話，新增 ${s.messages} 則訊息；略過群組聊天 ${s.groups} 個。${zh}分析會在手機充電時進行。你現在可以從手機刪除下載的檔案。$zhOne\n$english", english)
             }
         ImportResult.NOTHING_FOUND -> L("找不到訊息 / No messages found", "No messages found") to L("這個檔案裡沒有 Instagram 訊息檔（message_N.json）。沒有儲存任何內容。\nNo Instagram message files were found. Nothing was stored.", "No Instagram message files were found. Nothing was stored.")
         ImportResult.NOT_ALLOWED -> L("現在不能匯入 / Cannot import now", "Cannot import now") to if (noticeOff != null) L("$noticeOff。請先允許 Convoy 的通知，再匯入一次。沒有儲存任何內容。", "$noticeOff. Allow Convoy's notifications, then import again. Nothing was stored.") else L("需要你已同意手動上載，而且分析沒有暫停、私人時間已結束、模型有效。沒有儲存任何內容。\nYou must have agreed to manual upload, analysis must not be paused, private time must be over, and the model must be valid. Nothing was stored.", "You must have agreed to manual upload, analysis must not be paused, private time must be over, and the model must be valid. Nothing was stored.")

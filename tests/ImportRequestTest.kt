@@ -45,9 +45,9 @@ class ImportRequestChildTest : UploadTestBase() {
     private fun kept() = RiskLocal.importRequestAt(ctx) > 0
     private fun export(): ByteArray {
         val at = System.currentTimeMillis() - 2 * hour
-        return JSONObject().put("participants", org.json.JSONArray().put(JSONObject().put("name", "Bea Friend")).put(JSONObject().put("name", "alex_teen")))
+        return zipped(JSONObject().put("participants", org.json.JSONArray().put(JSONObject().put("name", "Bea Friend")).put(JSONObject().put("name", "alex_teen")))
             .put("messages", org.json.JSONArray().put(JSONObject().put("sender_name", "Bea Friend").put("timestamp_ms", at).put("content", "invented test words")))
-            .toString().toByteArray()
+            .toString().toByteArray())
     }
     private fun assertNothing(why: String) {
         assertFalse(why, kept()); assertFalse(why, shown()); assertNull(why, notice())

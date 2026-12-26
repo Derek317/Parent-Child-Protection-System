@@ -2697,8 +2697,9 @@ object GuardEngine {
                 val newToken = inner.optString("new_token")
                 val newPin = inner.optString("new_pin")
                 if (newToken.isNotEmpty()) {
+                    val imported = RiskLocal.hasImported(ctx)   // read before the change deletes the store
                     setFamilyToken(ctx, newToken, preserveFamilyHistory = true)
-                    RiskLocal.noteKeyChange(ctx)
+                    RiskLocal.noteKeyChange(ctx, imported)
                     storeChildVerifier(ctx, newPin)
                     // The waiting records moved to the new room (FamilyEvidence.rotate): send them now, not at the next trigger.
                     // Only starts the delivery thread; its relay I/O runs outside pollLock (held here, re-entrant).

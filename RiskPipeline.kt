@@ -291,8 +291,9 @@ internal object RiskLocal {
     private const val PARENT_POLICY_METHOD = "scores_parent_policy_method"
     private const val PARENT_POLICY_AT = "scores_parent_policy_at_ms"
     private const val POLICY_REPOST = "scores_policy_repost_ms"
-    /** Time of the last successful Instagram import, nothing else about it. Wiped with the store. */
+    /** Time of the last import of a whole Instagram .zip, nothing else about it. Wiped with the store. */
     private const val LAST_IMPORT = "scores_last_import_ms"
+    private const val IMPORTED = "scores_imported"
     /** Child: when the parent's last request for a fresh export was shown, nothing else about it. Kept for the 20-hour limit until the store is wiped. */
     private const val IMPORT_REQUEST = "scores_import_request_ms"
     /** Child: that request's card was closed by the child's "OK" or a successful import. Wiped with the store. */
@@ -540,7 +541,7 @@ internal object RiskLocal {
     /** Store and results only: queued reports (such as the "model is valid" state) are left alone. */
     private fun wipeStore(ctx: Context) = retrying("store") {
         FamilyEvidence(ctx).use { it.wipeRisk() }
-        prefs(ctx).edit().remove(LAST_SCORED).remove(LAST_REVIEW).remove(LAST_IMPORT).remove(IMPORT_REQUEST).remove(IMPORT_REQUEST_DONE).remove(WIPE_PENDING).remove(RiskBatch.IN_FLIGHT).remove(RiskBatch.IN_FLIGHT_SUSPECT).remove(RiskBatch.THREW_ONCE).remove(RiskReporter.TOLD).commit()
+        prefs(ctx).edit().remove(LAST_SCORED).remove(LAST_REVIEW).remove(LAST_IMPORT).remove(IMPORTED).remove(IMPORT_REQUEST).remove(IMPORT_REQUEST_DONE).remove(WIPE_PENDING).remove(RiskBatch.IN_FLIGHT).remove(RiskBatch.IN_FLIGHT_SUSPECT).remove(RiskBatch.THREW_ONCE).remove(RiskReporter.TOLD).commit()
     }
 
     /** Leaving the child role, a new family, or a remote reset: data plus all mode state and the consent receipt. */
@@ -662,10 +663,17 @@ internal object RiskLocal {
         } catch (_: RuntimeException) { /* The notice is best effort; the persisted change flag is the record. */ }
     }
 
-    fun recordImport(ctx: Context, now: Long = System.currentTimeMillis()) { prefs(ctx).edit().putLong(LAST_IMPORT, now).putBoolean(IMPORT_REQUEST_DONE, true).remove(IMPORT_LOST).commit() }
-    /** Child: the parent updated the family key and [setFamilyToken] deleted the store. What was imported must be imported again. */
-    fun noteKeyChange(ctx: Context) {
-        if (!uploadMethodOn(ctx) || consentState(ctx) != "accepted") return
+    /** Only a [whole] .zip is a fresh import: after a single message file the reminder and the parent's request stay. */
+    fun recordImport(ctx: Context, now: Long = System.currentTimeMillis(), whole: Boolean = true) {
+        val editor = prefs(ctx).edit().putBoolean(IMPORTED, true)
+        if (whole) editor.putLong(LAST_IMPORT, now).putBoolean(IMPORT_REQUEST_DONE, true).remove(IMPORT_LOST)
+        editor.commit()
+    }
+    /** Something was imported, a single file too, since the store was last wiped. */
+    fun hasImported(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORTED, false) || lastImport(ctx) > 0
+    /** Child: the parent updated the family key and [setFamilyToken] deleted the store. What was [imported] before it must be imported again. */
+    fun noteKeyChange(ctx: Context, imported: Boolean) {
+        if (!imported || !uploadMethodOn(ctx) || consentState(ctx) != "accepted") return
         InstagramImport.last = null
         prefs(ctx).edit().putBoolean(IMPORT_LOST, true).commit()
         try { notifyUpload(ctx, ScoresChildCopy.KEY_CHANGED_TITLE, ScoresChildCopy.KEY_CHANGED_TEXT) } catch (_: RuntimeException) { /* The card is the record; the notice is best effort. */ }
@@ -673,7 +681,7 @@ internal object RiskLocal {
     fun importLost(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORT_LOST, false)
     fun lastImport(ctx: Context): Long = prefs(ctx).getLong(LAST_IMPORT, 0L)
 
-    /** Upload agreed and analysis on (not paused, not withdrawn), and no successful import for 7 days (counted from the agreement if none yet). */
+    /** Upload agreed and analysis on (not paused, not withdrawn), and no import of a whole .zip for 7 days (counted from the agreement if none yet). */
     fun importReminderDue(ctx: Context, now: Long = System.currentTimeMillis()): Boolean {
         if (!InstagramImport.allowed(ctx)) return false
         val since = lastImport(ctx).takeIf { it > 0 } ?: prefs(ctx).getLong(BASELINE, 0L)
