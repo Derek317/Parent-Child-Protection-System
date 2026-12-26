@@ -46,7 +46,7 @@ class PairingResumeTest {
                 call("showChildPairingSheet"); call("onQrScanned", QrPairing.bareParent(parent).start(parent.publicKey, System.currentTimeMillis()).qrText); shadowOf(android.os.Looper.getMainLooper()).idle()
                 val views = UiSupport.all(ShadowDialog.getLatestDialog().window!!.decorView)
                 assertEquals(stopped, views.any { it.tag == "join_restarts" })
-                assertEquals(if (stopped) "重新開始並加入 · Start again and join" else "加入此家庭 · Join this family", (views.first { it.tag == "join_family" } as Button).text.toString())
+                assertEquals(if (stopped) "重新開始並加入" else "加入此家庭", (views.first { it.tag == "join_family" } as Button).text.toString())
             } finally { c.pause().stop().destroy() }
         }
     }

@@ -81,6 +81,7 @@ class PlayWordingTest : UploadTestBase() {
         activate(ScoresMethod.UPLOAD); policy(false)
         fun cards() = on("overview") { a -> UiSupport.all(UiSupport.current(a)).count { it.tag == "scores_hold_card" } }
         assertFalse(RiskLocal.captureHeld(ctx)); assertEquals(0, cards())
+        assertEquals("the gate stays shut", RiskCapture.UPLOAD, RiskLocal.captureMode(ctx)); assertTrue(RiskLocal.uploadOnly(ctx))
         // A phone that an earlier version left waiting for that answer is not asked either.
         prefs.edit().putBoolean("scores_capture_held", true).commit()
         assertFalse(RiskLocal.captureHeld(ctx)); assertEquals(0, cards())
@@ -101,6 +102,11 @@ class PlayWordingTest : UploadTestBase() {
         assertTrue(sheet.none { it is CheckBox && it.text.startsWith("允許") })
         assertTrue(sheet.filterIsInstance<android.widget.Button>().any { it.text.contains("停止") })
     }
+    @Test fun theStopPageSaysWhoIsToldAndWhatIsDeleted() {
+        for ((language, needles) in listOf("zh" to listOf("停止時會先通知家長", "刪除為分析儲存的對話"), "en" to listOf("Your parent is told that you stopped", "deletes the chats stored for analysis"))) {
+            Lang.choose(ctx, language); val sheet = words("overview", L("停止分析及傳送", "Stop analysis and sending")); for (needle in needles) assertTrue(needle, sheet.contains(needle))
+        }
+    }
     @Test fun aStoppedPhoneSpeaksOfAnalysisNotOfCapture() {
         prefs.edit().putBoolean("collection_withdrawn", true).commit(); assertFalse(GuardEngine.collectionAllowed(ctx))
         for ((language, capture, analysis) in listOf(Triple("zh", "擷取", "分析"), Triple("en", "capture", "analys"))) {
@@ -118,9 +124,15 @@ class PlayWordingTest : UploadTestBase() {
         for (language in listOf("en", "zh")) {
             Lang.choose(ctx, language)
             val family = words("family"); val off = words("scores")
+            GuardEngine.recordParentAlert(ctx, org.json.JSONObject().put("type", "alert").put("reason", "tamper_attempt").put("event_id", "ev-1").put("text", "invented").put("ts_ms", System.currentTimeMillis()), "ev-1")
+            for (page in listOf("overview", "alerts")) { val seen = words(page); for (word in untrue) assertFalse("$page: $word in\n$seen", seen.contains(word, ignoreCase = true)) }
             for (word in untrue) { assertFalse("$word in\n$family", family.contains(word, ignoreCase = true)); assertFalse("$word in\n$off", off.contains(word, ignoreCase = true)) }
             assertTrue(family, family.contains(L("這份名單不會改變風險分數。", "This list does not change risk scores.")))
-            for (method in listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE)) for (word in untrue) assertFalse(word, ScoresUi.parentOffBody(method).contains(word, ignoreCase = true))
+            for (method in listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE)) ScoresUi.parentOffBody(method).let {   // the child's phone may have the full edition
+                assertTrue(it, it.contains(L("如子女手機使用會讀取 Instagram 的完整版", "If your child's phone has the full edition"))); assertTrue(it, it.contains(L("直到子女在自己的手機上允許", "until your child allows it on their own phone")))
+            }
+            assertEquals(ScoresUi.UNTIL_CHILD_AGREES, ScoresUi.messagesNote(ScoresPage.WAITING))
+            assertTrue(ScoresUi.PLAY_EDITION.contains(L("如子女手機使用完整版", "If your teen's phone has the full edition")))
             for (word in untrue + "again" + "再次允許") assertFalse(word, ScoresUi.PARENT_CAPTURE_HELD.contains(word))
         }
         // In the full edition the list does change alerts, so the note would be wrong there.

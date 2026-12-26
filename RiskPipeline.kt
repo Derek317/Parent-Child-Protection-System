@@ -389,17 +389,19 @@ internal object RiskLocal {
         return captureModeNow(ctx)
     }
     private fun captureModeNow(ctx: Context): RiskCapture =
-        if (captureHeld(ctx)) RiskCapture.UPLOAD else if (!contentFree(ctx)) RiskCapture.NORMAL else if (readsNothing(ctx)) RiskCapture.UPLOAD
+        if (held(ctx)) RiskCapture.UPLOAD else if (!contentFree(ctx)) RiskCapture.NORMAL else if (readsNothing(ctx)) RiskCapture.UPLOAD
         else if (active(ctx)) RiskCapture.ACTIVE else RiskCapture.CONTENT_FREE
 
     /** The child agreed to manual upload and the mode is on: the notification listener and the screen service read nothing. */
-    fun uploadOnly(ctx: Context): Boolean = captureHeld(ctx) || uploadMethodOn(ctx)
+    fun uploadOnly(ctx: Context): Boolean = held(ctx) || uploadMethodOn(ctx)
 
     /** The policy is on and reads nothing from Instagram (agreed upload, or an unreadable receipt). Only then is Notification access off no tampering; a mere hold is not. */
     fun uploadMethodOn(ctx: Context): Boolean = contentFree(ctx) && readsNothing(ctx)
 
     /** Capture is held off (behaves as the upload method) until the child agrees on the card; survives restarts, cleared by [resetFamily] and by a normal consent in [accept]. */
-    fun captureHeld(ctx: Context): Boolean = GuardEngine.captureServicesAvailable && prefs(ctx).getBoolean(CAPTURE_HELD, false)
+    private fun held(ctx: Context): Boolean = prefs(ctx).getBoolean(CAPTURE_HELD, false)
+    /** The teen still has to answer whether reading may start again. The Play edition cannot read, so it never asks; its gate stays shut. */
+    fun captureHeld(ctx: Context): Boolean = GuardEngine.captureServicesAvailable && held(ctx)
     fun releaseCaptureHold(ctx: Context) { prefs(ctx).edit().remove(CAPTURE_HELD).commit(); changed(ctx) }
 
     /** Only meaningful once [contentFree] holds, i.e. a receipt is present: no agreed method then means the receipt cannot be read, which must fail closed (read nothing) rather than re-enable capture. */
@@ -548,7 +550,7 @@ internal object RiskLocal {
     fun resetFamily(ctx: Context) {
         // Not contentFree(): the child role may already be gone here. A second reset finds nothing in force and keeps the first mark.
         val agreed = policyEnabled(ctx) && receiptPrefs(ctx).contains("receipt")
-        val ended = if (captureHeld(ctx) || agreed && readsNothing(ctx)) "held" else if (agreed) "off" else null
+        val ended = if (held(ctx) || agreed && readsNothing(ctx)) "held" else if (agreed) "off" else null
         if (ended != null) prefs(ctx).edit().putString(ENDED_BY_PAIRING, ended).commit()
         wipeData(ctx)
         // The family ended: its queued reports could never be delivered. The chat text is already gone, so a failure here leaves nothing private behind.

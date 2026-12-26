@@ -33,7 +33,7 @@ class ObscuredTouchTest {
         AppConsent.accept(ctx,AppConsent.acknowledgments)
     }
     private fun all(v:View):List<View> = listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap{all(v.getChildAt(it))}else emptyList()
-    private fun button(root:View,text:String):Button = all(root).filterIsInstance<Button>().first{it.text.toString()==text}
+    private fun button(root:View,text:String):Button = all(root).filterIsInstance<Button>().first{it.text.lineSequence().first()==text}
     private fun assertGuarded(view:View,what:String)=assertTrue("$what must set filterTouchesWhenObscured",view.filterTouchesWhenObscured)
     private fun idle()=shadowOf(android.os.Looper.getMainLooper()).idle()
     private fun call(a:MainActivity,name:String,vararg args:Any?){MainActivity::class.java.declaredMethods.first{it.name==name && it.parameterCount==args.size}.apply{isAccessible=true}.invoke(a,*args)}
@@ -125,7 +125,10 @@ class ObscuredTouchTest {
             } finally {c.pause().stop().destroy()}
             assertTrue(RiskLocal.accept(ctx));RiskLocal.receivePolicy(ctx,UUID.randomUUID().toString(),false)
             c=Robolectric.buildActivity(MainActivity::class.java).setup()
-            try { assertGuarded(all(c.get().window.decorView).single{it.tag=="scores_hold_agree"},"scores hold allow") } finally {c.pause().stop().destroy()}
+            try {
+                val allow=all(c.get().window.decorView).filter{it.tag=="scores_hold_agree"}
+                if(BuildConfig.CAPTURE_SERVICES)assertGuarded(allow.single(),"scores hold allow") else assertTrue("the Play edition asks nothing about reading",allow.isEmpty())
+            } finally {c.pause().stop().destroy()}
         } finally {
             RiskModelStore.abiProbe={android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")}
             RiskModelStore.expectation=RiskModelStore.Expectation(RiskModelSpec.FILE_BYTES,RiskModelSpec.FILE_SHA256)

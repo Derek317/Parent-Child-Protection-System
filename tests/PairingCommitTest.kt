@@ -87,7 +87,7 @@ class PairingCommitTest {
             .put("child_sig", Base64.getUrlEncoder().encodeToString(FamilySecurity.signBytes(FamilySecurity.childRecordSignedBytes(m1, key, k), child.privateKey)))
         assertNull(p.onHello(hello, now + 1_000)); assertEquals(PS.Cancelled(CancelReason.UPDATE_NEEDED), p.state)
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
-        try { assertTrue((call(c.get(), "parentCancelText", CancelReason.UPDATE_NEEDED) as String).let { it.contains("子女手機更新 Convoy") && it.contains("Update Convoy on the child phone") }) }
+        try { assertTrue((call(c.get(), "parentCancelText", CancelReason.UPDATE_NEEDED) as String).contains("子女手機更新 Convoy") && UiSupport.english { call(c.get(), "parentCancelText", CancelReason.UPDATE_NEEDED) as String }.contains("Update Convoy on the child phone")) }
         finally { c.pause().stop().destroy() }
     }
 
@@ -119,10 +119,10 @@ class PairingCommitTest {
         val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
         try {
             val key = FamilySecurity.canonicalKeyText(identity.publicKey)!!
-            call(a, "onQrScanned", PairingCrypto.buildPairingQr(PairingCrypto.newPairingSecret(), key, now - 1_000))
-            val said = field(a, "scanProblem").get(a) as String
-            assertTrue(said, said.contains("日期和時間") && said.contains("date and time on this phone"))
-            assertTrue((call(a, "parentCancelText", CancelReason.BAD_MESSAGE) as String).let { it.contains("兩部手機的日期和時間") && it.contains("date and time on both phones") })
+            fun scanned(): String { call(a, "onQrScanned", PairingCrypto.buildPairingQr(PairingCrypto.newPairingSecret(), key, now - 1_000)); return field(a, "scanProblem").get(a) as String }
+            fun cancelled() = call(a, "parentCancelText", CancelReason.BAD_MESSAGE) as String
+            assertTrue(scanned().contains("日期和時間")); assertTrue(UiSupport.english { scanned() }.contains("date and time on this phone"))
+            assertTrue(cancelled().contains("兩部手機的日期和時間")); assertTrue(UiSupport.english { cancelled() }.contains("date and time on both phones"))
         } finally { c.pause().stop().destroy() }
     }
 

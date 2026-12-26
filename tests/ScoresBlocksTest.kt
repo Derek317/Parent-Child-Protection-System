@@ -171,6 +171,7 @@ class ScoresBlocksTest : UploadTestBase() {
             val line = UiSupport.all(c.get().window.decorView).filterIsInstance<android.widget.TextView>().single { it.tag == "scores_partly_read" }.text.toString()
             assertTrue(line, line.contains("部分訊息未分析的聊天：3 個"))
         } finally { c.pause().stop().destroy() }
+        UiSupport.english { ScoresChildCopy.partlyRead(3)!! }.let { assertTrue(it, it.contains("3") && it.contains("messages not analysed")) }
         assertNull(ScoresUi.partlyReadText(0)); assertNull(ScoresChildCopy.partlyRead(0))
         assertTrue(ScoresUi.partlyReadText(2)!!.let { it.contains("2") && it.contains("部分訊息") })
     }

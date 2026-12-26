@@ -631,7 +631,16 @@ object GuardEngine {
 
     fun getLastChildHeartbeatInfo(ctx: Context): String {
         val txt = prefs(ctx).getString("parent_last_child_hb_text", null)
-        return txt?.removeSuffix(CAPTURE_HELD_MARK)?.removeSuffix(NOTICE_OFF_MARK)?.removeSuffix(NOTICE_OFF_UPLOAD_MARK) ?: L("等待子女手機首次回報（每 30–95 分鐘自動回報一次，時間隨機）", "Waiting for the child phone to report for the first time (it reports automatically every 30–95 minutes, at random times)")
+        return txt?.removeSuffix(CAPTURE_HELD_MARK)?.removeSuffix(NOTICE_OFF_MARK)?.removeSuffix(NOTICE_OFF_UPLOAD_MARK)?.let(::statusInLanguage) ?: L("等待子女手機首次回報（每 30–95 分鐘自動回報一次，時間隨機）", "Waiting for the child phone to report for the first time (it reports automatically every 30–95 minutes, at random times)")
+    }
+
+    private val STATUS_WORDS = listOf("手動上載版本，不讀取 Instagram" to "manual upload edition, does not read Instagram", "通知讀取：已開啟" to "notification access: on", "通知讀取：已關閉" to "notification access: off",
+        "畫面保護：已開啟" to "screen protection: on", "畫面保護：選用" to "screen protection: optional", "裝置 " to "Device ", " Convoy 運作中" to ": Convoy is running", "下次回報約 " to "next report in about ", " 分鐘後（時間隨機）" to " minutes (at a random time)", "（" to " (", "）" to ") ")
+    /** The child's phone always reports in Chinese; a report in words this version does not know is shown as received, with its time. */
+    private fun statusInLanguage(report: String): String {
+        if (!Lang.english) return report
+        val english = STATUS_WORDS.fold(report) { text, (zh, en) -> text.replace(zh, en) }
+        return if (english.any { it in '\u3000'..'\u9FFF' || it in '\uFF00'..'\uFFEF' }) report.substringBefore(" — ") + " — status report received" else english
     }
 
     /** The child's latest status report; before this version it was kept only in the last-contact text. */
@@ -1138,10 +1147,18 @@ object GuardEngine {
     }
 
     // ================= 4. REMOTE KEY ROTATION & REMOTE CHILD UNLOCK/RESET =================
-    /** Kind, time and result ("waiting", "sent", "failed") of the parent's last command, for the screen. No code, key or name. */
+    /** Kind, time and result ("waiting", "queued", "sent", "failed") of the parent's last command, for the screen, and its queue entry. No code, key or name. */
     fun parentCommandNote(ctx: Context): JSONObject? = prefs(ctx).getString(COMMAND_NOTE, null)?.let { try { JSONObject(it) } catch (_: Exception) { null } }
-    fun noteParentCommand(ctx: Context, reset: Boolean, result: String) = synchronized(pollLock) {
-        if (isParentMode(ctx)) prefs(ctx).edit().putString(COMMAND_NOTE, JSONObject().put("reset", reset).put("at", System.currentTimeMillis()).put("result", result).toString()).apply()
+    fun noteParentCommand(ctx: Context, reset: Boolean, result: String): Long = synchronized(pollLock) {
+        val at = System.currentTimeMillis()
+        if (isParentMode(ctx)) prefs(ctx).edit().putString(COMMAND_NOTE, JSONObject().put("reset", reset).put("at", at).put("result", result).toString()).apply()
+        at
+    }
+    /** Only the note of that same command changes: a dismissed one, or one of an earlier family, does not come back. */
+    fun finishParentCommand(ctx: Context, at: Long, success: Boolean) = synchronized(pollLock) {
+        val note = parentCommandNote(ctx)?.takeIf { it.optLong("at") == at && it.optString("result") != "sent" } ?: return@synchronized
+        val queued = note.has("event") && FamilyEvidence(ctx).use { it.hasQueuedEvent(note.optString("scope"), note.optString("event")) }
+        prefs(ctx).edit().putString(COMMAND_NOTE, note.put("result", if (success) "sent" else if (queued) "queued" else "failed").toString()).apply()
     }
     fun clearParentCommandNote(ctx: Context) = prefs(ctx).edit().remove(COMMAND_NOTE).apply()
     private fun familyKeyCommand(ctx: Context, type: String, newToken: String, verifier: String = parentPasswordVerifier(ctx)): JSONObject = JSONObject().put("type", type)
@@ -1169,6 +1186,9 @@ object GuardEngine {
         if (!resetChildToUnconfigured) check(prefs(ctx).edit().also { if (newVerifier != null) storeParentVerifier(it, newVerifier) }.putString("pending_rotation_json",
             JSONObject().put("old_token", oldToken).put("new_token", newToken).put("command",command)
                 .put(PASSWORD_CHANGED, newVerifier != null || retry && pending.optBoolean(PASSWORD_CHANGED)).toString()).commit())
+        parentCommandNote(ctx)?.takeIf { it.optString("result") == "waiting" && !it.has("event") }?.let {
+            prefs(ctx).edit().putString(COMMAND_NOTE, it.put("scope", getChannelTopicForToken(oldToken)).put("event", "control:" + command.getString("command_id")).toString()).apply()
+        }
         postEncryptedToChannel(ctx, getChannelTopicForToken(oldToken), oldToken, command.toString(),onComplete={ success, _ ->
             val accepted = synchronized(pollLock) {
                 if(resetChildToUnconfigured)success && captureRelaySession(ctx)==session
@@ -2419,6 +2439,9 @@ object GuardEngine {
         }
         if(rotation)completePendingRotation(ctx)
         val event=frame.id.substringBeforeLast(':')
+        if(isParentMode(ctx))parentCommandNote(ctx)?.takeIf{it.optString("event")==event && it.optString("scope")==scope && it.optString("result")!="sent"}?.let{note->
+            if(FamilyEvidence(ctx).use{it.unacceptedEventCount(scope,event)==0})prefs(ctx).edit().putString(COMMAND_NOTE,note.put("result","sent").toString()).apply()
+        }
         if(isParentMode(ctx) && scope==getChannelTopic(ctx) && event==prefs(ctx).getString(REMOTE_RESET_EVENT,null) &&
             FamilyEvidence(ctx).use{it.unacceptedEventCount(scope,event)==0})markChildRemotelyReset(ctx)
     }
@@ -5377,7 +5400,7 @@ class MainActivity : Activity() {
     }
     private fun evidenceClock(message:JSONObject):String {
         val stamp=message.optLong("ts_ms").takeIf{it>0}?:message.optLong("received_at_ms")
-        val qualifier=if(message.optString("type")!="captured_message")L("舊記錄時間", "Old record time") else if(message.optLong("message_time_ms")>0)L("訊息時間", "Message time") else L("擷取時間", "Capture time")
+        val qualifier=if(message.optString("type")!="captured_message")L("舊記錄時間", "Old record time") else if(message.optLong("message_time_ms")>0)L("訊息時間", "Message time") else (if(!GuardEngine.captureServicesAvailable)L("記錄時間", "Record time") else L("擷取時間", "Capture time"))
         return "${evidenceTime(stamp)} · $qualifier"+if(message.has("screen_order"))L(" · 按畫面先後排列", " · in screen order") else ""
     }
     private fun reviewCategory(reason:String):String=when(reason){
@@ -5400,7 +5423,7 @@ class MainActivity : Activity() {
         GuardEngine.prepareParentArchive(this)
         val inConversation=evidenceSender!=null
         heading(evidenceSender ?: when(evidenceSection){"review"->L("需要跟進", "Needs follow-up");"device"->L("裝置與傳送", "Device and sending");else->L("對話記錄", "Chats")},
-            if(inConversation)L("只顯示實際擷取內容，按可確認的先後順序整理。", "Only what was actually captured is shown, arranged in an order that can be confirmed.") else L("按對話對象整理。一般訊息與需要跟進的內容分開。", "Arranged by who the conversation is with. Ordinary messages are kept apart from items that need follow-up."),t)
+            if(inConversation)(if(!GuardEngine.captureServicesAvailable)L("只顯示已收到的內容，按可確認的先後順序整理。", "Only what was received is shown, arranged in an order that can be confirmed.") else L("只顯示實際擷取內容，按可確認的先後順序整理。", "Only what was actually captured is shown, arranged in an order that can be confirmed.")) else L("按對話對象整理。一般訊息與需要跟進的內容分開。", "Arranged by who the conversation is with. Ordinary messages are kept apart from items that need follow-up."),t)
         if(inConversation)backLink(L("返回對話列表", "Back to conversation list")) { evidenceSender=null;evidenceConversationKey=null;evidenceDirection="all";evidencePage=0;renderUi(animate=true) }
         else {
             val tabs=LinearLayout(this).apply{isBaselineAligned=false}   // a title of two lines is not cut off
@@ -5412,16 +5435,17 @@ class MainActivity : Activity() {
             rootContainer.addView(label(ScoresUi.COVERAGE,12f,t.textMuted,topPad=10,bottomPad=4).apply{tag="alerts_coverage"})
             if(GuardEngine.captureServicesAvailable)rootContainer.addView(textAction(if(GuardEngine.parentFullCaptureConfirmed(this))L("雙向擷取已確認 · 查看範圍", "Two-way capture confirmed · view scope") else L("雙向擷取尚未確認 · 前往設定", "Two-way capture not confirmed yet · go to Settings")){showFullCaptureSetup(t)})
         }
-        if(inConversation)rootContainer.addView(textAction(L("排序與擷取說明", "About ordering and capture")) {
-            showSheet(L("排序與擷取說明", "About ordering and capture")) { dialog ->
-                addView(label(L("按訊息時間或重疊畫面的先後排列；無法對齊的片段保留擷取順序。通知時間與畫面順序可能無法互相對齊。\n\n只包含實際擷取內容。未顯示或未擷取的訊息無法復原，這不是完整 Instagram 對話備份。", "Arranged by message time or by overlapping screens; parts that cannot be lined up keep the order they were captured in. Notification times and screen order may not line up with each other.\n\nOnly what was actually captured is included. Messages that were not shown or not captured cannot be recovered, and this is not a full backup of an Instagram conversation."),14f,t.textSecondary,bottomPad=18))
+        if(inConversation)rootContainer.addView(textAction((if(!GuardEngine.captureServicesAvailable)L("排序說明", "About the order") else L("排序與擷取說明", "About ordering and capture"))) {
+            showSheet((if(!GuardEngine.captureServicesAvailable)L("排序說明", "About the order") else L("排序與擷取說明", "About ordering and capture"))) { dialog ->
+                addView(label((if(!GuardEngine.captureServicesAvailable)L("按訊息時間或收到的先後排列。\n\n只包含這部手機收到的內容，這不是完整 Instagram 對話備份。", "Arranged by message time or by the order received.\n\nThis holds only what this phone received. It is not a full backup of Instagram chats.") else L("按訊息時間或重疊畫面的先後排列；無法對齊的片段保留擷取順序。通知時間與畫面順序可能無法互相對齊。\n\n只包含實際擷取內容。未顯示或未擷取的訊息無法復原，這不是完整 Instagram 對話備份。", "Arranged by message time or by overlapping screens; parts that cannot be lined up keep the order they were captured in. Notification times and screen order may not line up with each other.\n\nOnly what was actually captured is included. Messages that were not shown or not captured cannot be recovered, and this is not a full backup of an Instagram conversation.")),14f,t.textSecondary,bottomPad=18))
                 addView(actionButton(L("關閉", "Close"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
             }
         })
         val search=inputBox(t,L("搜尋帳號或訊息", "Search accounts or messages"),evidenceSearch,remember=false).apply{tag="evidence_search";maxLines=1}
         lateinit var load:()->Unit
         // Only the rows are loaded again: a new search box would end what a Chinese keyboard is still composing.
-        val searchUpdate=Runnable{evidencePage=0;load()}
+        val page=rootContainer
+        val searchUpdate=Runnable{if(rootContainer===page){evidencePage=0;load()}}
         search.addTextChangedListener(object:TextWatcher {
             override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
             override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){evidenceSearch=s?.toString()?:"";uiHandler.removeCallbacks(searchUpdate);uiHandler.postDelayed(searchUpdate,300)}
@@ -5487,7 +5511,7 @@ class MainActivity : Activity() {
                         }
                         for(message in shown) {
                             val stamp=message.optLong("ts_ms").takeIf{it>0}?:message.optLong("received_at_ms")
-                            val date=(if(message.optLong("message_time_ms")>0)L("訊息日期 ", "Message date ") else L("擷取日期 ", "Capture date "))+evidenceTime(stamp).substringBefore(" ")
+                            val date=(if(message.optLong("message_time_ms")>0)L("訊息日期 ", "Message date ") else (if(!GuardEngine.captureServicesAvailable)L("記錄日期 ", "Record date ") else L("擷取日期 ", "Capture date ")))+evidenceTime(stamp).substringBefore(" ")
                             if(date!=day){day=date;results.addView(label(day,12f,t.textMuted,topPad=18,bottomPad=8))}
                             if(inConversation)results.addView(conversationBubble(message,t))
                             else results.addView(row("info",alertTitle(message.optString("reason")),"${evidenceClock(message)}\n${shortEvidence(evidenceBody(message))}",t){showAlertDetails(message,t)})
@@ -5503,12 +5527,12 @@ class MainActivity : Activity() {
                     restoreScroll()
                 }
             } catch(_:Exception) {
-                uiHandler.post{if(!isDestroyed && rootContainer===container && GuardEngine.captureRelaySession(this)==session){results.removeAllViews();results.addView(stateNote(Note.ERROR,L("未能讀取本機記錄，請保留資料並重試。", "Could not read the records on this phone. Keep the data and try again."),t))}}
+                uiHandler.post{if(!isDestroyed && rootContainer===container && GuardEngine.captureRelaySession(this)==session){pendingScroll=null;results.removeAllViews();results.addView(stateNote(Note.ERROR,L("未能讀取本機記錄，請保留資料並重試。", "Could not read the records on this phone. Keep the data and try again."),t))}}
             }
         }
         }
         load()
-        rootContainer.addView(textAction(L("重新同步可用記錄", "Sync available records again")){thread{GuardEngine.pollChannelOnce(applicationContext,since="all")};Toast.makeText(this,L("正在同步；未擷取或中繼站已過期的內容無法復原。", "Syncing. Content that was not captured, or that has expired on the relay, cannot be recovered."),Toast.LENGTH_LONG).show()})
+        rootContainer.addView(textAction(L("重新同步可用記錄", "Sync available records again")){thread{GuardEngine.pollChannelOnce(applicationContext,since="all")};Toast.makeText(this,(if(!GuardEngine.captureServicesAvailable)L("正在同步；中繼站已過期的內容無法復原。", "Syncing. Content that has expired on the relay cannot be recovered.") else L("正在同步；未擷取或中繼站已過期的內容無法復原。", "Syncing. Content that was not captured, or that has expired on the relay, cannot be recovered.")),Toast.LENGTH_LONG).show()})
         if(!inConversation)rootContainer.addView(textAction(L("刪除此家庭的全部證據", "Delete all evidence for this family"), t.warmCoral){
             alert(critical = true).setTitle(L("永久刪除證據？", "Delete the evidence for good?")).setMessage(L("將刪除此家庭本機記錄及收藏。圖表統計保留；操作無法復原。", "This deletes this family's records and saved items on this phone. The chart statistics are kept. This cannot be undone."))
                 .setNegativeButton(L("取消", "Cancel"),null).setPositiveButton(L("永久刪除", "Delete for good")){_,_->requireFreshParentAuth{GuardEngine.clearParentAlerts(this);evidencePage=0;renderUi()}}.show()
@@ -5586,7 +5610,7 @@ class MainActivity : Activity() {
                 }.distinct()
                 addView(stateNote(Note.ERROR,L("關鍵字相符，不代表已確認誘導或侵害。\n", "A keyword matched. This does not confirm that anyone is trying to manipulate or harm a child.\n")+phrases.joinToString(L("；", "; ")),t))
             }
-            if(stored.optBoolean("possible_duplicate"))addView(stateNote(Note.WARNING,L("此項擷取可能與其他來源重複；無法確認為獨立訊息。", "This capture may duplicate one from another source; it cannot be confirmed as a separate message."),t))
+            if(stored.optBoolean("possible_duplicate"))addView(stateNote(Note.WARNING,(if(!GuardEngine.captureServicesAvailable)L("此項記錄可能與其他來源重複；無法確認為獨立訊息。", "This record may duplicate one from another source; it cannot be confirmed as a separate message.") else L("此項擷取可能與其他來源重複；無法確認為獨立訊息。", "This capture may duplicate one from another source; it cannot be confirmed as a separate message.")),t))
             // One button style in this sheet: every action is a secondary button; delete keeps the danger colour on its label.
             if(stored.optString("_conversation_key").isNotEmpty())addView(actionButton(L("查看此對象的對話", "See the conversation with this person"),t.btnSecondaryBg,t.btnSecondaryText) {
                 dialog.dismiss();evidenceSearch="";evidenceSaved=false;openConversation(stored.optString("_conversation_key"),ConversationCapture.displayLabel(stored.optString("_conversation_label",sender),unidentified))
@@ -5615,15 +5639,15 @@ class MainActivity : Activity() {
     private fun showSafetyAdvice(alert: JSONObject?,t: ThemeColors) {
         if(!GuardEngine.isParentMode(this))return
         val scope = GuardEngine.getChannelTopic(this)
-        showSheet(L("先了解，再尋求合適協助。", "Understand first, then look for the right help.")) { dialog ->
-            addView(label(if(alert==null)L("分數只是一個參考訊號，不代表已確認任何事情。請先冷靜了解情況，避免責備孩子。", "A score is only a rough signal and does not confirm anything. Stay calm, find out what is happening, and avoid blaming your child.") else L("偵測到需留意的關鍵字，不代表已確認誘導或侵害。請先冷靜了解情況，避免責備孩子。", "A keyword that needs attention matched. This does not confirm that anyone is trying to manipulate or harm a child. Stay calm, find out what is happening, and avoid blaming your child."),15f,t.textPrimary,bottomPad=18))
-            addView(label(L("保留相關記錄，與孩子確認是否感到不安、被威脅或被要求保密。若有疑慮，請向學校社工、合資格兒童保障或心理專業人士尋求協助。", "Keep the related records, and check with your child whether they feel uneasy, threatened or were asked to keep secrets. If you are worried, ask a school social worker, a qualified child-protection professional or a mental health professional for help."),14f,t.textSecondary,bottomPad=18))
-            addView(stateNote(Note.ERROR,L("如在香港遇到即時人身危險，請致電 999；其他地區請使用當地緊急求助號碼。App 不能代替專業評估或緊急支援。", "If someone is in immediate danger in Hong Kong, call 999. Elsewhere, use your local emergency number. The app cannot replace professional assessment or emergency help."),t))
+        showSheet(bothOf("先了解，再尋求合適協助。", "Understand first, then look for the right help.")) { dialog ->
+            addView(label(if(alert==null)bothOf("分數只是一個參考訊號，不代表已確認任何事情。請先冷靜了解情況，避免責備孩子。", "A score is only a rough signal and does not confirm anything. Stay calm, find out what is happening, and avoid blaming your child.") else bothOf("偵測到需留意的關鍵字，不代表已確認誘導或侵害。請先冷靜了解情況，避免責備孩子。", "A keyword that needs attention matched. This does not confirm that anyone is trying to manipulate or harm a child. Stay calm, find out what is happening, and avoid blaming your child."),15f,t.textPrimary,bottomPad=18))
+            addView(label(bothOf("保留相關記錄，與孩子確認是否感到不安、被威脅或被要求保密。若有疑慮，請向學校社工、合資格兒童保障或心理專業人士尋求協助。", "Keep the related records, and check with your child whether they feel uneasy, threatened or were asked to keep secrets. If you are worried, ask a school social worker, a qualified child-protection professional or a mental health professional for help."),14f,t.textSecondary,bottomPad=18))
+            addView(stateNote(Note.ERROR,bothOf("如在香港遇到即時人身危險，請致電 999；其他地區請使用當地緊急求助號碼。App 不能代替專業評估或緊急支援。", "If someone is in immediate danger in Hong Kong, call 999. Elsewhere, use your local emergency number. The app cannot replace professional assessment or emergency help."),t))
             if(alert!=null)addView(actionButton(L("查看相關記錄", "See the related records"),t.btnSecondaryBg,t.btnSecondaryText) {
                 dialog.dismiss();section="alerts";evidenceSearch="";openConversation(alert.optString("_conversation_key").takeIf{it.isNotEmpty()},alert.optString("_conversation_label").ifBlank{alert.optString("sender")})
                 showAlertDetails(alert,t)
             })
-            addView(actionButton(L("我明白", "I understand"),t.btnPrimaryBg,t.btnPrimaryText){dialog.dismiss()})
+            addView(actionButton(bothOf("我明白", "I understand"),t.btnPrimaryBg,t.btnPrimaryText){dialog.dismiss()})
         }
         // One sheet covers the current burst; individual records keep an advice action for later review.
         if(alert!=null)FamilyEvidence(this).use{it.acknowledgeAdvice(scope)}
@@ -5725,7 +5749,7 @@ class MainActivity : Activity() {
             card.addView(actionButton(L("允許通知", "Allow notifications"), t.btnPrimaryBg, t.btnPrimaryText) { requestAppNotifications() }.apply { tag = "child_allow_notice" })
         } else {
             card.addView(label(if (noRead) (if (RiskLocal.captureHeld(this)) L("擷取已停止，等你決定", "Capture stopped, waiting for your choice") else L("手動上載 · 不讀取 Instagram", "Manual upload · Instagram is not read")) else if (notification && screen) L("你的保護已準備好", "Your protection is ready") else L("完成設定，讓保護正常運作。", "Finish setup so protection works properly."), 16f, t.textPrimary, true, bottomPad = 8))
-            card.addView(label(if (noRead) L("本 App 不讀取 Instagram 的通知或畫面，所以不需要通知存取或畫面權限。本 App 自己的通知仍須允許，用來顯示監察提示。", "This app does not read Instagram notifications or screens, so it does not need notification access or screen permissions. Its own notifications must still be allowed, to show the monitoring notice.") else if (notification && screen) L("通知及畫面保護已連接。", "Notification and screen protection are connected.") else L("通知讀取處理背景訊息；畫面保護只讀取已在畫面打開的對話。", "Notification access covers background messages; screen protection only reads conversations that are open on the screen."), 14f, t.textSecondary))
+            card.addView(label(if (RiskLocal.captureHeld(this)) L("本 App 現時不讀取 Instagram 的通知或畫面。在你決定之前，請保留通知存取權限：關閉它會通知家長。", "This app does not read Instagram notifications or screens now. Until you decide, leave notification access as it is: switching it off is reported to your parent.") else if (noRead) L("本 App 不讀取 Instagram 的通知或畫面，所以不需要通知存取或畫面權限。本 App 自己的通知仍須允許，用來顯示監察提示。", "This app does not read Instagram notifications or screens, so it does not need notification access or screen permissions. Its own notifications must still be allowed, to show the monitoring notice.") else if (notification && screen) L("通知及畫面保護已連接。", "Notification and screen protection are connected.") else L("通知讀取處理背景訊息；畫面保護讀取已在畫面打開的對話，以及在你自己的個人檔案頁上讀取你的帳戶名稱並傳給家長。", "Notification access covers background messages; screen protection reads conversations that are open on the screen, and your account name on your own profile page, which it sends to your parent."), 14f, t.textSecondary))
         }
         rootContainer.addView(card)
         if (!GuardEngine.captureServicesAvailable && !RiskLocal.policyEnabled(this)) rootContainer.addView(noticeCard(t, cardTag = "play_edition_card").apply {
@@ -5804,25 +5828,25 @@ class MainActivity : Activity() {
         if(!GuardEngine.isChildMode(this) || !GuardEngine.captureServicesAvailable)return
         val policy=GuardEngine.pendingCapturePolicy(this)
         val contentFree=scoresContentFree()   // one wording for the whole sheet and for its confirmation
-        showSheet(L("了解新的對話擷取範圍", "Understand the new conversation capture scope")) { dialog ->
-            if(policy.isEmpty())addView(label(L("目前只擷取傳入警報，不會記錄子女傳出的 DM。\n\n1. 家長手機：提醒 → 對話記錄 → 雙向擷取尚未確認 → 傳送雙向擷取設定。\n2. 保持兩部手機連線，在此重新接收設定。\n3. 子女手機閱讀後，點按「我已了解，啟用雙向擷取」。\n\n未收到時，請家長再次傳送，並在連接與診斷檢查加密通道。", "Right now only incoming alerts are captured, and DMs you send are not recorded.\n\n1. Parent phone: Alerts → Chats → Two-way capture not confirmed yet → Send two-way capture settings.\n2. Keep both phones connected and receive the settings again here.\n3. After you read it on the child phone, tap “I understand, turn on two-way capture”.\n\nIf nothing arrives, ask your parent to send it again and check the encrypted channel under Connection and diagnostics."),13f,t.textSecondary,bottomPad=12))
-            if(policy.isEmpty())addView(actionButton(L("重新接收家長設定", "Receive the parent's settings again"),t.btnPrimaryBg,t.btnPrimaryText) {
+        showSheet(bothOf("了解新的對話擷取範圍", "Understand the new conversation capture scope")) { dialog ->
+            if(policy.isEmpty())addView(label(bothOf("目前只擷取傳入警報，不會記錄子女傳出的 DM。\n\n1. 家長手機：提醒 → 對話記錄 → 雙向擷取尚未確認 → 傳送雙向擷取設定。\n2. 保持兩部手機連線，在此重新接收設定。\n3. 子女手機閱讀後，點按「我已了解，啟用雙向擷取」。\n\n未收到時，請家長再次傳送，並在連接與診斷檢查加密通道。", "Right now only incoming alerts are captured, and DMs you send are not recorded.\n\n1. Parent phone: Alerts → Chats → Two-way capture not confirmed yet → Send two-way capture settings.\n2. Keep both phones connected and receive the settings again here.\n3. After you read it on the child phone, tap “I understand, turn on two-way capture”.\n\nIf nothing arrives, ask your parent to send it again and check the encrypted channel under Connection and diagnostics."),13f,t.textSecondary,bottomPad=12))
+            if(policy.isEmpty())addView(actionButton(bothOf("重新接收家長設定", "Receive the parent's settings again"),t.btnPrimaryBg,t.btnPrimaryText) {
                     dialog.dismiss()
                     thread { GuardEngine.pollChannelOnce(applicationContext,since="all");runOnUiThread{if(!isDestroyed)renderUi()} }
                 })
-            addView(label(if(contentFree)ScoresChildCopy.MODE_NOTICE_MAIN else L("家長可收到 Instagram 實際擷取的傳入訊息；按「你的擷取範圍」選項，亦可包含已送出的傳出訊息及信任對象的一般脈絡。這比只轉傳部分傳入警報的範圍更廣。", "Your parent can receive the incoming Instagram messages that were actually captured. Depending on the options under “Your capture scope”, this can also include sent outgoing messages and general context from trusted contacts. This is wider than only forwarding some incoming alerts."),15f,t.textPrimary,bottomPad=16))
-            addView(label(L("此版本不再讀取 DM、留言及限時動態輸入框的未送出文字；只使用輸入框位置及提示辨識畫面。舊版已保留的草稿仍可查看及刪除；已排隊的舊記錄仍可能送達。", "This version no longer reads unsent text in DM, comment and story boxes. It only uses the box position and its hint to recognise the screen. Drafts kept by an older version can still be viewed and deleted, and old records already in the queue may still be delivered."),14f,t.textSecondary,bottomPad=14))
-            addView(label(if(contentFree)ScoresChildCopy.MODE_NOTICE_TRANSPORT else L("內容會先在此手機加密，經本 App 的 Cloudflare 中繼傳送至配對家長手機。手機上新待傳記錄最多保留 7 天；中繼站上未被取走的密文最多保留 7 天；家長新封存預設 30 天，可縮短為 7 天，個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。開發者及 Cloudflare 可處理密文及連線資料，中繼不會取得家庭解密金鑰。", "Content is encrypted on this phone first, then sent through this app's Cloudflare relay to the paired parent phone. New queued records stay on the phone for up to 7 days. Ciphertext on the relay that is not collected stays for up to 7 days. New parent archives are kept for 30 days by default, which can be shortened to 7 days, and a single record can be kept on purpose once for 90 days. Old archives must be previewed and the time limit confirmed before it applies. The developer and Cloudflare can handle ciphertext and connection data, and the relay never gets the family decryption key."),14f,t.textSecondary,bottomPad=14))
-            addView(label(L("只能保留通知及畫面實際提供的內容；未顯示、未擷取或已過期的內容無法復原。確認範圍不代表 App 已獲法律認證或 Meta 授權。可在「你的擷取範圍」停止擷取及待傳送，並選擇捨棄佇列；也可在 Android 撤銷權限。已送達家長的副本需另行刪除。", "Only what notifications and the screen actually provide can be kept. Content that was not shown, not captured or has expired cannot be recovered. Confirming the scope does not mean the app has legal certification or Meta's authorization. You can stop capture and queued sending under “Your capture scope” and choose to discard the queue, or withdraw the permissions in Android. Copies that already reached your parent must be deleted separately."),13f,t.textMuted,bottomPad=18))
+            addView(label(if(contentFree)ScoresChildCopy.MODE_NOTICE_MAIN else bothOf("家長可收到 Instagram 實際擷取的傳入訊息；按「你的擷取範圍」選項，亦可包含已送出的傳出訊息及信任對象的一般脈絡。這比只轉傳部分傳入警報的範圍更廣。", "Your parent can receive the incoming Instagram messages that were actually captured. Depending on the options under “Your capture scope”, this can also include sent outgoing messages and general context from trusted contacts. This is wider than only forwarding some incoming alerts."),15f,t.textPrimary,bottomPad=16))
+            addView(label(bothOf("此版本不再讀取 DM、留言及限時動態輸入框的未送出文字；只使用輸入框位置及提示辨識畫面。舊版已保留的草稿仍可查看及刪除；已排隊的舊記錄仍可能送達。", "This version no longer reads unsent text in DM, comment and story boxes. It only uses the box position and its hint to recognise the screen. Drafts kept by an older version can still be viewed and deleted, and old records already in the queue may still be delivered."),14f,t.textSecondary,bottomPad=14))
+            addView(label(if(contentFree)ScoresChildCopy.MODE_NOTICE_TRANSPORT else bothOf("內容會先在此手機加密，經本 App 的 Cloudflare 中繼傳送至配對家長手機。手機上新待傳記錄最多保留 7 天；中繼站上未被取走的密文最多保留 7 天；家長新封存預設 30 天，可縮短為 7 天，個別記錄可明確保留一次 90 天。舊封存須預覽及確認採用期限。開發者及 Cloudflare 可處理密文及連線資料，中繼不會取得家庭解密金鑰。", "Content is encrypted on this phone first, then sent through this app's Cloudflare relay to the paired parent phone. New queued records stay on the phone for up to 7 days. Ciphertext on the relay that is not collected stays for up to 7 days. New parent archives are kept for 30 days by default, which can be shortened to 7 days, and a single record can be kept on purpose once for 90 days. Old archives must be previewed and the time limit confirmed before it applies. The developer and Cloudflare can handle ciphertext and connection data, and the relay never gets the family decryption key."),14f,t.textSecondary,bottomPad=14))
+            addView(label(bothOf("只能保留通知及畫面實際提供的內容；未顯示、未擷取或已過期的內容無法復原。確認範圍不代表 App 已獲法律認證或 Meta 授權。可在「你的擷取範圍」停止擷取及待傳送，並選擇捨棄佇列；也可在 Android 撤銷權限。已送達家長的副本需另行刪除。", "Only what notifications and the screen actually provide can be kept. Content that was not shown, not captured or has expired cannot be recovered. Confirming the scope does not mean the app has legal certification or Meta's authorization. You can stop capture and queued sending under “Your capture scope” and choose to discard the queue, or withdraw the permissions in Android. Copies that already reached your parent must be deleted separately."),13f,t.textMuted,bottomPad=18))
             if(policy.isNotEmpty() && !GuardEngine.fullCaptureEnabled(this@MainActivity)) {
-                addView(actionButton(L("我已了解，啟用雙向擷取", "I understand, turn on two-way capture"),t.btnPrimaryBg,t.btnPrimaryText,critical=true) {
+                addView(actionButton(bothOf("我已了解，啟用雙向擷取", "I understand, turn on two-way capture"),t.btnPrimaryBg,t.btnPrimaryText,critical=true) {
                     if(GuardEngine.pendingCapturePolicy(this@MainActivity)==policy && GuardEngine.confirmFullCapture(this@MainActivity,textWording=!contentFree)) {
                         dialog.dismiss();renderUi()
-                    } else Toast.makeText(this@MainActivity,L("設定已變更，請重新確認家庭及擷取範圍。", "The settings changed. Please confirm the family and capture scope again."),Toast.LENGTH_LONG).show()
+                    } else Toast.makeText(this@MainActivity,bothOf("設定已變更，請重新確認家庭及擷取範圍。", "The settings changed. Please confirm the family and capture scope again."),Toast.LENGTH_LONG).show()
                 })
-                addView(actionButton(L("暫不啟用", "Not now"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
+                addView(actionButton(bothOf("暫不啟用", "Not now"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
             } else {
-                if(policy.isNotEmpty())addView(label(L("此手機已確認上述範圍。", "This phone has confirmed the scope above."),13f,t.textSecondary,bottomPad=12))
+                if(policy.isNotEmpty())addView(label(bothOf("此手機已確認上述範圍。", "This phone has confirmed the scope above."),13f,t.textSecondary,bottomPad=12))
                 addView(actionButton(L("關閉", "Close"),t.btnSecondaryBg,t.btnSecondaryText){dialog.dismiss()})
             }
         }
@@ -5836,7 +5860,7 @@ class MainActivity : Activity() {
         if (!GuardEngine.hasSecureParentCommands(this)) rootContainer.addView(stateNote(Note.WARNING, L("需要更新家庭配對：現有監察仍會運作。新版家長指令與臨時碼需要重新配對：請先更新兩部手機，再在家長手機選擇「加入子女」，然後用此手機掃描 QR 碼。", "Family pairing needs updating: the current monitoring keeps working. New parent commands and temporary codes need a new pairing. Update both phones first, then on the parent phone choose “Add a child” and scan the QR code here."), t))
         val notification = GuardEngine.isNotificationListenerEnabledStatic(this)
         val screen = GuardEngine.isAccessibilityEnabledStatic(this)
-        val upload = RiskLocal.uploadOnly(this)
+        val upload = RiskLocal.uploadMethodOn(this)   // not while reading is only held: switching access off would then be reported
         fun notNeeded(allowed: Boolean) = if (allowed) L("手動上載不需要；你可以關閉。", "Not needed in manual upload; you can switch it off.") else L("手動上載不需要。", "Not needed in manual upload.")
         if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("bell-simple", L("Instagram 通知", "Instagram notifications"), if (upload) notNeeded(notification) else if (notification) { if (GuardEngine.cpNotifConnected) L("已授權 · 已連接", "Allowed · connected") else L("已授權 · 等待連接", "Allowed · waiting to connect") } else L("未開啟。讀取 IG 通知並加密傳送警報。", "Not on. Reads Instagram notifications and sends alerts encrypted."), t) { openDirectNotificationToggle() })
         if (GuardEngine.captureServicesAvailable) rootContainer.addView(row("shield-check", L("進階畫面保護", "Advanced screen protection"), if (upload) notNeeded(screen) else if (screen) { if (GuardEngine.cpAccConnected) L("已授權 · 已連接", "Allowed · connected") else L("已授權 · 等待連接", "Allowed · waiting to connect") } else L("未開啟。讀取已顯示的 DM，辨識高危對話。", "Not on. Reads DMs shown on the screen to spot high-risk conversations."), t) { openAccessibilityToggle() })
@@ -6451,7 +6475,11 @@ class MainActivity : Activity() {
             val selected = Lang.choice(this@MainActivity) == choice
             addView(actionLook(Button(this@MainActivity), if (selected) t.btnPrimaryBg else t.btnSecondaryBg, if (selected) t.btnPrimaryText else t.btnSecondaryText, t).apply {
                 this.text = text; tag = "language_$choice"; choiceLook(this, text, selected, t)
-                setOnClickListener { Lang.choose(this@MainActivity, choice); redraw() }
+                setOnClickListener {
+                    Lang.choose(this@MainActivity, choice)
+                    if (AppConsent.hasAccepted(this@MainActivity) && GuardEngine.isChildMode(this@MainActivity)) GuardEngine.refreshMonitoringDisclosure(this@MainActivity)
+                    redraw()
+                }
             }, LinearLayout.LayoutParams(if (stacked) -1 else 0, if (stacked) -2 else -1, if (stacked) 0f else 1f).apply { setMargins(0, 0, if (stacked || choice == "en") 0 else dp(8), dp(8)) })
         }
     }
@@ -6691,9 +6719,9 @@ class MainActivity : Activity() {
         Toast.makeText(this, L("正在傳送已簽署的家長指令。", "Sending the signed parent command."), Toast.LENGTH_SHORT).show()
         // A replaced child phone that still waits for its release is released with the current one.
         if (resetChild) try { GuardEngine.releaseHeldFamilies(this) } catch (_: Exception) {}
-        GuardEngine.noteParentCommand(this, resetChild, "waiting")
+        val at = GuardEngine.noteParentCommand(this, resetChild, "waiting")
         GuardEngine.rotateKeyAndNotifyChild(this, resetChild) { success ->
-            GuardEngine.noteParentCommand(applicationContext, resetChild, if (success) "sent" else "failed")   // first: leaving the screen drops everything posted below
+            GuardEngine.finishParentCommand(applicationContext, at, success)   // first: leaving the screen drops everything posted below
             uiHandler.post {
                 if (!activityVisible || !GuardEngine.isParentMode(this)) return@post
                 renderUi()
@@ -6708,6 +6736,7 @@ class MainActivity : Activity() {
         return "$name · ${evidenceTime(note.optLong("at"))}\n" + when (note.optString("result")) {
             "sent" -> if (!reset) L("指令已發送，請等待子女手機確認。", "The command was sent. Wait for the child phone to confirm.")
                 else GuardEngine.releaseDelayNotice().let { (zh, en) -> L("指令已發送。子女手機收到後配對即結束，之後必須以 QR 碼重新配對。$zh", "The command was sent. It ends the pairing; the child phone must then be paired again with a QR code. $en") }
+            "queued" -> L("尚未確認。指令仍在佇列中，之後仍可能送出。", "Not confirmed yet. The command stays queued and may still be sent.")
             "failed" -> L("未能發送，保留目前配對。請查看診斷後重試。", "Could not send. The current pairing is kept. Check the diagnostics, then try again.")
             else -> L("尚未收到中繼站的結果。如一直沒有結果，請重試。", "No answer from the relay yet. If none arrives, try again.")
         }

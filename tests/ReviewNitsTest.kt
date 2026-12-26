@@ -54,7 +54,7 @@ class ReviewNitsTest {
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
             MainActivity::class.java.declaredMethods.first{it.name=="showCapturePrivacy"}.apply{isAccessible=true}.invoke(a,MainActivity::class.java.getDeclaredMethod("currentTheme").apply{isAccessible=true}.invoke(a))
-            val resume=all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="清除舊待傳記錄並重新開始傳入警報"}
+            val resume=all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().first{it.text.startsWith("清除舊待傳記錄並重新開始")}
             assertTrue(resume.filterTouchesWhenObscured)
         } finally {c.pause().stop().destroy()}
     }

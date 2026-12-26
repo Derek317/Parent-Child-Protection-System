@@ -100,20 +100,31 @@ class ParentScreensTest {
             assertEquals("waiting", kept()!!.getString("result"))
             ParentUiAuthFixture.autoApprove = false; c.pause()
             for (i in 0..400) { idle(50); if (kept()!!.getString("result") != "waiting") break; Thread.sleep(50) }
-            assertEquals("failed", kept()!!.getString("result")); assertEquals("no code, key or name", setOf("reset", "at", "result"), kept()!!.keys().asSequence().toSet())
+            assertEquals("queued", kept()!!.getString("result")); assertEquals("no code, key or name", setOf("reset", "at", "result", "scope", "event"), kept()!!.keys().asSequence().toSet())
             c.resume(); idle()
-            assertTrue("nothing before the unlock", UiSupport.all(a.window.decorView).any { it.tag == "parent_privacy_lock" } && UiSupport.texts(a.window.decorView).none { it.contains("未能發送") })
+            assertTrue("nothing before the unlock", UiSupport.all(a.window.decorView).any { it.tag == "parent_privacy_lock" } && UiSupport.texts(a.window.decorView).none { it.contains("尚未確認") })
             assertTrue(ShadowDialog.getShownDialogs().none { it.isShowing })
         } finally { c.pause().stop().destroy() }
         ParentUiAuthFixture.autoApprove = true
         app { x ->
-            for (page in listOf("overview", "settings")) { UiSupport.nav(x, page); idle(); assertTrue(page, note(x)!!.let { it.contains("遠端重設子女手機") && it.contains("未能發送，保留目前配對") }) }
+            for (page in listOf("overview", "settings")) { UiSupport.nav(x, page); idle(); assertTrue(page, note(x)!!.let { it.contains("遠端重設子女手機") && it.contains("指令仍在佇列中，之後仍可能送出") && !it.contains("保留目前配對") }) }
             UiSupport.all(UiSupport.current(x)).single { it.tag == "parent_command_note_ok" }.performClick(); idle()
             assertNull(note(x)); assertNull(kept()); UiSupport.nav(x, "overview"); idle(); assertNull(note(x))
         }
     }
+    @Test fun aLateAnswerReachesOnlyTheNoteOfThatCommand() {
+        val at = GuardEngine.noteParentCommand(ctx, false, "waiting"); GuardEngine.clearParentCommandNote(ctx)   // the family was replaced, or the note was read
+        GuardEngine.finishParentCommand(ctx, at, false); assertNull(kept())
+        // The relay takes the queued command later: the note then says so.
+        val scope = GuardEngine.getChannelTopic(ctx)
+        LocalVault.preferences(ctx).edit().putString("parent_command_note", org.json.JSONObject().put("reset", false).put("at", at).put("result", "queued").put("scope", scope).put("event", "control:x").toString()).commit()
+        fun frame(id: String) = PendingEvidence(id, "{}", waitForReceipt = false)
+        GuardEngine.recordRelayAcceptance(ctx, scope, frame("control:other:0")); assertEquals("queued", kept()!!.getString("result"))
+        GuardEngine.recordRelayAcceptance(ctx, scope, frame("control:x:0")); assertEquals("sent", kept()!!.getString("result"))
+        GuardEngine.finishParentCommand(ctx, at, false); assertEquals("a late timeout does not undo it", "sent", kept()!!.getString("result"))
+    }
     @Test fun theNoteSaysWhatIsKnownAndNoMore() {
-        for ((result, zh, en) in listOf(Triple("sent", "指令已發送，請等待子女手機確認。", "The command was sent."), Triple("waiting", "尚未收到中繼站的結果。", "No answer from the relay yet."), Triple("failed", "未能發送，保留目前配對。", "Could not send."))) for (reset in listOf(true, false)) {
+        for ((result, zh, en) in listOf(Triple("sent", "指令已發送", "The command was sent."), Triple("waiting", "尚未收到中繼站的結果。", "No answer from the relay yet."), Triple("queued", "指令仍在佇列中，之後仍可能送出。", "Not confirmed yet. The command stays queued and may still be sent."), Triple("failed", "未能發送，保留目前配對。", "Could not send."))) for (reset in listOf(true, false)) {
             GuardEngine.noteParentCommand(ctx, reset, result)
             for (language in listOf("zh", "en")) { Lang.choose(ctx, language); app { a ->
                 UiSupport.nav(a, "overview"); idle(); val text = note(a)!!
@@ -122,6 +133,22 @@ class ParentScreensTest {
             } }
         }
         GuardEngine.clearParentCommandNote(ctx); GuardEngine.setRole(ctx, "child"); GuardEngine.noteParentCommand(ctx, true, "sent"); assertNull("only a parent phone keeps one", kept())
+    }
+
+    @Test fun englishPagesShowTheChildReportInEnglish() {
+        fun report(text: String) = LocalVault.preferences(ctx).edit().putLong("parent_last_child_hb_ms", System.currentTimeMillis()).putString("parent_last_child_hb_text", "2026-12-25 10:00:00 — $text").commit()
+        Lang.choose(ctx, "en")
+        for ((text, part) in listOf("裝置 Pixel Convoy 運作中（通知讀取：已開啟 · 畫面保護：選用）· 下次回報約 40 分鐘後（時間隨機） · 監察提示通知已關閉，分析及傳送已暫停" to "notification access: on",
+            "裝置 Pixel Convoy 運作中（手動上載版本，不讀取 Instagram）· 下次回報約 40 分鐘後（時間隨機）" to "manual upload edition", "舊版的其他字句" to "status report received")) {
+            report(text)
+            for (page in listOf("overview", "alerts", "family", "settings", "scores")) app { a ->
+                UiSupport.nav(a, page); idle(); for (tag in listOf("scores_loading", "evidence_loading")) UiSupport.views(a, tag)
+                val shown = UiSupport.everything(UiSupport.current(a)) - setOf("中文")
+                for (line in shown) assertFalse("$page: $line", line.any { it in '\u4E00'..'\u9FFF' })
+                if (page == "overview") assertTrue(shown.joinToString("\n"), shown.any { it.contains(part) && it.contains("2026-12-25 10:00:00") })
+            }
+        }
+        Lang.choose(ctx, "zh"); app { a -> UiSupport.nav(a, "overview"); idle(); assertTrue(UiSupport.everything(UiSupport.current(a)).any { it.contains("舊版的其他字句") }) }
     }
 
     // ---------------- alert sheet, tabs, switch ----------------

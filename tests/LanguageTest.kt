@@ -59,13 +59,29 @@ class LanguageTest {
             val c = Robolectric.buildActivity(MainActivity::class.java).setup()
             try { for (page in pages(role)) {
                 UiSupport.nav(c.get(), page); UiSupport.views(c.get(), "scores_loading"); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                for (text in UiSupport.everything(UiSupport.current(c.get())) - setOf(TeenHelp.TITLE, TeenHelp.ROW, "${TeenHelp.TITLE}。${TeenHelp.ROW}", "語言 · Language")) assertFalse("$role $page: $text", pairs.containsMatchIn(text))
+                for (text in UiSupport.everything(UiSupport.current(c.get())) - setOf(ScoresUi.NEXT_STEPS, TeenHelp.TITLE, TeenHelp.ROW, "${TeenHelp.TITLE}。${TeenHelp.ROW}", "語言 · Language")) assertFalse("$role $page: $text", pairs.containsMatchIn(text))
             } } finally { c.pause().stop().destroy() }
         }
     }
 
     private fun button(a: MainActivity, choice: String) = UiSupport.all(a.window.decorView).last { it.tag == "language_$choice" } as Button
 
+    /** Whoever agrees, withdraws or needs help fast can read it in either language. */
+    @Test fun textsToAgreeToOrToActOnShowBothLanguages() {
+        for (play in listOf(false, true)) {
+            GuardEngine.captureServicesAvailable = !play
+            fun texts() = with(ScoresChildCopy) { listOf(HOLD_TITLE, HOLD_BODY, HOLD_ASK, HOLD_ALLOW, WITHDRAW, WITHDRAW_TITLE, WITHDRAW_BODY, WITHDRAW_CONFIRM, CARD_TITLE, CARD_BODY, RECONSENT_CARD_TITLE, RECONSENT_CARD_BODY, METHOD_CARD_TITLE, METHOD_CARD_BODY, CARD_HELD, MODE_NOTICE_MAIN, MODE_NOTICE_TRANSPORT) } +
+                ScoresUi.PARENT_ON_POINTS + ScoresUi.NEXT_STEPS
+            Lang.choose(ctx, "en"); val english = texts(); Lang.choose(ctx, "zh"); val both = texts()
+            for ((zh, en) in both.zip(english)) { assertTrue(zh, zh.endsWith(en) && zh.any { it in '\u4E00'..'\u9FFF' }); assertFalse(en, en.any { it in '\u4E00'..'\u9FFF' }) }
+            // The first page: every paragraph a reader agrees to.
+            val consent = ctx.getSharedPreferences("ig_guard_consent", android.content.Context.MODE_PRIVATE); consent.edit().clear().commit()
+            val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+            try { for (text in UiSupport.texts(c.get().findViewById(android.R.id.content))) if (text.length > 40) assertTrue(text, Regex("[a-z]{3,} [a-z]{2,} [a-z]{2,}").containsMatchIn(text) && text.any { it in '\u4E00'..'\u9FFF' }) }
+            finally { c.pause().stop().destroy(); AppConsent.accept(ctx, AppConsent.acknowledgments) }
+        }
+        GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES
+    }
     @Test fun theChoiceCanFollowThePhoneAgain() {
         Lang.choose(ctx, "en"); GuardEngine.setRole(ctx, "child")
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()

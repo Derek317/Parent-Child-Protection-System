@@ -115,7 +115,7 @@ class ScreenProtectionTest : UploadTestBase() {
             for (stop in listOf("停止擷取及傳送，並捨棄待傳內容", "停止擷取及傳送，暫存待傳內容")) assertTrue(stop, button(sheet(), stop).filterTouchesWhenObscured)
         }
         reset(); parent()
-        on("overview") { a -> details(a); assertTrue(button(sheet(), "加入信任好友並解除封鎖").filterTouchesWhenObscured) }
+        on("overview") { a -> details(a); assertTrue(button(sheet(), "加入信任好友").filterTouchesWhenObscured) }
         on("family") { a -> assertTrue(button(page(a), "儲存並加密同步").filterTouchesWhenObscured) }
         resetChild(); activate(ScoresMethod.UPLOAD)
         on(null) { a ->

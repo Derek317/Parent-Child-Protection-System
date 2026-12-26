@@ -15,7 +15,7 @@ class UnreadableReceiptHoldTest : UploadTestBase() {
             resetChild(); activate(method)
             receipts.edit().putString("receipt", "not a sealed receipt").commit(); assertNull(RiskLocal.agreedMethod(ctx))
             switchOff()
-            assertTrue("$method: held", RiskLocal.captureHeld(ctx)); assertTrue(RiskLocal.uploadOnly(ctx)); assertEquals(RiskCapture.UPLOAD, RiskLocal.captureMode(ctx))
+            assertEquals("$method: held", BuildConfig.CAPTURE_SERVICES, RiskLocal.captureHeld(ctx)); assertTrue(RiskLocal.uploadOnly(ctx)); assertEquals(RiskCapture.UPLOAD, RiskLocal.captureMode(ctx))
         }
     }
     @Test fun noReceiptAndAReadableCaptureReceiptHoldNothing() {

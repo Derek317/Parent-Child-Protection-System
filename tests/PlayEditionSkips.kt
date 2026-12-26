@@ -104,7 +104,11 @@ internal object PlayEditionSkips {
             PermissionUiTest: android14ShowsConditionalRestrictedSettingsHelp childComponentsAreDisabledOutsideChildRole
             ScoresChildUiTest: agreeCallsAcceptThenShowsTheOneTimeChangePage consentPageExplainsEverythingAndNotNowStoresNothing
                 leavingANoticeWithBackKeepsItAndTheOffNoticeStillComes olderLinesAreModeAwareWhenContentFreeAndUnchangedWhenOff
-            ScoresMethodChildUiTest: agreeingOnAPageThatWentStaleConsentsToNothingAndRedrawsIt theConsentPageForCaptureRepeatsAShortenedWarning
+            LightNoticeCardStackScreenshotTest: holdCard
+            ScoresTruthTest: whileARequestWaitsTheTeenSeesOneCard
+            ScoresParentUiTest: agreedButNotRunningHasItsOwnPageAndNextStep enablingGoesThroughTheChangeOfModePageThenSendsThePolicy
+            ScoresMethodChildUiTest: theCardsThatAskTheChildToDecideAreDrawnAboveTheStatusCard whileCaptureIsHeldTheChildIsAskedAndOnlyAgreeingReleasesIt
+                agreeingOnAPageThatWentStaleConsentsToNothingAndRedrawsIt theConsentPageForCaptureRepeatsAShortenedWarning
                 theConsentPageForUploadStatesTheMethodAndSaysTheTeenMaySwitchTheAccessesOff
             ScoresMethodUiTest: aRefusedMethodChangeIsReportedAndTheOldPolicyStays captureIsSentOnlyAfterAFreshAuthenticationAndWithoutAMethodField
                 capturePutsTheWarningWordForWordBeforeTheCheckboxAndSendsNothingUntilItIsTicked
