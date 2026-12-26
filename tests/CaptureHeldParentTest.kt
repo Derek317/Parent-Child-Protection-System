@@ -92,7 +92,7 @@ class CaptureHeldParentUiTest {
         try {
             UiSupport.all(c.get().window.decorView).single { it.tag == "scores_mode_switch" }.performClick()
             val text = UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).joinToString("\n")
-            assertTrue(text, text.contains("直到子女在自己的手機上再次允許")); assertFalse(text, text.contains("新訊息會再傳到你的手機"))
+            assertTrue(text, text.contains(if (BuildConfig.CAPTURE_SERVICES) "直到子女在自己的手機上再次允許" else "直到子女在自己的手機上允許")); assertFalse(text, text.contains("新訊息會再傳到你的手機"))
         } finally { c.pause().stop().destroy() }
     }
     @Test fun theOverviewSaysCaptureIsPausedOnlyWhenTheChildReportedIt() {

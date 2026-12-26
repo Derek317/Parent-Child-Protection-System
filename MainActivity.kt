@@ -308,7 +308,7 @@ object GuardEngine {
                     if (discardPending) discardAllPending(ctx)
                     relayGeneration++; CloudRelay.disconnect()   // ends a delivery that is running
                 }
-                told = noticeToParent(ctx, "Capture Control", "子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。", noticeWaitMs, event)
+                told = noticeToParent(ctx, "Capture Control", if (captureServicesAvailable) "子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。" else "子女已在此手機停止分析與傳送。之後不會再有新的分數或提醒送到家長手機。", noticeWaitMs, event)
                 if (told) prefs(ctx).edit().putLong("withdraw_notice_rt", monotonicClock()).putString("withdraw_notice_boot", bootMarker(ctx)).apply()
             }
         } catch (_: Exception) { }

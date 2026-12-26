@@ -112,7 +112,8 @@ class ScreenProtectionTest : UploadTestBase() {
         GuardEngine.setRole(ctx, "child")
         on("overview") { a ->
             call(a, "showCapturePrivacy", call(a, "currentTheme"))
-            for (stop in listOf("停止擷取及傳送，並捨棄待傳內容", "停止擷取及傳送，暫存待傳內容")) assertTrue(stop, button(sheet(), stop).filterTouchesWhenObscured)
+            val what = if (BuildConfig.CAPTURE_SERVICES) "擷取" else "分析"
+            for (stop in listOf("停止${what}及傳送，並捨棄待傳內容", "停止${what}及傳送，暫存待傳內容")) assertTrue(stop, button(sheet(), stop).filterTouchesWhenObscured)
         }
         reset(); parent()
         on("overview") { a -> details(a); assertTrue(button(sheet(), "加入信任好友").filterTouchesWhenObscured) }
