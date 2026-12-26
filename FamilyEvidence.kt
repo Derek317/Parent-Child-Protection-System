@@ -809,11 +809,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     internal fun riskReportRows(scope:String,now:Long):List<RiskReportRow> {
         val cutoff=(now-RiskLimits.DAYS*DAY).toString()
         val byThread=linkedMapOf<String,MutableList<Triple<Double?,String?,Long>>>()
-        val tagsByThread=mutableMapOf<String,MutableSet<String>>()
+        val tagsByThread=mutableMapOf<String,MutableList<Pair<Long,String>>>()
         readableDatabase.rawQuery("SELECT thread_index,score,reason,scored_at,tags FROM risk_results WHERE scope=? AND scored_at>=? ORDER BY thread_index,scored_at,seq",arrayOf(scope,cutoff)).use { c ->
             while(c.moveToNext()) {
                 byThread.getOrPut(c.getString(0)){mutableListOf()}.add(Triple(if(c.isNull(1))null else c.getDouble(1),c.getString(2),c.getLong(3)))
-                if(!c.isNull(4))JSONArray(open(scope,"risk_results",c.getString(0),"tags",c.getString(4))).let{t->tagsByThread.getOrPut(c.getString(0)){mutableSetOf()}.addAll((0 until t.length()).map{t.getString(it)})}
+                if(!c.isNull(4))JSONArray(open(scope,"risk_results",c.getString(0),"tags",c.getString(4))).let{t->tagsByThread.getOrPut(c.getString(0)){mutableListOf()}.addAll((0 until t.length()).map{c.getLong(3) to t.getString(it)})}
             }
         }
         val named=readableDatabase.rawQuery("SELECT DISTINCT thread_index FROM risk_store WHERE scope=? AND (source<>'visible_dm' OR matched=1)",arrayOf(scope)).use{c->buildSet{while(c.moveToNext())add(c.getString(0))}}
@@ -823,14 +823,15 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val results=byThread[c.getString(0)]?:continue
                     val best=results.mapNotNull{it.first}.maxOrNull();val latest=results.last()
                     val reason=if(best!=null)null else latest.second
-                    val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third)
-                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2),tags=tagsByThread[c.getString(0)].orEmpty(),screenOnly=c.getString(0) !in named))
+                    val tags=tagsByThread[c.getString(0)].orEmpty()
+                    val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third,tags=tags.map{it.second}.toSet(),screenOnly=c.getString(0) !in named)
+                    add(row.copy(changed=!row.isSent(c.getString(2)),sent=row.asSent(c.getString(2),tags)))
                 }
             }
         }.sortedBy{it.scoredAt}
     }
-    /** Child: forgets what was sent, so the next report carries every row again. */
-    internal fun resetRiskSent(scope:String) { writableDatabase.execSQL("UPDATE risk_threads SET sent_sig='' WHERE scope=?",arrayOf(scope)) }
+    /** Child: the next report carries every row again. What was sent stays readable behind a "!" ([RiskReportRow.asSent]): the parent still has it. */
+    internal fun resetRiskSent(scope:String) { writableDatabase.execSQL("UPDATE risk_threads SET sent_sig='!'||sent_sig WHERE scope=? AND sent_sig<>'' AND sent_sig NOT LIKE '!%'",arrayOf(scope)) }
     /** Child: [rows] are (thread, signature as sent); a row changed since keeps a different signature, so it stays due. */
     internal fun markRiskSent(scope:String,rows:List<Pair<String,String>>) {
         val db=writableDatabase;db.beginTransaction()

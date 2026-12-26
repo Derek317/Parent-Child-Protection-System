@@ -6449,6 +6449,7 @@ class MainActivity : Activity() {
         heading(ScoresChildCopy.PARENT_VIEW_OPEN, "", t)
         rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_NOTE, 15f, t.textSecondary, bottomPad = 18).apply { tag = "parent_view_note" })
         val rows = ScoresUi.sort(RiskReporter.reported(this))
+        if (RiskReporter.unconfirmed(this)) rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_WAITING, 14f, t.textSecondary, bottomPad = 18).apply { tag = "parent_view_waiting" })
         if (rows.isEmpty()) rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_EMPTY, 14f, t.textSecondary).apply { tag = "parent_view_empty" })
         else {
             rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_LIST, 16f, t.textPrimary, true, bottomPad = 10))
