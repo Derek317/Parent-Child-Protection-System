@@ -401,7 +401,11 @@ internal object InstagramImport {
                 Triple(c, recent, ids) to recent.mapIndexed { i, m -> db.sealRiskMessage(scope, ids[i], c.key, c.label, m.text) }
             } }
             // The parse can be long: a wipe, pause, withdrawal, method change or cancel meanwhile must win, so permission is checked again under the session lock.
-            val stillAllowed = GuardEngine.withSessionLock { if (!allowed(app) || GuardEngine.getChannelTopic(app) != scope || !mayStore()) false else {
+            val stillAllowed = GuardEngine.withSessionLock {
+            // An earlier deletion that still waits would delete this import too: it is finished first, or nothing is stored.
+            if (RiskLocal.wipePending(app)) RiskLocal.wipeData(app, tries = 1)
+            check(!RiskLocal.wipePending(app))
+            if (!allowed(app) || GuardEngine.getChannelTopic(app) != scope || !mayStore()) false else {
             FamilyEvidence(app).use { db ->
                 val sql = db.writableDatabase
                 sql.beginTransaction()

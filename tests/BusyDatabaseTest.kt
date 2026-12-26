@@ -109,8 +109,9 @@ class BusyDatabaseTest : UploadTestBase() {
         fun marks(db: FamilyEvidence) = db.writableDatabase.rawQuery("SELECT COUNT(*) FROM archive_maintenance", null).use { it.moveToFirst(); it.getInt(0) }
         SQLiteDatabase.openDatabase(ctx.getDatabasePath("family_evidence.db").path, null, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING).use { reader ->
             reader.beginTransactionNonExclusive()
-            try { FamilyEvidence(ctx).use { assertEquals("kept for the next open", 1, marks(it)) } } finally { reader.endTransaction() }
+            try { FamilyEvidence(ctx).use { assertEquals("kept for a later open", 1, marks(it)) } } finally { reader.endTransaction() }
         }
+        FamilyEvidence(ctx).use { assertEquals("not at every open", 1, marks(it)) }; org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(11))
         FamilyEvidence(ctx).use { assertEquals(0, marks(it)) }
     }
     @Test fun aStopHoldsWhileTheDatabaseIsBusyAndTheClearingFollows() {
@@ -137,6 +138,22 @@ class BusyDatabaseTest : UploadTestBase() {
     @Test fun oneWriteThatFailsBadlyDoesNotStopTheOthers() {
         busy { GuardEngine.reportOnce(ctx, "bad", Long.MAX_VALUE) { throw StackOverflowError() }; GuardEngine.captureMessages(ctx, listOf(note("after it"))) }
         settle(); assertEquals(1, text("after it").size)
+    }
+    @Test fun whatWaitsWhileScoresOnlyModeEndsIsNotSentWithItsText() {
+        activate(ScoresMethod.CAPTURE); assertTrue(RiskLocal.contentFree(ctx))
+        busy {
+            GuardEngine.captureMessages(ctx, listOf(note("read without text")))
+            GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "reported without text", bypassDedupe = true) }
+            prefs.edit().putBoolean("scores_policy_enabled", false).commit(); assertFalse(RiskLocal.contentFree(ctx)); assertEquals(2, waiting())
+        }
+        settle(); assertFalse(outbox().toString().contains("without text")); assertTrue(rows("stranger_message").isEmpty())
+        GuardEngine.captureMessages(ctx, listOf(note("read afterwards")))
+        assertEquals("the earlier mode works again", 1, text("read afterwards").size)
+    }
+    @Test fun aScreenMessageKeepsTheTimeOfReading() {
+        val before = System.currentTimeMillis(); var read = 0L
+        busy { screen("seen now"); read = System.currentTimeMillis(); Thread.sleep(1_500) }
+        settle(); assertTrue(text("seen now").single().getLong("ts_ms") in before..read)
     }
     @Test fun theTriesEndWhenTheDatabaseStaysBusy() {
         GuardEngine.LOCKED_RETRY_MS = longArrayOf(100L, 100L, 100L); var told: Boolean? = null

@@ -395,7 +395,7 @@ internal object RiskLocal {
         enforceWording(ctx)
         return captureModeNow(ctx)
     }
-    private fun captureModeNow(ctx: Context): RiskCapture =
+    internal fun captureModeNow(ctx: Context): RiskCapture =
         if (held(ctx)) RiskCapture.UPLOAD else if (!contentFree(ctx)) RiskCapture.NORMAL else if (readsNothing(ctx)) RiskCapture.UPLOAD
         else if (active(ctx)) RiskCapture.ACTIVE else RiskCapture.CONTENT_FREE
 
@@ -526,7 +526,10 @@ internal object RiskLocal {
         if (agreed && r.optString("direction") == "incoming" && nameKey(author).isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, nameKey(author)) &&
             !(group && groupTitles(r).any { it in nameKey(author) })) return author
         // A private chat goes by the same name: which of the two is open on the screen is not known.
-        return if (group && kind != "group" && db.riskDirect(scope, threadLabel(r), now)) UNCONFIRMED_NAME else if (group) GROUP_NAME else r.optString("conversation_label").ifBlank { "unknown" }
+        val direct = db.riskDirect(scope, threadLabel(r), now)
+        // A screen does not show whether a chat is a group: its header goes out only when a notification said it is one-to-one, as in [screenAlertName].
+        val unclear = kind == "unknown" && r.optString("source_context") == "visible_dm" && !direct
+        return if (group && kind != "group" && direct || !group && unclear) UNCONFIRMED_NAME else if (group) GROUP_NAME else r.optString("conversation_label").ifBlank { "unknown" }
     }
 
     /**

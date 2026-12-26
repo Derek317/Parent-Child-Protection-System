@@ -2038,12 +2038,14 @@ object GuardEngine {
         }
     }
     /** Queue observations and their content-free screen window atomically; network stays outside pollLock. [atEnd]: the screen cannot scroll down any further. */
-    fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null,atEnd:Boolean=false,late:Boolean=false,privateTimes:Int=PrivateTime.count(ctx)):List<JSONObject> {
+    internal fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null,atEnd:Boolean=false,late:Boolean=false,privateTimes:Int=PrivateTime.count(ctx),
+        readIn:RiskCapture=RiskLocal.captureModeNow(ctx),readAt:Long=System.currentTimeMillis()):List<JSONObject> {
         val accepted=mutableListOf<JSONObject>();var tellTeen=false
         val session=expectedSession ?: captureRelaySession(ctx);val place="capture:${windowKey.orEmpty()}|"
         if(!late && isTemporarilyUnlocked(ctx))return emptyList()
-        // [privateTimes] stays that of the moment of reading, so a private time that began meanwhile still leaves its own messages out.
-        fun captureLater()=writeLater("$place$observations"){captureMessages(ctx,observations,windowKey,session,atEnd,late=true,privateTimes=privateTimes)}
+        // [privateTimes], [readIn] and [readAt] stay those of the moment of reading: a private time that began meanwhile still leaves its own messages
+        // out, and what was read under the promise that the parent sees no text is never sent with text.
+        fun captureLater()=writeLater("$place$observations"){captureMessages(ctx,observations,windowKey,session,atEnd,late=true,privateTimes=privateTimes,readIn=readIn,readAt=readAt)}
         // Pictures of one chat are kept in the order in which they were seen.
         if(!late && windowKey!=null && waitsForDatabase(place)){captureLater();return emptyList()}
         try {
@@ -2051,10 +2053,12 @@ object GuardEngine {
                 if(stopping!=null || !fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || !late && isTemporarilyUnlocked(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
                 val token=getOrCreateFamilyToken(ctx);val scope=getChannelTopicForToken(token)
                 require(observations.size<=128){"Capture batch exceeds 128 observations"}
-                val rows=observations;val now=System.currentTimeMillis()
+                val rows=observations;val now=minOf(readAt,System.currentTimeMillis())
                 // Scores-only mode: text is stored on this phone, never queued; keyword alerts go out without text.
                 val riskMode=RiskLocal.captureMode(ctx);val contentFreeAlerts=mutableListOf<JSONObject>();var contentFreeNames=emptyList<String>();val keywordAlerts=mutableListOf<JSONObject>()
-                if(riskMode==RiskCapture.UPLOAD)return emptyList()
+                if(riskMode==RiskCapture.UPLOAD || (riskMode==RiskCapture.NORMAL)!=(readIn==RiskCapture.NORMAL))return emptyList()
+                // Read before the child agreed, or while an earlier deletion still waits (it would delete this too): nothing is stored.
+                val store=riskMode==RiskCapture.ACTIVE && readIn==RiskCapture.ACTIVE && !RiskLocal.wipePending(ctx)
                 val hashes=rows.map(::screenHash)
                 FamilyEvidence(ctx).use { db ->
                     val sql=db.writableDatabase;sql.beginTransaction()
@@ -2097,7 +2101,7 @@ object GuardEngine {
                                 continue
                             }
                             if(riskMode!=RiskCapture.NORMAL){
-                                if(RiskLocal.captureContentFree(ctx,db,scope,r,riskMode==RiskCapture.ACTIVE,now)){
+                                if(RiskLocal.captureContentFree(ctx,db,scope,r,store,now)){
                                     if(keywordOnly)r.put("reason","sexual_or_grooming_content")
                                     accepted.add(r);if(ConversationCapture.actionable(r))contentFreeAlerts.add(r)
                                 }
@@ -2120,9 +2124,10 @@ object GuardEngine {
                 // Alerts without text tell the teen where they are queued.
                 tellTeen=riskMode==RiskCapture.NORMAL && accepted.any{it.optString("reason")=="sexual_or_grooming_content"}
                 RiskLocal.sendContentFreeAlerts(ctx,contentFreeAlerts.zip(contentFreeNames),expectedSession)
-                // An alert has no direction, so the child's own words are not repeated in it.
+                // The child's own words are not repeated in it; it says who wrote them.
                 for(r in keywordAlerts)sendAlertFromChild(ctx,"sexual_or_grooming_content",r.getString("conversation_label"),if(r.getString("direction")=="outgoing")"" else r.getString("text"),
-                    bypassDedupe=true,fromNotification=r.optString("capture_source")=="notification",expectedSession=expectedSession)
+                    bypassDedupe=true,fromNotification=r.optString("capture_source")=="notification",expectedSession=expectedSession,
+                    extra=if(r.getString("direction")=="outgoing")JSONObject().put("direction","outgoing") else null)
             }
         } catch(e:Exception) {
             if(late && locked(e))throw e
@@ -2231,7 +2236,7 @@ object GuardEngine {
      * Child, alerts only: runs [send] unless the message [sig] was reported within [repeatMs], also before a restart.
      * [send] gets the event id for its alert. True when it is reported now or was; false when it could not be queued, so the next look tries again.
      */
-    fun reportOnce(ctx: Context, sig: String, repeatMs: Long, late: Boolean = false, send: (String) -> Boolean): Boolean { val private = !late && isTemporarilyUnlocked(ctx); return try {
+    fun reportOnce(ctx: Context, sig: String, repeatMs: Long, late: Boolean = false, send: (String) -> Boolean): Boolean { val private = !late && isTemporarilyUnlocked(ctx); val textFree = RiskLocal.contentFree(ctx); return try {
         val scope = getChannelTopic(ctx); val now = wallClock(); val mark = "$scope|$sig"
         val id = UUID.randomUUID().toString()
         fun mark() = FamilyEvidence(ctx).use { it.markReported(scope, sig, now) }
@@ -2245,7 +2250,10 @@ object GuardEngine {
         }
     } catch (e: Exception) {
         if (late && locked(e)) throw e
-        if (locked(e) && !private) writeLater("report:$sig") { reportOnce(ctx, sig, repeatMs, true, send) }
+        if (locked(e) && !private) writeLater("report:$sig") {
+            // Read under the other rule about text: it goes no further.
+            synchronized(pollLock) { if (RiskLocal.contentFree(ctx) == textFree) reportOnce(ctx, sig, repeatMs, true, send) }
+        }
         false
     } }
 
@@ -3419,6 +3427,8 @@ class IgNotificationListener : NotificationListenerService() {
             // Shown with the child's own name: the child's reply, or someone who uses that name. Only a keyword is reported, without the text.
             val ownName = selfDisplayName.isNotEmpty() && resolvedSender.equals(selfDisplayName, ignoreCase = true) || GuardEngine.isChildSelfHandle(this, resolvedSender)
             if (ownName && !GuardEngine.keywordMatch(resolvedMessage)) continue
+            // A title such as "friend: child" can be the child's reply too: reported, without the text.
+            val mine = ownName || bundle == null && selfDisplayName.isNotEmpty() && resolvedSender.split(':', '：').any { it.trim().equals(selfDisplayName, ignoreCase = true) }
 
             if(GuardEngine.captureRelaySession(this)!=observationSession)return
             val tsSig = "$resolvedSender|$resolvedTime|$resolvedMessage"
@@ -3438,10 +3448,10 @@ class IgNotificationListener : NotificationListenerService() {
                     eventId = id,
                     reason = reason,
                     sender = resolvedSender,
-                    text = if (ownName) "" else resolvedMessage,
+                    text = if (mine) "" else resolvedMessage,
                     fromNotification = true,
                     expectedSession = observationSession,
-                    extra = JSONObject().apply { if (ownName) put("same_name", true); if (bundle == null) put("plain_notification", true) }
+                    extra = JSONObject().apply { if (mine) put("same_name", true); if (bundle == null) put("plain_notification", true) }
                 )
             }
             if (!done) GuardEngine.forgetNotificationMessage(tsSig)
@@ -3497,9 +3507,11 @@ class IgNotificationListener : NotificationListenerService() {
             (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
                 .takeUnless{it.isBlank() || GuardEngine.NON_MESSAGE_UI_PATTERN.matches(it.trim()) || GuardEngine.isNotificationSummary(it)} else null
         if(conversation.isBlank()) {
+            // "friend: child" can be the child's reply.
+            val mine=title.split(':','：').any{own(it.trim())}
             if(plain!=null && GuardEngine.keywordMatch(plain))GuardEngine.reportOnce(this,"$title|${sbn.postTime}|$plain",Long.MAX_VALUE) { id ->
-                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",RiskLocal.screenAlertName(this,title),if(own(title))"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
-                    extra=if(own(title))JSONObject().put("same_name",true) else null)
+                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",RiskLocal.screenAlertName(this,title),if(mine)"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
+                    extra=if(mine)JSONObject().put("same_name",true) else null)
             }
             return
         }
@@ -5697,7 +5709,7 @@ class MainActivity : Activity() {
         val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")L("作者未確認", "Author not confirmed") else AlertText.sender(message).ifEmpty{L("未識別來源", "Unknown source")}}
         return when(message.optString("direction","unknown")) {
             "incoming"->L("對方 · $author", "Other person · $author")
-            "outgoing"->if(message.optBoolean("content_free"))L("子女寫的 · 與 $author 的聊天", "Written by your child · in the chat with $author") else L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
+            "outgoing"->if(message.optString("type")!="captured_message")L("子女寫的 · 與 $author 的聊天", "Written by your child · in the chat with $author") else L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
             else->if(message.optBoolean("content_free"))L("帳戶 · $author（未說明誰寫）", "Account · $author (writer not stated)") else L("方向未能判斷 · $author", "Direction unclear · $author")
         }
     }

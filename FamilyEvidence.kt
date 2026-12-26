@@ -30,6 +30,9 @@ data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacy
 class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 16), java.io.Closeable {
     companion object {
         private val openLock=Any()
+        /** Since the phone started; 0: no failure. Each try rewrites the whole file, so not at every open. */
+        @Volatile internal var cleaningFailedAt=0L
+        private const val CLEANING_RETRY_MS=600_000L
         private const val DAY=86_400_000L
         private const val PENDING_TTL=3*DAY
         /** What the child queues for the parent waits longer, so that a relay outage of days delays an alert instead of losing it.
@@ -85,16 +88,17 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     override fun onOpen(db:SQLiteDatabase) {
         super.onOpen(db)
         LocalVault.requireArchiveKeys(app)
-        if(db.rawQuery("SELECT 1 FROM archive_maintenance WHERE pending=1",null).use{it.moveToFirst()}) {
+        if(cleaningFailedAt.let{it==0L || android.os.SystemClock.elapsedRealtime()-it>=CLEANING_RETRY_MS} && db.rawQuery("SELECT 1 FROM archive_maintenance WHERE pending=1",null).use{it.moveToFirst()}) {
             // The committed marker retries cleanup if migration or compaction is interrupted.
             try {
                 checkpoint(db)
                 db.execSQL("VACUUM")
                 checkpoint(db)
-                db.delete("archive_maintenance","pending=1",null)
+                db.delete("archive_maintenance","pending=1",null);cleaningFailedAt=0L
             } catch(e:android.database.SQLException) {
-                // Another connection is reading, or the storage is full: the records stay usable and the next open tries again.
-                android.util.Log.w("IGGuard","Archive cleanup waits for the next open: ${e.javaClass.simpleName}")
+                // Another connection is reading, or the storage is full: the records stay usable and an open from ten minutes on tries again.
+                cleaningFailedAt=android.os.SystemClock.elapsedRealtime()
+                android.util.Log.w("IGGuard","Archive cleanup waits for a later open: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -367,8 +371,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 put("sender",label.trim().removePrefix("@").lowercase(Locale.ROOT))
                 put("conversation_key",if(captured)alert.getString("conversation_key") else "legacy:"+label.trim().removePrefix("@").lowercase(Locale.ROOT))
                 put("conversation_label",label);put("account_label",alert.optString("account_label"))
-                // A content-free alert says which side wrote the message; other alerts do not know.
-                put("direction",alert.optString("direction").takeIf{captured || alert.optBoolean("content_free") && it in setOf("incoming","outgoing")} ?: "unknown")
+                // An alert without text can say which side wrote the message; other alerts do not know.
+                put("direction",alert.optString("direction").takeIf{captured || alert.optString("text").isEmpty() && it in setOf("incoming","outgoing")} ?: "unknown")
                 put("kind",if(captured || alert.optString("reason") in setOf("stranger_message","sexual_or_grooming_content"))"message" else "device")
                 put("actionable",if(ConversationCapture.actionable(alert))1 else 0)
                 put("capture_order",if(captured)alert.optLong("capture_order") else 0)
