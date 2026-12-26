@@ -1230,6 +1230,8 @@ object GuardEngine {
     }
 
     private fun recoverFreshFamily(ctx: Context) {
+        if(!prefs(ctx).contains("fresh_family_recovery_json"))return
+        synchronized(pollLock) {   // read again inside: another thread may have finished it, and what was set since must stay
         val raw=prefs(ctx).getString("fresh_family_recovery_json",null) ?: return
         check(getRole(ctx)=="parent")
         val change=JSONObject(raw);val old=change.getString("old_token");val fresh=change.getString("new_token")
@@ -1248,6 +1250,7 @@ object GuardEngine {
             "unlock_until_rt","unlock_start_rt","unlock_boot","pw_lockout_rt","pw_lockout_start_rt","pw_lockout_boot")+parentChildKeys)editor.remove(key)
         check(editor.remove("fresh_family_recovery_json").commit())
         pauseTamperUntilMs=0L;relayGeneration++;CloudRelay.disconnect()
+        }
     }
     /** Explicit authenticated UI recovery on clean devices; never a remote key-rotation message. */
     fun createFreshFamilyForRecovery(ctx: Context): String = synchronized(pollLock) {

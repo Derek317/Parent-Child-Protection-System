@@ -98,6 +98,18 @@ class CompromiseRecoveryTest {
         assertTrue(prefs.edit().putString("fresh_family_recovery_json",journal.toString()).commit())
         if(activated)FamilySecurity.activateParentIdentity(ctx,staged)
     }
+    @Test fun aRecoveryFinishedByAnotherThreadIsNotRepeatedOverTheNewPassword(){
+        GuardEngine.setPin(ctx,noted);interrupted(false)
+        val lock=GuardEngine::class.java.getDeclaredField("pollLock").apply{isAccessible=true}.get(GuardEngine)!!
+        val other=Thread{GuardEngine.parentKeyMigrationPending(ctx)}
+        synchronized(lock){
+            other.start();val until=System.currentTimeMillis()+30_000
+            while(other.state!=Thread.State.BLOCKED && other.isAlive){assertTrue("the other thread waits",System.currentTimeMillis()<until);Thread.sleep(10)}
+            assertTrue("nothing is changed without the lock",prefs.contains("fresh_family_recovery_json"))
+            GuardEngine.getOrCreateFamilyToken(ctx);GuardEngine.setPin(ctx,chosen)
+        }
+        other.join(30_000);assertFalse(other.isAlive);assertFalse(GuardEngine.newPasswordNeeded(ctx));assertTrue(prefs.contains("parent_share_verifier"))
+    }
     private fun <T> withApp(body:(MainActivity)->T):T {
         ParentUiAuthFixture.autoApprove=true
         shadowOf(ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).setIsDeviceSecure(true)
