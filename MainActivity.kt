@@ -1114,7 +1114,7 @@ object GuardEngine {
         for(key in listOf("parent_signing_private","pending_rotation_json","evidence_transition_json","control_state_json","last_control_ts_ms",
             "capture_policy_id","capture_local_ack_id","capture_child_ack_id","capture_sequence","parent_master_password","parent_share_verifier",
             "parent_password_verifier","parent_command_public_key","trusted_csv","flagged_offenders_csv","child_self_handle","child_self_handle_ts_ms","sent_setup_ok",
-            "parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,"parent_hb_missing_alerted","weekly_stats_json","parent_alerts_json",
+            "parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,REPLACED_ROOMS /* only the old signing key could delete them */,"parent_hb_missing_alerted","weekly_stats_json","parent_alerts_json",
             "synced_15m_code","synced_15m_exp","unlock_until_ms","synced_15m_rt","synced_15m_start_rt","synced_15m_boot",
             "unlock_until_rt","unlock_start_rt","unlock_boot","pw_lockout_rt","pw_lockout_start_rt","pw_lockout_boot")+parentChildKeys)editor.remove(key)
         check(editor.remove("fresh_family_recovery_json").commit())
@@ -1656,10 +1656,11 @@ object GuardEngine {
     /** Parent: family keys this phone has replaced, as "<time replaced, ms>:<token>". The old room still holds the release or key change
      *  for a child phone that is offline, so it is deleted at the relay only when that command has ended ([retireReplacedRooms]). */
     private const val REPLACED_ROOMS = "replaced_family_rooms"
+    private const val REPLACED_MAX = 64
     private fun replacedRooms(ctx: Context) = prefs(ctx).getStringSet(REPLACED_ROOMS, emptySet()).orEmpty()
         .mapNotNull { e -> e.substringBefore(':').toLongOrNull()?.let { it to e.substringAfter(':') } }.sortedBy { it.first }
     private fun replacedRoomsWith(ctx: Context, tokens: List<String>, now: Long = System.currentTimeMillis()): Set<String> =
-        (replacedRooms(ctx).filter { it.second !in tokens } + tokens.map { now to it }).takeLast(RENDEZVOUS_MAX).map { "${it.first}:${it.second}" }.toSet()
+        (replacedRooms(ctx).filter { it.second !in tokens } + tokens.map { now to it }).takeLast(REPLACED_MAX).map { "${it.first}:${it.second}" }.toSet()
     /** App start and the daily job: best effort, never throws; a room the relay has not confirmed gone is tried again next time. Never
      *  the current room, one a held child phone may return to, or one a pending key change still uses. */
     fun retireReplacedRooms(ctx: Context, now: Long = System.currentTimeMillis()) {

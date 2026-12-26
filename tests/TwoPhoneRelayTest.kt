@@ -442,6 +442,14 @@ class TwoPhoneRelayTest {
         assertFalse("the current room stays", roomOf(p.result!!.token).retired); assertEquals(p.result!!.token, GuardEngine.getOrCreateFamilyToken(ctx))
     }
 
+    @Test fun manyReplacedRoomsAreRemembered() {
+        pairedPhones(); val now = System.currentTimeMillis()
+        prefs.edit().putStringSet("replaced_family_rooms", (1..20).map { "${now - it}:${UUID.randomUUID()}" }.toSet()).commit()
+        val p = Phones(); p.upToDigits(); assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept()); assertTrue(p.child.confirm())
+        waitUntil("paired") { p.result != null }; report(p.result!!)
+        assertEquals(21, prefs.getStringSet("replaced_family_rooms", null)!!.size)
+    }
+
     /** A date set too far ahead when the key was replaced does not put the deletion off until then; a phone that is no parent keeps no key. */
     @Test fun aReplacedRoomsWaitStartsAgainAfterAWrongDateAndEndsWithTheRole() {
         pairedPhones(); val now = System.currentTimeMillis(); val token = UUID.randomUUID().toString(); val lifetime = FamilySecurity.RELAYED_COMMAND_LIFETIME_MS
