@@ -25,7 +25,8 @@ internal object PrivateTime {
 
     fun started(ctx: Context, durationMs: Long): Unit = synchronized(this) {
         val wall = GuardEngine.wallClock(); val old = times(ctx); val kept = JSONArray()
-        for (i in 0 until old.length()) old.getJSONObject(i).let { if (it.getLong("end") > wall - KEEP_MS) kept.put(it) }
+        // One that still runs ends here: the new one decides from now on, also when it is shorter.
+        for (i in 0 until old.length()) old.getJSONObject(i).let { if (it.getLong("end") > wall - KEEP_MS) kept.put(it.put("end", minOf(it.getLong("end"), wall))) }
         check(store(ctx, kept.put(JSONObject().put("start", wall).put("end", wall + durationMs)), count(ctx) + 1))
     }
 

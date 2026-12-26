@@ -435,6 +435,7 @@ object GuardEngine {
     /** Parent: the replaced families whose child phone is not released yet, the last replaced one last: a JSON array of {"token"} and,
      *  for a pinned child, {"prefs"} with [heldChildKeys]. Released after the new child's verified record; see [expireUnconfirmedChildPairing]. */
     private const val HELD_FAMILIES = "held_families_json"
+    private const val TRUSTED_SENT_MS = "trusted_sent_ms"
     /** Parent: what the paired child's key had to be made for (set by a pairing with this version), and "ok" once PhoneProof held or "seen" once the note was read. */
     private const val PROOF_CHALLENGE = "child_proof_challenge"
     private const val CHILD_PROOF = "child_proof"
@@ -456,7 +457,7 @@ object GuardEngine {
     private const val COMMAND_NOTE = "parent_command_note"
     /** Parent: when the paired child phone was accepted. A scores state received before that is another pairing's and says nothing about this one. */
     internal const val SCORES_PAIRED_AT_MS = "scores_child_paired_at_ms"
-    private val parentChildKeys = listOf(CHILD_EDITION, PINNED_CHILD_KEY, PROOF_CHALLENGE, CHILD_PROOF, SCORES_PAIRED_AT_MS, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, DATE_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED, COMMAND_NOTE, ENDED_PAIRING_NOTICE_MS, "private_until_ms") + DeliveryHealth.PARENT_KEYS
+    private val parentChildKeys = listOf(CHILD_EDITION, PINNED_CHILD_KEY, PROOF_CHALLENGE, CHILD_PROOF, SCORES_PAIRED_AT_MS, PAIRING_PENDING_MS, PAIRING_FAILED, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, DATE_NOTICE_MS, QUIET_DROPS, REMOTE_RESET_EVENT, CHILD_REMOTE_RESET, PAIRING_CANCELLED, RELEASED_FAMILY_TOKENS, HELD_FAMILIES, PAIRING_RESTORED, COMMAND_NOTE, ENDED_PAIRING_NOTICE_MS, "private_until_ms", TRUSTED_SENT_MS) + DeliveryHealth.PARENT_KEYS
 
     internal val EMOJI_PALETTE = arrayOf(
         "🐼", "🦁", "🐬", "🦊", "🐨", "🐯", "🦄", "🐝",
@@ -1137,8 +1138,11 @@ object GuardEngine {
         refreshMonitoringDisclosure(ctx)
         // At its end: the notice goes back and what waited is sent. Without this process, the next check does it.
         val app = ctx.applicationContext
-        outboxRetryTimer.schedule({ if (!isTemporarilyUnlocked(app)) retryPendingAlerts(app) }, durationMs + 500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        cancelPrivateTimeWake()
+        privateTimeWake = outboxRetryTimer.schedule({ if (!isTemporarilyUnlocked(app)) retryPendingAlerts(app) }, durationMs + 500L, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
+    @Volatile private var privateTimeWake: java.util.concurrent.ScheduledFuture<*>? = null
+    internal fun cancelPrivateTimeWake() { privateTimeWake?.cancel(false) }
     /** Child: the time of day at which the running private time ends, "" without one. */
     fun privateTimeUntil(ctx: Context): String = unlockRemainingMs(ctx).let { if (it > 0L) clockTime(wallClock() + it) else "" }
     fun clockTime(ms: Long): String = SimpleDateFormat("HH:mm", Locale.US).format(Date(ms))
@@ -1872,7 +1876,7 @@ object GuardEngine {
 
     /** What this parent knows about its pinned child: kept with a held family so that it can become the paired one again. */
     private val heldChildKeys = listOf(CHILD_EDITION, PINNED_CHILD_KEY, PROOF_CHALLENGE, CHILD_PROOF, SCORES_PAIRED_AT_MS, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, DATE_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
-        "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json", PRIVATE_UNTIL) + DeliveryHealth.PARENT_KEYS
+        "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json", PRIVATE_UNTIL, TRUSTED_SENT_MS) + DeliveryHealth.PARENT_KEYS
 
     /** Parent, after a verified record of the paired child: every held child phone gets its signed reset in its own room, signed only
      *  now so its lifetime starts now. An interruption leaves the family held and the next verified record starts over. */
@@ -2417,7 +2421,6 @@ object GuardEngine {
         if (onChild == getTrustedHandles(ctx) || now - prefs(ctx).getLong(TRUSTED_SENT_MS, 0L) in 0 until 3_600_000L) return
         syncTrustedFromParent(ctx)
     }
-    private const val TRUSTED_SENT_MS = "trusted_sent_ms"
 
     /** Runs [block] while holding the session lock, so a state change cannot interleave with a capture or a relay line. */
     internal fun <T> withSessionLock(block: () -> T): T = synchronized(pollLock) { block() }
