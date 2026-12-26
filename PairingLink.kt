@@ -128,6 +128,8 @@ internal class ParentPairingLink(
         // Stored or not, the rendezvous room has no further use: the child left it when it accepted M2, which it did before it could
         // show the digits the parent just typed, and M3 travels in the new family room.
         retire(token)
+        // A room that the relay did not delete earlier: its phone may still confirm there, and the relay can be reached now.
+        if (stored != null) GuardEngine.retireLeftoverRendezvous(ctx)
         onChange()
         return stored != null
     }

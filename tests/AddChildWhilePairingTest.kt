@@ -15,6 +15,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
+import java.util.UUID
 import app.family.igguard.ChildPairingState as CS
 
 /** "Add a child" while an accepted pairing still waits for its first report: said first, then that pairing is cancelled, so no phone stays in a family without a parent. */
@@ -47,15 +48,70 @@ class AddChildWhilePairingTest {
     }
     private fun question() = ShadowAlertDialog.getLatestAlertDialog()?.takeIf { it.isShowing }
 
-    @Test fun addingAChildFirstCancelsThePairingThatWaits() {
-        val parent = ParentPairingLink(ctx, {}).also { p -> links += { p.cancel() } }; var stored: ChildPairing.Result? = null
+    /** A pairing that the parent accepted; its child phone has not confirmed yet. */
+    private inner class Waiting(beforeAccept: () -> Unit = {}) {
+        var stored: ChildPairing.Result? = null
         val child = ChildPairingLink(ctx, {}, { stored = it }).also { c -> links += { c.cancel() } }
-        parent.begin(); until("the QR code") { parent.qrText != null }; assertTrue(child.join(parent.qrText!!))
-        until("the digits") { child.machine.state is CS.ShowingDigits }; until("typed") { parent.enterDigits((child.machine.state as CS.ShowingDigits).digits) }
-        assertTrue(parent.accept())
-        val waiting = GuardEngine.getOrCreateFamilyToken(ctx); val room = relay.room(FamilyRelay.room(GuardEngine.relayPublicKey(ctx), GuardEngine.getChannelTopicForToken(waiting)))
-        until("the relay holds what that phone needs to finish") { synchronized(relay) { room.published.isNotEmpty() } }
+        val room: FakeRelay.Room
+        init {
+            val parent = ParentPairingLink(ctx, {}).also { p -> links += { p.cancel() } }
+            parent.begin(); until("the QR code") { parent.qrText != null }; assertTrue(child.join(parent.qrText!!))
+            until("the digits") { child.machine.state is CS.ShowingDigits }; until("typed") { parent.enterDigits((child.machine.state as CS.ShowingDigits).digits) }
+            beforeAccept(); assertTrue(parent.accept())
+            val token = GuardEngine.getOrCreateFamilyToken(ctx); room = relay.room(FamilyRelay.room(GuardEngine.relayPublicKey(ctx), GuardEngine.getChannelTopicForToken(token)))
+            until("the relay holds what that phone needs to finish") { synchronized(relay) { room.published.isNotEmpty() } }
+        }
+        fun retired() = synchronized(relay) { room.retired }
+        fun confirmsLateAndStops() { child.confirm(); until("the first phone stops") { child.machine.state is CS.Cancelled }; assertNull(stored) }
+    }
+    /** "Add a child", agreed to and authenticated, while the relay deletes nothing. */
+    private fun cancelledInVain(first: Waiting) {
+        relay.deleteAnswer = 503
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+        try {
+            val before = relay.deletes.get()
+            tapAddAChild(a); question()!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); idle(); authenticated(a)
+            assertTrue(GuardEngine.childPairingCancelled(ctx)); until("the deletion was tried") { relay.deletes.get() > before }
+        } finally { c.pause().stop().destroy() }
+        until("nothing more is asked") { val n = relay.deletes.get(); Thread.sleep(500); n == relay.deletes.get() }
+        assertFalse(first.retired()); relay.deleteAnswer = null
+    }
 
+    @Test fun aRoomTheRelayDidNotDeleteGoesWhenTheNextPhoneIsPaired() {
+        val first = Waiting(); cancelledInVain(first)
+        // The child phones are other phones: their machines do not run in the parent's process.
+        val second = Waiting { GuardEngine.forgetLivePairingsForTest() }
+        until("the first room is deleted") { first.retired() }
+        first.confirmsLateAndStops()
+        assertFalse("the new pairing goes on", second.retired()); assertTrue(second.child.confirm()); until("the second phone is paired") { second.stored != null }
+    }
+
+    @Test fun aRoomTheRelayDidNotDeleteGoesAtTheNextStartAlsoWithoutAnotherPairing() {
+        val first = Waiting(); cancelledInVain(first); GuardEngine.forgetLivePairingsForTest()
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try { until("the first room is deleted") { first.retired() } } finally { c.pause().stop().destroy() }
+    }
+
+    @Test fun aPhoneThatConfirmsDuringTheAuthenticationIsNotCancelledSilently() {
+        val first = Waiting(); val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
+        try {
+            tapAddAChild(a); question()!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); idle()
+            // The screen lock prompt is open: that phone finishes, and its first signed report arrives.
+            assertTrue(first.child.confirm()); until("paired") { first.stored != null }; val child = first.stored!!
+            val record = JSONObject().put("type", "alert").put("event_id", UUID.randomUUID().toString()).put("capture_source", "app_or_visible_screen")
+                .put("reason", "pairing_verified").put("sender", "Pixel 7").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "x").put("trusted_csv", "").put("child_self_handle", "")
+            val frame = ChildRecords.wrapForParent(record.toString(), record.getString("event_id"), GuardEngine.relayPublicKey(ctx), child.childKey, { FamilySecurity.signChildBytes(it, child.childKeyAlias) }, true)
+            assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, JSONObject().put("event", "message").put("id", UUID.randomUUID().toString())
+                .put("message", GuardEngine.encryptPayload(child.token, frame.toString())).toString(), "parent", null))
+            ShadowAlertDialog.reset(); authenticated(a); idle()
+            assertEquals("it stays paired", GuardEngine.ChildTrust.VERIFIED, GuardEngine.childTrust(ctx)); assertFalse(first.retired())
+            assertNotNull("the parent is asked about the phone that is paired now", question())
+            val title = shadowOf(question()!!).title.toString(); assertTrue(title, title.contains("取代目前的子女手機"))
+        } finally { c.pause().stop().destroy() }
+    }
+
+    @Test fun addingAChildFirstCancelsThePairingThatWaits() {
+        val first = Waiting()
         val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get()
         try {
             tapAddAChild(a)
@@ -64,14 +120,13 @@ class AddChildWhilePairingTest {
             question()!!.getButton(DialogInterface.BUTTON_NEGATIVE).performClick(); idle()
             assertTrue("nothing changed", GuardEngine.childPairingPending(ctx))
             tapAddAChild(a); question()!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick(); idle()
-            assertTrue("not before the fresh authentication", GuardEngine.childPairingPending(ctx)); assertFalse(synchronized(relay) { room.retired })
+            assertTrue("not before the fresh authentication", GuardEngine.childPairingPending(ctx)); assertFalse(first.retired())
             authenticated(a)
             assertFalse(GuardEngine.childPairingPending(ctx)); assertNull(GuardEngine.pinnedChildKey(ctx)); assertTrue(GuardEngine.childPairingCancelled(ctx))
-            until("the relay room of the waiting pairing is deleted") { synchronized(relay) { room.retired } }
+            until("the relay room of the waiting pairing is deleted") { first.retired() }
             assertTrue("the QR sheet opens", (field(a, "activeSheet") as Dialog).isShowing)
             // The first phone confirms now: it stops instead of joining a family that no parent phone reads.
-            child.confirm(); until("the first phone stops") { child.machine.state is CS.Cancelled }
-            assertNull(stored)
+            first.confirmsLateAndStops()
         } finally { c.pause().stop().destroy() }
     }
 

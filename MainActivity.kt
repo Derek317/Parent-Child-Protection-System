@@ -1777,14 +1777,14 @@ object GuardEngine {
      * died mid-pairing). Never the stored alias; the parent identity has another alias pattern. Skipped while a pairing machine of
      * this process is running (both are main-thread only, so none can start meanwhile). Never throws.
      */
-    /** Parent: the token S of each QR shown here whose rendezvous room the relay has not yet confirmed gone, stored as
+    /** Parent: the token S of each QR shown here, and that of an undone pairing, whose room the relay has not yet confirmed gone, stored as
      *  "<time first stored, ms>:<token>" in the same encrypted preferences as the other pairing state. It is that room's credential,
      *  so it is kept only until then, at most RENDEZVOUS_MAX_AGE_MS (by then the relay has retired the unused room itself) and at
-     *  most RENDEZVOUS_MAX entries (the oldest go first). */
+     *  most RENDEZVOUS_MAX entries (the oldest go first; enough that many tries without a connection keep the undone pairing's room). */
     private const val RENDEZVOUS_TOKENS = "pairing_rendezvous_tokens"
     /** relay/src/worker.js REGISTRATION_TTL: an idle room is retired by the relay after 90 days. */
     internal const val RENDEZVOUS_MAX_AGE_MS = 90L * 24 * 60 * 60_000L
-    internal const val RENDEZVOUS_MAX = 8
+    internal const val RENDEZVOUS_MAX = 64
     private fun storedRendezvous(ctx: Context, now: Long): List<Pair<Long, String>> =
         prefs(ctx).getStringSet(RENDEZVOUS_TOKENS, emptySet()).orEmpty().mapNotNull { entry ->
             val at = entry.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
@@ -1798,7 +1798,8 @@ object GuardEngine {
     fun forgetRendezvous(ctx: Context, token: String, now: Long = System.currentTimeMillis()) = synchronized(pollLock) {
         storeRendezvous(ctx, storedRendezvous(ctx, now).filter { it.second != token })
     }
-    /** App start: retire rendezvous rooms a process death left alive (best effort, never throws; skipped while a pairing runs).
+    /** App start, the daily job and an accepted pairing: retire the remembered rooms, those of a QR and those of an undone pairing, that
+     *  the relay has not confirmed gone (best effort, never throws; skipped while a pairing runs).
      *  A phone that is no longer a parent cannot prove it owns them: their tokens are dropped and the rooms expire at the relay. */
     fun retireLeftoverRendezvous(ctx: Context, now: Long = System.currentTimeMillis()) {
         try {
@@ -1808,7 +1809,8 @@ object GuardEngine {
                 if (pairingInProgress(prefs(ctx).getString(CHILD_KEY_ALIAS, null))) return
                 if (!isParentMode(ctx)) { if (prefs(ctx).contains(RENDEZVOUS_TOKENS)) check(prefs(ctx).edit().remove(RENDEZVOUS_TOKENS).commit()); return }
                 // A pairing that was being undone when the process died is still the current one: undoing it again retires its room.
-                kept.map { it.second } - getOrCreateFamilyToken(ctx)
+                // Once undone, its room has no further use, although its key stays the current one until the next pairing.
+                kept.map { it.second }.filter { childPairingFailed(ctx) || it != getOrCreateFamilyToken(ctx) }
             }
             for (token in tokens) CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) forgetRendezvous(ctx, token) }
         } catch (_: Exception) {}
@@ -1940,11 +1942,11 @@ object GuardEngine {
         FamilyEvidence(ctx).use { it.discardPending(getChannelTopicForToken(abandoned), "parent") }
         val held = heldFamilies(ctx)
         val previous = held.lastOrNull()?.takeIf { it.has("prefs") }
+        // Remembered before the change: if the relay cannot be reached now, or after a restart, the abandoned room is still retired later.
+        rememberRendezvous(ctx, abandoned)
         val retired = { ok: Boolean -> addCheckpointLog(ctx, "CP3-PAIR", if (ok) L("已刪除未完成配對的中繼房間", "Deleted the relay room of the unfinished pairing") else L("未能確認刪除未完成配對的中繼房間", "Could not confirm that the relay room of the unfinished pairing was deleted")) }
         if (previous != null) {
             val token = previous.getString("token"); val scope = getChannelTopicForToken(token)
-            // Remembered before the switch: a restart that finds the old family current still retires the abandoned room.
-            rememberRendezvous(ctx, abandoned)
             // A reset queued for the previous child before it was replaced must not reach it now that it stays.
             FamilyEvidence(ctx).use { it.discardPendingMatching(scope, "parent") { wire -> decryptPayload(token, wire)?.let(Pairing::signedType) == "remote_reset_child" } }
             val change = previous.getJSONObject("prefs").put(HELD_FAMILIES, if (held.size > 1) JSONArray(held.dropLast(1)).toString() else JSONObject.NULL).put(PAIRING_RESTORED, true)
@@ -1955,14 +1957,14 @@ object GuardEngine {
             .putBoolean(PAIRING_CANCELLED, force).commit())
         addCheckpointLog(ctx, "CP3-PAIR", if (force) L("家長已取消未完成的配對", "The parent cancelled the unfinished pairing") else L("子女手機未在 10 分鐘內確認；配對已取消", "The child phone did not confirm within 10 minutes; pairing cancelled"))
         relayGeneration++; CloudRelay.disconnect()
+        CloudRelay.retirePairingRoom(ctx, abandoned) { ok -> if (ok) forgetRendezvous(ctx, abandoned); retired(ok) }
         if (previous != null) {
-            CloudRelay.retirePairingRoom(ctx, abandoned) { ok -> if (ok) forgetRendezvous(ctx, abandoned); retired(ok) }
             // What the kept child sent meanwhile arrives at once: with the parent service's connection, so it still notifies.
             CloudRelay.connect(ctx); ParentAlertService.reconnectActiveStream()
             // Changes made to the trusted list while the new pairing waited went to the abandoned room. This also delivers what is queued.
             syncTrustedFromParent(ctx)
             try { resendScoresModePolicy(ctx) } catch (_: Exception) {}
-        } else CloudRelay.retireRoom(ctx) { ok, _ -> retired(ok) }
+        }
         true
     }
 
@@ -5372,10 +5374,12 @@ class MainActivity : Activity() {
 
     private var parentPairing: ParentPairingLink? = null
     private fun cancelAndPairAgain() = requireFreshParentAuth {
-        moveArchive({ ok -> if (ok && activityVisible) {
-            // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
-            parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
-        } }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext, force = true) }
+        moveArchive({ ok ->
+            if (ok && activityVisible) {
+                // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
+                parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
+            } else if (activityVisible && !GuardEngine.childPairingPending(this)) startParentPairing() // that phone finished meanwhile: nothing was cancelled
+        }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext, force = true) }
         renderUi()
     }
     /** P1: a fresh device authentication first, then the QR sheet. */

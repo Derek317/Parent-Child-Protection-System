@@ -50,9 +50,9 @@ class ConfirmedPairingTest {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
         while (!condition()) { assertTrue(what, System.nanoTime() < end); shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20) }
     }
-    private fun runJob() {
+    private fun runJob(id: Int = ArchiveMaintenance.PARENT_POLL_ID) {
         finished.clear(); val job = Robolectric.buildService(ArchiveMaintenanceJob::class.java).create()
-        val params = Shadow.newInstanceOf(JobParameters::class.java).also { ReflectionHelpers.setField(it, "jobId", ArchiveMaintenance.PARENT_POLL_ID) }
+        val params = Shadow.newInstanceOf(JobParameters::class.java).also { ReflectionHelpers.setField(it, "jobId", id) }
         try { assertTrue(job.get().onStartJob(params)); until("the job finishes") { finished.isNotEmpty() } } finally { job.destroy() }
     }
     /** What accepting [kid] stored, [minutes] ago. */
@@ -72,6 +72,12 @@ class ConfirmedPairingTest {
     @Test fun aConfirmationThatWaitsAtTheRelayCompletesThePairingHoweverLate() {
         startRelay(); accepted(30); confirmationWaits()
         runJob(); paired()
+    }
+    @Test fun theDailyJobDeletesARoomThatTheRelayDidNotDeleteWhenThePairingWasUndone() {
+        val relay = startRelay(); accepted(1); val room = roomOf(GuardEngine.getOrCreateFamilyToken(ctx)); GuardEngine.forgetLivePairingsForTest()
+        relay.deleteAnswer = 503; assertTrue(GuardEngine.expireUnconfirmedChildPairing(ctx, force = true))
+        until("it was tried") { relay.deletes.get() == 1 }; Thread.sleep(500); assertFalse(room.retired)
+        relay.deleteAnswer = null; runJob(0); until("the room is deleted") { synchronized(relay) { room.retired } }
     }
     @Test fun theServiceReadsItFirstToo() {
         startRelay(); accepted(30); confirmationWaits()
