@@ -102,6 +102,7 @@ internal object PlayEditionSkips {
             ScoresChildUiTest: agreeCallsAcceptThenShowsTheOneTimeChangePage consentPageExplainsEverythingAndNotNowStoresNothing
                 leavingANoticeWithBackKeepsItAndTheOffNoticeStillComes olderLinesAreModeAwareWhenContentFreeAndUnchangedWhenOff
             LightNoticeCardStackScreenshotTest: holdCard
+            ScoresTruthTest: whileARequestWaitsTheTeenSeesOneCard
             ScoresParentUiTest: agreedButNotRunningHasItsOwnPageAndNextStep enablingGoesThroughTheChangeOfModePageThenSendsThePolicy
             ScoresMethodChildUiTest: theCardsThatAskTheChildToDecideAreDrawnAboveTheStatusCard whileCaptureIsHeldTheChildIsAskedAndOnlyAgreeingReleasesIt
                 agreeingOnAPageThatWentStaleConsentsToNothingAndRedrawsIt theConsentPageForCaptureRepeatsAShortenedWarning

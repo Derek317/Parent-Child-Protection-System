@@ -125,7 +125,10 @@ class ObscuredTouchTest {
             } finally {c.pause().stop().destroy()}
             assertTrue(RiskLocal.accept(ctx));RiskLocal.receivePolicy(ctx,UUID.randomUUID().toString(),false)
             c=Robolectric.buildActivity(MainActivity::class.java).setup()
-            try { assertGuarded(all(c.get().window.decorView).single{it.tag=="scores_hold_agree"},"scores hold allow") } finally {c.pause().stop().destroy()}
+            try {
+                val allow=all(c.get().window.decorView).filter{it.tag=="scores_hold_agree"}
+                if(BuildConfig.CAPTURE_SERVICES)assertGuarded(allow.single(),"scores hold allow") else assertTrue("the Play edition asks nothing about reading",allow.isEmpty())
+            } finally {c.pause().stop().destroy()}
         } finally {
             RiskModelStore.abiProbe={android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")}
             RiskModelStore.expectation=RiskModelStore.Expectation(RiskModelSpec.FILE_BYTES,RiskModelSpec.FILE_SHA256)

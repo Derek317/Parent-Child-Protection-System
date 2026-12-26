@@ -132,6 +132,7 @@ class PlayWordingTest : UploadTestBase() {
                 assertTrue(it, it.contains(L("如子女手機使用會讀取 Instagram 的完整版", "If your child's phone has the full edition"))); assertTrue(it, it.contains(L("直到子女在自己的手機上允許", "until your child allows it on their own phone")))
             }
             assertEquals(ScoresUi.UNTIL_CHILD_AGREES, ScoresUi.messagesNote(ScoresPage.WAITING))
+            assertTrue(ScoresUi.PLAY_EDITION.contains(L("如子女手機使用完整版", "If your teen's phone has the full edition")))
             for (word in untrue + "again" + "再次允許") assertFalse(word, ScoresUi.PARENT_CAPTURE_HELD.contains(word))
         }
         // In the full edition the list does change alerts, so the note would be wrong there.

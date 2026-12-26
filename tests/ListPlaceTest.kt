@@ -111,7 +111,7 @@ class ListPlaceTest {
         messages(25)
         on("alerts") { a ->
             place(a) { render(it) }
-            FamilyEvidence(ctx).use { it.writableDatabase.execSQL("ALTER TABLE evidence RENAME COLUMN conversation_label TO moved_away") }
+            FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE evidence SET payload='x'") }
             render(a); settle(a)
             assertTrue(UiSupport.texts(UiSupport.current(a)).any { it.contains("未能讀取本機記錄") }); assertNull(field(a, "pendingScroll"))
         }
