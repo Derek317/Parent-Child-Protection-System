@@ -530,7 +530,7 @@ object GuardEngine {
 
     fun checkAndSendChildHeartbeatIfDue(ctx: Context, force: Boolean = false) {
         if (!isChildMode(ctx)) return
-        noteClockIntegrity(ctx)
+        noteClockIntegrity(ctx); PrivateTime.followClock(ctx)
         val now = System.currentTimeMillis()
         var nextAt = prefs(ctx).getLong("next_heartbeat_at_ms", 0L)
         if (nextAt == 0L) {
@@ -993,13 +993,16 @@ object GuardEngine {
      * and additionally only before its absolute wall-clock expiry. Moving the wall clock back cannot extend it.
      * While it is valid nothing from messages is read, stored, analysed or sent ([PrivateTime]). */
     fun isTemporarilyUnlocked(ctx: Context): Boolean = unlockRemainingMs(ctx) > 0L
-    private fun unlockRemainingMs(ctx: Context): Long {
+    // The end is written under pollLock and checked again there: another unlock may have been granted meanwhile.
+    private fun unlockRemainingMs(ctx: Context): Long = unlockLeftMs(ctx) ?: synchronized(pollLock) { unlockLeftMs(ctx) ?: run { clearTemporaryUnlock(ctx); 0L } }
+    /** 0 without an unlock, null when one has ended and is still stored. */
+    private fun unlockLeftMs(ctx: Context): Long? {
         val p = prefs(ctx)
         val until = p.getLong("unlock_until_rt", 0L)
         if (until == 0L) { pauseTamperUntilMs = 0L; return 0L }
         val now = monotonicClock(); val wallUntil = p.getLong("unlock_until_ms", 0L)
         val valid = p.getString("unlock_boot", "") == bootMarker(ctx) && now >= p.getLong("unlock_start_rt", 0L) && now < until && wallClock() < wallUntil
-        if (!valid) { clearTemporaryUnlock(ctx); return 0L }
+        if (!valid) return null
         pauseTamperUntilMs = wallUntil
         return minOf(until - now, wallUntil - wallClock())
     }
@@ -1940,7 +1943,7 @@ object GuardEngine {
                             val frames=AlertFrames.split(outer).mapIndexed { n,f -> "${r.getString("event_id")}:$n" to encryptPayload(token,f.toString()) }
                             if(db.enqueueCaptured(scope,r.getString("event_id"),frames,true,ConversationCapture.priority(r)))accepted.add(r)
                         }
-                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,if(marked)listOf(PRIVATE_MARK+PrivateTime.count(ctx))+hashes.take(127) else hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start else 0)
+                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,if(marked)listOf(PRIVATE_MARK+PrivateTime.count(ctx))+hashes.takeLast(127) else hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start+(if(marked)maxOf(0,hashes.size-127) else 0) else 0)
                         sql.setTransactionSuccessful()
                     } finally {sql.endTransaction()}
                 }
@@ -3066,8 +3069,8 @@ class IgNotificationListener : NotificationListenerService() {
         val private = PrivateTime.ranges(this); val untimed = untimed(sbn)
         val bundles = getParcelableArrayCompat(extras, Notification.EXTRA_MESSAGES)?.map { it as? Bundle }.orEmpty()
         for ((index, bundle) in bundles.ifEmpty { listOf(null) }.withIndex()) {
-            val written = bundle?.getLong("time", 0L)?.takeIf { it > 0L } ?: untimed
-            if (private.any { written in it }) continue
+            val written = bundle?.getLong("time", 0L)?.takeIf { it > 0L }?.let { it..it } ?: untimed
+            if (private.any { written.first <= it.last && it.first <= written.last }) continue
             if (index < bundles.lastIndex && bundle != null && bundle.containsKey("time") && bundle.getLong("time") < connectedAtMs - STALE_MESSAGE_MS) continue
             var resolvedSender = ""
             var resolvedMessage = ""
@@ -3092,7 +3095,8 @@ class IgNotificationListener : NotificationListenerService() {
                 }
             }
 
-            if (resolvedMessage.isEmpty()) {
+            // The text beside an entry without words (a photo, say) belongs to another message, whose time is unknown here.
+            if (bundle == null) {
                 resolvedMessage = fallbackBody
             }
 
@@ -3129,8 +3133,8 @@ class IgNotificationListener : NotificationListenerService() {
         }
     }
 
-    /** For a message without a time of its own: when its notification was first made, never later than it was posted. */
-    private fun untimed(sbn: StatusBarNotification): Long = sbn.notification.`when`.takeIf { it > 0L }?.let { minOf(it, sbn.postTime) } ?: sbn.postTime
+    /** A message without a time of its own was written at any time from when its notification was first made until it was posted. */
+    private fun untimed(sbn: StatusBarNotification): LongRange = (sbn.notification.`when`.takeIf { it > 0L }?.let { minOf(it, sbn.postTime) } ?: sbn.postTime)..sbn.postTime
 
     private fun captureFullNotification(sbn:StatusBarNotification,extras:Bundle,observationSession:Triple<String,String,Int>) {
         @Suppress("DEPRECATION")
@@ -3172,11 +3176,12 @@ class IgNotificationListener : NotificationListenerService() {
             val stamp=b.getLong("time",0)
             val identity=JSONArray().put(sbn.key).put(if(stamp>0)stamp else sbn.postTime).put(author).put(text).toString()
             val occurrence=occurrences.getOrDefault(identity,0);occurrences[identity]=occurrence+1
-            if(private.any{(if(stamp>0)stamp else untimed) in it})continue
+            val written=if(stamp>0)stamp..stamp else untimed
+            if(private.any{written.first<=it.last && it.first<=written.last})continue
             observed.add(CapturedText(conversation,text,direction,if(outgoing)account.ifEmpty{self.ifEmpty{"子女"}} else author,
                 account,"notification",stamp,"$identity:$occurrence",stamp<=0,conversationKind))
         }
-        if(bundles.isNullOrEmpty() && private.none{untimed in it}) {
+        if(bundles.isNullOrEmpty() && private.none{untimed.first<=it.last && it.first<=untimed.last}) {
             val text=(extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
             val direction=if(title.isNotBlank() && !title.equals("Instagram",true) && !own(title))"incoming" else "unknown"
             if(text.isNotBlank() && !GuardEngine.NON_MESSAGE_UI_PATTERN.matches(text.trim()) && !GuardEngine.isNotificationSummary(text))observed.add(CapturedText(conversation,text,direction,if(direction=="incoming")title else "",account,

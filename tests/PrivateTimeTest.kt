@@ -116,6 +116,59 @@ class PrivateTimeTest : UploadTestBase() {
         GuardEngine.setPrivateTime(ctx, 15 * minute); val during = wall + 2 * minute; wall += 6 * minute; boot = "8"; mono = 60_000L
         assertFalse(GuardEngine.isTemporarilyUnlocked(ctx)); assertTrue(PrivateTime.covers(ctx, during)); assertFalse(PrivateTime.covers(ctx, wall + minute))
     }
+    private fun restart() { boot = "8"; mono = 30_000L; wall += minute }
+    @Test fun aClockSetBackDuringItKeepsTheWholeTimeAfterARestart() {
+        val back = 3 * 60 * minute; val start = wall
+        GuardEngine.setPrivateTime(ctx, 15 * minute); advance(5 * minute); wall -= back; advance(5 * minute); GuardEngine.setPrivateTime(ctx, 0L); advance(minute); restart()
+        for (m in listOf(0, 2, 9)) assertTrue("minute $m", PrivateTime.covers(ctx, start - back + m * minute)); assertFalse(PrivateTime.covers(ctx, wall + 2 * minute))
+    }
+    @Test fun aClockSetBackJustBeforeARestartStillLeavesAFullLengthOut() {
+        GuardEngine.setPrivateTime(ctx, 15 * minute); advance(5 * minute); wall -= 3 * 60 * minute; restart()
+        for (m in listOf(1, 3, 5)) assertTrue("$m minutes before the restart", PrivateTime.covers(ctx, wall - 30_000L - m * minute))
+    }
+    @Test fun aClockCorrectedAfterItIsRememberedAcrossARestart() {
+        val back = 3 * 60 * minute; val during = wall + 5 * minute
+        GuardEngine.setPrivateTime(ctx, 15 * minute); advance(20 * minute); assertFalse(GuardEngine.isTemporarilyUnlocked(ctx))
+        wall -= back; GuardEngine.checkAndSendChildHeartbeatIfDue(ctx); advance(minute); restart()
+        assertTrue(PrivateTime.covers(ctx, during - back)); assertFalse(PrivateTime.covers(ctx, during))
+    }
+    @Test fun everyPrivateTimeCountsHoweverManyThereWere() {
+        val first = wall; repeat(65) { GuardEngine.grantTemporaryUnlock(ctx, 3 * minute); advance(10 * minute); GuardEngine.isTemporarilyUnlocked(ctx) }
+        assertEquals(65, PrivateTime.ranges(ctx).size); assertTrue(PrivateTime.covers(ctx, first + minute))
+    }
+    @Test fun oneThatStartsWhileTheEndOfAnotherIsNoticedGoesOn() {
+        GuardEngine.setPrivateTime(ctx, minute); advance(2 * minute); var once = true
+        GuardEngine.monotonicClock = { if (once) { once = false; GuardEngine.grantTemporaryUnlock(ctx, 15 * minute) }; mono }
+        assertTrue(GuardEngine.isTemporarilyUnlocked(ctx)); assertTrue(GuardEngine.getUnlockRemainingSeconds(ctx) > 14 * 60)
+    }
+    /** A photo without words, shown with the text of an earlier message. */
+    @Test fun anEntryWithoutWordsDoesNotBorrowOtherText() {
+        for (full in listOf(true, false)) {
+            resetChild(); more(); if (!full) alertsOnly()
+            GuardEngine.setPrivateTime(ctx, 15 * minute); advance(20 * minute)
+            deliver(1, Notification.Builder(ctx, "test").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setStyle(Notification.MessagingStyle(Person.Builder().setName("child").build())
+                .setConversationTitle("stranger").addMessage("", wall, Person.Builder().setName("stranger").build())).build().apply { extras.putCharSequence(Notification.EXTRA_TEXT, "private words") }, wall)
+            assertEquals("full=$full", emptyList<String>(), messages())
+            post(2, "with words" to wall); assertEquals("full=$full", listOf("with words"), messages())
+        }
+    }
+    /** Made before it and changed since, without a time of its own. */
+    @Test fun textThatMayBeFromItIsLeftOut() {
+        val leaked = listOf(true, false).filter { full ->
+            resetChild(); more(); if (!full) alertsOnly()
+            val before = wall - 5 * minute; GuardEngine.setPrivateTime(ctx, 15 * minute); advance(20 * minute)
+            deliver(1, Notification.Builder(ctx, "test").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("stranger").setContentText("private or not").setWhen(before).build(), wall)
+            messages().isNotEmpty()
+        }
+        assertEquals("full capture, alerts only", emptyList<Boolean>(), leaked)
+    }
+    @Test fun aLongScreenIsRememberedByItsNewestMessages() {
+        GuardEngine.setPrivateTime(ctx, 15 * minute); advance(20 * minute); val key = ConversationCapture.key("", "outsider", "unknown")
+        fun look(range: IntRange) = GuardEngine.captureMessages(ctx, range.map { CapturedText("outsider", "message $it", "incoming", "outsider", "", "visible_dm") }, key, atEnd = true).size
+        fun last() = FamilyEvidence(ctx).use { it.captureWindowState(scope, key).tokens }.last()
+        assertEquals("a starting point", 0, look(1..3)); assertEquals(125, look(1..128)); val newest = last()
+        assertEquals("nothing twice", 1, look(120..129)); assertNotEquals(newest, last()); assertEquals(0, look(119..128)); assertEquals(newest, last())
+    }
     @Test fun endingItByHandLetsLaterMessagesThrough() {
         GuardEngine.setPrivateTime(ctx, 15 * minute); val during = wall + 2 * minute; advance(5 * minute); GuardEngine.setPrivateTime(ctx, 0L)
         advance(2 * minute); post(1, "written in private" to during, "written after" to wall); assertEquals(listOf("written after"), messages())
