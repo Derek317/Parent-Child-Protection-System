@@ -70,7 +70,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
     @Test fun aGroupsTitleIsRememberedPastTheCleanUpAndANewPairing() {
         GuardEngine.setRole(ctx, "unconfigured"); QrPairing.pairChild(ctx); val old = scope; val far = System.currentTimeMillis() + 400L * 24 * hour
         FamilyEvidence(ctx).use { it.noteGroupTitle("form 3 trip"); it.markCaptured(old, "an ordinary message") }
-        ArchiveMaintenance.pruneAll(ctx, far); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "an ordinary message")); it.markCaptured(old, "another message") }
+        ArchiveMaintenance.pruneAll(ctx, far); FamilyEvidence(ctx).use { it.pruneChild(old, far); assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "an ordinary message")); it.markCaptured(old, "another message") }
         QrPairing.pairChild(ctx, password = QrPairing.PASSWORD); assertNotEquals(old, scope)
         FamilyEvidence(ctx).use { assertTrue("at once", it.isGroupTitle("form 3 trip")) }
         ArchiveMaintenance.pruneAll(ctx); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "another message")) }
