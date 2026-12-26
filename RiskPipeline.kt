@@ -1109,7 +1109,7 @@ internal object ScoresReportCodec {
 /** One scoring run over the threads with new messages. The scorer call is not interruptible; pause, stop and session checks run between blocks. */
 internal object RiskBatch {
     enum class Outcome { COMPLETED, STOPPED, SESSION_CHANGED, INACTIVE, MODEL_MISMATCH, INSTRUCTION_MISMATCH, FAILED }
-    data class Result(val outcome: Outcome, val scored: Int = 0, val needsReview: Int = 0, val failedThreads: Int = 0)
+    data class Result(val outcome: Outcome, val scored: Int = 0, val needsReview: Int = 0, val failedThreads: Int = 0, val limited: Boolean = false)
 
     /** Returns the instruction text only if its SHA-256 is the pinned one. */
     internal fun checkedInstruction(bytes: ByteArray): String? {
@@ -1185,6 +1185,7 @@ internal object RiskBatch {
         var scored = 0
         var review = 0
         var failures = 0
+        var limited = false
         var outcome = Outcome.COMPLETED
         if (due.isNotEmpty()) {
             if (!RiskModelStore.verify(app)) {
@@ -1206,7 +1207,7 @@ internal object RiskBatch {
                     val unread = block.filter { it.unread }.map { it.seq }
                     val seq = unread.lastOrNull() ?: continue
                     // Every chat gets its newest block; the older ones share a limit per run.
-                    if (!seen.add(thread) && ++further > RiskBlocks.PER_RUN) break
+                    if (!seen.add(thread) && ++further > RiskBlocks.PER_RUN) { limited = true; break }
                     var included = unread
                     val tags = RiskTags.of(block.map { it.message })
                     var score: Double? = null
@@ -1266,7 +1267,7 @@ internal object RiskBatch {
             RiskLocal.recordRun(app, current)
         }
         try { if (outcome == Outcome.FAILED) RiskLocal.changed(app) else RiskReporter.send(app) } catch (e: Exception) { Log.w("IGGuard", "Scores report failed: ${e.javaClass.simpleName}") }
-        return Result(outcome, scored, review, failures)
+        return Result(outcome, scored, review, failures, limited && outcome == Outcome.COMPLETED)
     }
 }
 
@@ -1325,7 +1326,7 @@ internal object RiskScoringSchedule {
         if (RiskLocal.active(app)) scheduleFallback(app, scheduler, ComponentName(app, RiskScoringJob::class.java))
     }
 
-    /** After a successful import, while [RiskLocal.active]: replaces any pending one-shot. The run itself checks the same gates again. */
+    /** After a successful import, or a run that reached its limit, while [RiskLocal.active]: replaces any pending one-shot. The run itself checks the same gates again. */
     fun afterImport(ctx: Context) {
         val app = ctx.applicationContext
         val scheduler = scheduler(app) ?: return
@@ -1360,15 +1361,18 @@ class RiskScoringJob : JobService() {
         }
         ownedJob = params.jobId; stoppedBySystem = false
         Thread({
-            try { RiskBatch.run(applicationContext, scorerFactory) { RiskRunGuard.stopRequested() } }
+            var limited = false
+            try { limited = RiskBatch.run(applicationContext, scorerFactory) { RiskRunGuard.stopRequested() }.limited }
             catch (e: Throwable) {
                 if (e is LinkageError) RiskModelStore.markNativeUnavailable(applicationContext)
                 try { RiskLocal.recordFailure(applicationContext) } catch (_: Throwable) {}
             }
             try { RiskScoringSchedule.rearm(applicationContext) } catch (_: Throwable) {}
             RiskRunGuard.leave()
-            // A private time that began during the run ended it: an import's one-shot comes back.
-            val again = params.jobId == RiskScoringSchedule.AFTER_IMPORT_ID && GuardEngine.isTemporarilyUnlocked(applicationContext)
+            // A private time that began during the run ended it, or the run reached its limit: the one-shot comes back, still only while charging.
+            val oneShot = params.jobId == RiskScoringSchedule.AFTER_IMPORT_ID
+            if (limited && !oneShot) try { RiskScoringSchedule.afterImport(applicationContext) } catch (_: Throwable) {}
+            val again = oneShot && (limited || GuardEngine.isTemporarilyUnlocked(applicationContext))
             completion.post { if (!stoppedBySystem) jobFinished(params, again) }
         }, "Risk scoring").start()
         return true
