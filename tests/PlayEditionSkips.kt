@@ -101,7 +101,7 @@ internal object PlayEditionSkips {
         "It checks a page, a sentence or an app component that only the full edition has" to """
             CaptureHeldChildTest: aHeldPhoneWithNotificationAccessOffIsATamperAlertAndSaysCaptureIsHeld
             FirstLaunchConsentTest: aShortChildSummaryComesBeforeTheFullTerms anUpgradeKeepsChildComponentsAndAccessibilityGrantWhileCaptureIsGated
-            HeldChildWordingTest: theChildStatusLineAndTheWaitingLineDoNotPromiseCapture
+            HeldChildWordingTest: theChildStatusLineAndTheWaitingLineDoNotPromiseCapture theOngoingNoticeSaysCaptureIsHeldWhetherOrNotAPolicyIsOn
             PermissionUiTest: android14ShowsConditionalRestrictedSettingsHelp childComponentsAreDisabledOutsideChildRole
             ScoresChildUiTest: agreeCallsAcceptThenShowsTheOneTimeChangePage consentPageExplainsEverythingAndNotNowStoresNothing
                 leavingANoticeWithBackKeepsItAndTheOffNoticeStillComes olderLinesAreModeAwareWhenContentFreeAndUnchangedWhenOff
