@@ -990,6 +990,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         "SELECT COUNT(*) FROM outbox WHERE scope=? AND event_id=? AND accepted=0",arrayOf(scope,id)).use{it.moveToFirst();it.getInt(0)}
     fun eventAccepted(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT COUNT(*),SUM(CASE WHEN accepted=0 THEN 1 ELSE 0 END) FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst();it.getInt(0)>0 && it.getInt(1)==0}
+    fun eventWires(scope:String,id:String):List<String> = readableDatabase.rawQuery("SELECT wire FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
     fun hasQueuedEvent(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst()}
     /** The scope is the child's own; [hold] is null when nothing is held. */
@@ -1175,4 +1176,12 @@ object AlertFrames {
             .put("part",index).put("parts",count).put("digest",digest).put("receipt_requested",alert.optBoolean("receipt_requested"))
             .put("data",Base64.encodeToString(raw.copyOfRange(index*1024,minOf(raw.size,(index+1)*1024)),Base64.NO_WRAP)) }
     }
+    /** The record that [split] cut into [parts], in any order; null when one is missing or does not fit. */
+    fun join(parts: List<JSONObject>): JSONObject? = try {
+        val sorted=parts.sortedBy{it.getInt("part")};val raw=ByteArrayOutputStream()
+        require(sorted.isNotEmpty() && sorted.map{it.getInt("part")}==(0 until sorted[0].getInt("parts")).toList())
+        for(part in sorted)raw.write(Base64.decode(part.getString("data"),Base64.NO_WRAP))
+        require(digest(raw.toByteArray())==sorted[0].getString("digest"))
+        JSONObject(raw.toString("UTF-8"))
+    } catch(_:Exception){null}
 }

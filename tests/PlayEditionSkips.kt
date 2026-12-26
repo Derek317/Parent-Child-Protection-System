@@ -72,6 +72,7 @@ internal object PlayEditionSkips {
                 messageContainingReplyWordsDoesNotTurnUnsentDmDraftIntoStoryReply namedComposerAboveKeyboardDoesNotDisableDirectMessageCapture
                 unsentDmTextDoesNotSuppressAnIdenticalIncomingMessage
             SecurityControlsTest: optionsExcludeOutgoingAndOrdinaryTrustedContextButKeepIncomingRisk
+            SentLogLongRecordTest: aLongMessageIsStillCalledAMessage
             SentLogTest: aCapturedMessageWithTextIsLoggedAsAMessage
             UploadBackgroundTest: theScreenServiceStillReportsWhenDueUnderUploadButReadsNothing
             UploadMethodTest: afterUploadWasAgreedSwitchingTheModeOffKeepsCaptureOffUntilTheChildAgrees

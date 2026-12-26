@@ -2673,7 +2673,9 @@ object GuardEngine {
     }
     private fun queuedRecord(ctx:Context,scope:String,frame:PendingEvidence):JSONObject? {
         val token=relayRouteTokens(ctx).firstOrNull{getChannelTopicForToken(it)==scope} ?: return null
-        val outer=decryptPayload(token,frame.wire) ?: return null
+        var outer=decryptPayload(token,frame.wire) ?: return null
+        // A long record travels in parts, whose own type says nothing.
+        if(outer.optString("type")=="alert_fragment")outer=AlertFrames.join(FamilyEvidence(ctx).use{it.eventWires(scope,frame.id.substringBeforeLast(':'))}.mapNotNull{decryptPayload(token,it)}) ?: return null
         return outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
     }
     /** What carries or comes from messages waits while the child has private time; check-ins, notices and settings do not. */
@@ -2706,8 +2708,12 @@ object GuardEngine {
             frame.id.substringBeforeLast(':')==rotationEvent(pending)
         FamilyEvidence(ctx).use{db->
             val firstTime=db.frameWaiting(scope,frame.id)
-            if(frame.waitForReceipt || rotation)db.relayAccepted(scope,frame.id,System.currentTimeMillis()) else db.acknowledge(scope,frame.id)
-            if(firstTime && isChildMode(ctx) && db.unacceptedEventCount(scope,frame.id.substringBeforeLast(':'))==0)sentKind(ctx,scope,frame)?.let{db.logSent(scope,it)}
+            // A child's parts stay until the relay has all of them: only together do they say what was sent.
+            if(frame.waitForReceipt || rotation || isChildMode(ctx))db.relayAccepted(scope,frame.id,System.currentTimeMillis()) else db.acknowledge(scope,frame.id)
+            if(isChildMode(ctx) && db.unacceptedEventCount(scope,frame.id.substringBeforeLast(':'))==0) {
+                if(firstTime)sentKind(ctx,scope,frame)?.let{db.logSent(scope,it)}
+                if(!frame.waitForReceipt)db.acknowledgeEvent(scope,frame.id.substringBeforeLast(':'))
+            }
         }
         if(rotation)completePendingRotation(ctx)
         val event=frame.id.substringBeforeLast(':')
