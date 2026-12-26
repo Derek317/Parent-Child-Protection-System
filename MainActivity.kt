@@ -2967,9 +2967,10 @@ object GuardEngine {
                 if(report!=null) {
                     val reached=FamilyEvidence(ctx).use{it.storeScoresReport(topic,report,received)}
                     // Generic notice only: no account label, no score, no text.
-                    if(reached>=0)repostUnappliedScoresPolicy(ctx,report.state)
                     if(reached>0)onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_threshold").put("event_id","scores:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
                     if(reached>=0 && RiskLocal.reconsentNoticeDue(ctx,report.state))onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_reconsent").put("event_id","scores_reconsent:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
+                    // After the notices: if it fails, the report comes again and has then nothing new to tell.
+                    if(reached>=0)repostUnappliedScoresPolicy(ctx,report.state)
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
                 // A verified report stored here, now or before, is receipted; one refused by the parser never is (sendDeliveryReceipt checks).
