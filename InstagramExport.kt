@@ -60,7 +60,7 @@ internal class ParsedExport(val result: ImportResult, val conversations: List<Ex
 internal object InstagramExport {
     private class RawMessage(val sender: String, val ts: Long, val text: String)
     /** One message file. [messages] are in file order (newest first); [senders] name everyone who wrote, kept or not. */
-    private class RawFile(val number: Int, val participants: List<String>, val senders: Collection<String>, val messages: List<RawMessage>, val old: Boolean, val cut: Boolean)
+    private class RawFile(val number: Int, val participants: List<String>, val senders: Collection<String>, val messages: List<RawMessage>, val old: Boolean, val cut: Boolean, val hidden: Boolean)
     private class Failure(val result: ImportResult) : Exception()
 
     private val FILE_NAME = Regex("(^|/)message_(\\d{1,6})\\.(html|json)$", RegexOption.IGNORE_CASE)
@@ -184,7 +184,7 @@ internal object InstagramExport {
         val participants = ArrayList<String>()
         val messages = ArrayList<RawMessage>()
         val senders = LinkedHashSet<String>()
-        var old = false; var cut = false
+        var old = false; var cut = false; var hidden = false
         try {
             root.optJSONArray("participants")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.optString("name")?.let { participants.add(fixMojibake(it).trim()) } }
             val nameless = participants.any { it.isEmpty() }   // an account without a name is still a person
@@ -193,7 +193,9 @@ internal object InstagramExport {
                 val m = array.optJSONObject(i) ?: continue
                 val sender = fixMojibake(m.optString("sender_name")).trim()
                 val ts = if (m.has("timestamp_ms") && !m.isNull("timestamp_ms")) m.optLong("timestamp_ms", -1L).takeIf { it > 0 } else null
-                if (ts == null || sender.isEmpty() && !nameless) { cut = true; continue }
+                val inPrivate = ts != null && private.any { ts in it }   // says nothing about itself, not even that something was cut
+                if (inPrivate) hidden = true
+                if (ts == null || sender.isEmpty() && !nameless) { if (!inPrivate) cut = true; continue }
                 val words = clean(fixMojibake(m.optString("content")), limits)
                 val text = when {
                     m.has("share") -> shared(words, fixMojibake(m.optJSONObject("share")?.optString("share_text").orEmpty()))
@@ -204,10 +206,10 @@ internal object InstagramExport {
                 }
                 if (text.isEmpty()) continue
                 senders.add(sender)
-                if (since != null && ts < since) old = true else if (private.none { ts in it }) messages.add(RawMessage(sender, ts, text))
+                if (since != null && ts < since) old = true else if (!inPrivate) messages.add(RawMessage(sender, ts, text))
             }
         } catch (_: Exception) { throw Failure(ImportResult.MALFORMED) }
-        return RawFile(number, participants, senders, messages, old, cut)
+        return RawFile(number, participants, senders, messages, old, cut, hidden)
     }
     private fun listed(m: JSONObject, name: String) = (m.optJSONArray(name)?.length() ?: 0) > 0
 
@@ -232,7 +234,7 @@ internal object InstagramExport {
     private fun folderName(folder: String) = folder.substringAfterLast('/').let { THREAD_NUMBER.matchEntire(it)?.groupValues?.get(1) ?: it }
     private fun letters(s: String) = s.lowercase(Locale.ROOT).filter { it in 'a'..'z' || it in '0'..'9' }
 
-    private class Conversation(val folder: String, val people: LinkedHashMap<String, String>, val listed: List<String>, val ordered: List<RawMessage>, val old: Boolean, val cut: Boolean)
+    private class Conversation(val folder: String, val people: LinkedHashMap<String, String>, val listed: List<String>, val ordered: List<RawMessage>, val old: Boolean, val cut: Boolean, val onlyPrivate: Boolean)
 
     private fun assemble(files: Map<String, List<RawFile>>, childName: String?, limits: ExportLimits): ParsedExport {
         val conversations = files.map { (folder, group) ->
@@ -242,7 +244,7 @@ internal object InstagramExport {
             for (name in listed + sorted.flatMap { it.senders }) people.putIfAbsent(key(name), name.trim())
             // Files are numbered newest first and each lists its messages newest first, so reversing the whole gives oldest first.
             val ordered = sorted.flatMap { it.messages }.asReversed().sortedBy { it.ts }   // sortedBy is stable
-            Conversation(folder, people, listed.map(::key), ordered, sorted.any { it.old }, sorted.any { it.cut })
+            Conversation(folder, people, listed.map(::key), ordered, sorted.any { it.old }, sorted.any { it.cut }, ordered.isEmpty() && sorted.any { it.hidden } && sorted.none { it.old })
         }
         // The teen is the one person in more threads than anyone else (and in two at least): threads of two or more people first,
         // then all threads (a lone thread may be the teen's own). A tie is no guess.
@@ -277,10 +279,10 @@ internal object InstagramExport {
                 else -> THREAD_NUMBER.matchEntire(segment)?.let { "thread:" + it.groupValues[2] } ?: ("folder:" + segment.lowercase(Locale.ROOT))
             }
             if (c.people.isEmpty()) continue   // a file that names nobody holds no message
-            if (c.listed.size > 2) { groupKeys.add(groupKey(c)); continue }
+            if (c.listed.size > 2) { if (!c.onlyPrivate) groupKeys.add(groupKey(c)); continue }
             if (c.people.size == 1 && (c.listed.size == 2 || global == null || global in c.people)) {
                 val label = c.people.values.single()
-                unclear.add(UnclearConversation(label, thread(label), c.ordered.lastOrNull()?.ts))
+                if (!c.onlyPrivate) unclear.add(UnclearConversation(label, thread(label), c.ordered.lastOrNull()?.ts))
                 continue
             }
             val teen = when {
@@ -291,13 +293,13 @@ internal object InstagramExport {
             }
             // One other person: a one-to-one chat, all incoming if the teen never answered.
             val others = c.people.keys.filter { it != teen }
-            if (others.size != 1) { groupKeys.add(groupKey(c)); continue }
+            if (others.size != 1) { if (!c.onlyPrivate) groupKeys.add(groupKey(c)); continue }
             val other = others.single()
             val label = c.people.getValue(other)
             val messages = c.ordered.map { ExportMessage(key(it.sender) == teen, it.text, it.ts) }
             result.add(ExportConversation(label, thread(label), messages, c.old, c.cut))
         }
-        if (result.isEmpty() && groupKeys.isEmpty() && unclear.isEmpty()) return ParsedExport(ImportResult.NOTHING_FOUND)
+        if (result.isEmpty() && groupKeys.isEmpty() && unclear.isEmpty() && conversations.none { it.onlyPrivate }) return ParsedExport(ImportResult.NOTHING_FOUND)
         return ParsedExport(ImportResult.OK, result, groupKeys.distinct(), unclear)
     }
     private fun groupKey(c: Conversation) = "group:" + c.people.keys.sorted().joinToString("|")
