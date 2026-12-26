@@ -102,6 +102,16 @@ class PlayWordingTest : UploadTestBase() {
         assertTrue(sheet.none { it is CheckBox && it.text.startsWith("允許") })
         assertTrue(sheet.filterIsInstance<android.widget.Button>().any { it.text.contains("停止") })
     }
+    @Test fun noPageSendsAFamilyToAnotherPackageAndTheSummaryNamesTheAppStatus() {
+        for (language in listOf("en", "zh")) {
+            Lang.choose(ctx, language)
+            fun missing() = ScoresUi.copy(ScoresUi.classify(ScoresModePolicy("p1", true, 1L, ScoresMethod.UPLOAD), ScoresModeState("p1", "missing", "accepted", false, null, null, 0, 0, System.currentTimeMillis(), System.currentTimeMillis(), false, true), emptyList(), active = true)).let { "${it.title} ${it.body} ${it.next}" }
+            for (text in listOf(missing(), ScoresUi.enableBlockedWhy(ScoresModeState("", "missing", "none", false, null, null, 0, 0, 1L, 1L, false, true)), ScoresChildCopy.IMPORT_ROW_DESC)) {
+                assertTrue(text, text.contains(L("內附模型", "include the model"))); assertFalse(text, text.contains("安裝包") || text.contains("package", ignoreCase = true))
+            }
+            assertTrue(AppConsent.CHILD_SUMMARY.contains(L("App 狀態", "the app status"))); assertFalse(AppConsent.CHILD_SUMMARY.contains(L("家長只會收到", "gets only")))
+        }
+    }
     @Test fun theStopPageSaysWhoIsToldAndWhatIsDeleted() {
         for ((language, needles) in listOf("zh" to listOf("停止時會先通知家長", "刪除為分析儲存的對話"), "en" to listOf("Your parent is told that you stopped", "deletes the chats stored for analysis"))) {
             Lang.choose(ctx, language); val sheet = words("overview", L("停止分析及傳送", "Stop analysis and sending")); for (needle in needles) assertTrue(needle, sheet.contains(needle))
@@ -131,7 +141,10 @@ class PlayWordingTest : UploadTestBase() {
             for (method in listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE)) ScoresUi.parentOffBody(method).let {   // the child's phone may have the full edition
                 assertTrue(it, it.contains(L("如子女手機使用會讀取 Instagram 的完整版", "If your child's phone has the full edition"))); assertTrue(it, it.contains(L("直到子女在自己的手機上允許", "until your child allows it on their own phone")))
             }
-            assertEquals(ScoresUi.UNTIL_CHILD_AGREES, ScoresUi.messagesNote(ScoresPage.WAITING))
+            assertEquals("no message text reaches this edition", ScoresUi.NO_MESSAGES, ScoresUi.messagesNote(ScoresPage.WAITING))
+            for (method in listOf(ScoresMethod.UPLOAD, ScoresMethod.CAPTURE)) assertTrue(ScoresUi.parentOffBody(method).contains(L("不含訊息文字的提醒可能傳到你的手機", "alerts without message text may then reach your phone")))
+            assertFalse(family, family.contains(L("關鍵字提醒", "Keyword alerts")))
+            prefs.edit().putString("child_edition", "full").commit(); words("family").let { assertTrue(it, it.contains(L("關鍵字提醒對名單內的好友同樣有效", "Keyword alerts also work for friends on the list"))) }; prefs.edit().remove("child_edition").commit()
             assertTrue(ScoresUi.PLAY_EDITION.contains(L("如子女手機使用完整版", "If your teen's phone has the full edition")))
             for (word in untrue + "again" + "再次允許") assertFalse(word, ScoresUi.PARENT_CAPTURE_HELD.contains(word))
         }

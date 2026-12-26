@@ -5246,8 +5246,9 @@ class MainActivity : Activity() {
                     GuardEngine.syncTrustedFromParent(this); renderUi()
                 }.show()
         })
-        rootContainer.addView(label(L("Convoy 只會比對 Instagram 顯示的名稱，不能核實對方身份：其他人可能使用相同的名稱，而好友顯示為另一個名稱時，須按顯示的名稱輸入。關鍵字提醒對名單內的好友同樣有效。",
-            "Convoy only compares the name that Instagram shows and cannot check who the person is: someone else could use the same name, and a friend who appears under another name must be entered as shown. Keyword alerts also work for friends on the list."), 13f, t.textSecondary, topPad = 8).apply { tag = "trusted_names_note" })
+        val keywords = GuardEngine.captureServicesAvailable || GuardEngine.childEdition(this) == "full"
+        rootContainer.addView(label(L("Convoy 只會比對 Instagram 顯示的名稱，不能核實對方身份：其他人可能使用相同的名稱，而好友顯示為另一個名稱時，須按顯示的名稱輸入。${if (keywords) "關鍵字提醒對名單內的好友同樣有效。" else ""}",
+            "Convoy only compares the name that Instagram shows and cannot check who the person is: someone else could use the same name, and a friend who appears under another name must be entered as shown.${if (keywords) " Keyword alerts also work for friends on the list." else ""}"), 13f, t.textSecondary, topPad = 8).apply { tag = "trusted_names_note" })
         rootContainer.addView(label(L("編輯信任名單", "Edit trusted list"), 14f, t.textPrimary, true, topPad = 22, bottomPad = 10))
         val handles = inputBox(t, TRUSTED_HINT, current.joinToString(", ")); rootContainer.addView(handles)
         rootContainer.addView(actionButton(L("儲存並加密同步", "Save and sync encrypted"), t.btnPrimaryBg, t.btnPrimaryText, critical = true) {
