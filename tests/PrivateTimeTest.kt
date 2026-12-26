@@ -141,8 +141,10 @@ class PrivateTimeTest : UploadTestBase() {
         assertFalse("no import meanwhile", InstagramImport.allowed(ctx)); advance(20 * minute); assertTrue(InstagramImport.allowed(ctx))
         val file = JSONObject().put("participants", org.json.JSONArray().put(JSONObject().put("name", "me")).put(JSONObject().put("name", "friend"))).put("title", "friend").put("thread_path", "inbox/friend_12345")
             .put("messages", org.json.JSONArray().put(message("friend", "written after", wall)).put(message("friend", "written in private", during)).put(message("me", "from before", wall - 60 * minute)))
-        val done = InstagramImport.run(ctx, ByteArrayInputStream(file.toString().toByteArray()), "message_1.json", now = wall)
+        val done = InstagramImport.run(ctx, ByteArrayInputStream(file.toString().toByteArray()), now = wall)
         assertEquals(ImportResult.OK, done.result); assertEquals(2, count("risk_store"))
+        file.put("messages", org.json.JSONArray().put(message("friend", "written in private", during)).put(message("me", "also in private", during + minute)))
+        assertEquals("a chat of private time only is not even counted", 0, InstagramImport.run(ctx, ByteArrayInputStream(file.toString().toByteArray()), now = wall).conversations); assertEquals(2, count("risk_store"))
     }
     private fun message(from: String, text: String, at: Long) = JSONObject().put("sender_name", from).put("timestamp_ms", at).put("content", text)
 
