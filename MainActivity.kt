@@ -3970,7 +3970,7 @@ class ParentAlertService : Service() {
             return true
         }
         private const val MOST_SHOWN = 30
-        /** The parent is reading this part of the list ("message" or "device"). What came in the last seconds stays, so its sound is not cut off. */
+        /** The parent is reading this part of the alerts ("message" or "device") or the scores ("scores"). What came in the last seconds stays, so its sound is not cut off. */
         internal fun Context.clearShownAlerts(list: String) {
             val nm = getSystemService(NotificationManager::class.java) ?: return
             nm.activeNotifications.filter { it.tag?.startsWith(GuardEngine.getChannelTopic(this) + ":") == true && it.notification.extras.getString("ig_list") == list && System.currentTimeMillis() - it.postTime > 10_000L }
@@ -3989,8 +3989,9 @@ class ParentAlertService : Service() {
             val shown=nm.activeNotifications.filter{it.tag?.startsWith("$scope:")==true}
             val previous=shown.firstOrNull{it.tag==tag}?.notification
             val priority=ConversationCapture.priority(alert)
-            // An update is silent only where the repeat says nothing new: the scores, an ordinary follow-up, a check-in that reports the same state again.
-            val quiet=reason=="scores_threshold" || captured && reason!="sexual_or_grooming_content" || reason=="tamper_attempt" && alert.optString("sender").endsWith(GuardEngine.HEARTBEAT_SENDER)
+            // An update is silent only where the repeat says nothing new: an ordinary follow-up, a check-in that reports the same state again.
+            // A score alert always names something new: it comes when another chat reaches 50.
+            val quiet=captured && reason!="sexual_or_grooming_content" || reason=="tamper_attempt" && alert.optString("sender").endsWith(GuardEngine.HEARTBEAT_SENDER)
             val elevate=previous==null || !quiet || priority>previous.extras.getInt("ig_review_priority",0)
             val count=(previous?.extras?.getInt("ig_count",1) ?: 0)+1
             // Android shows only a limited number for one app (50 on current versions) and drops later ones: the oldest of the least urgent make room.
@@ -6570,6 +6571,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || rootContainer !== container || GuardEngine.captureRelaySession(this) != session) return@post
                 results.removeAllViews()
                 showScoresModel(results, model ?: ScoresPageModel(ScoresPage.ERROR, emptyList(), 0, 0, null), t)
+                if (activityVisible && model != null && model.page != ScoresPage.ERROR) with(ParentAlertService) { clearShownAlerts("scores") }
                 restoreScroll()
             }
         }
