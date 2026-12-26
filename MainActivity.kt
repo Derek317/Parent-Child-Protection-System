@@ -196,9 +196,9 @@ object GuardEngine {
      * order, away from the caller; [LOCKED_RETRY_MS] is the wait before each new try, and a write that is through starts the waits again.
      * shortcut: held in memory only, so they end with the process; store them outside the database if that is ever seen to happen.
      */
-    private class LateWrite(val write: () -> Unit, val giveUp: () -> Unit)
+    private class LateWrite(val write: () -> Unit, val giveUp: () -> Unit, val since: Long = System.currentTimeMillis())
     /** Set while a late write runs: it began before any private time that runs now, which holds it in the queue. */
-    private val writingLate = ThreadLocal<Boolean>()
+    private val writingLate = ThreadLocal<Long>()   // since when it waited: an alert made now is dated then
     private val lateWrites = LinkedHashMap<String, LateWrite>()
     private val lateMarks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile internal var LOCKED_RETRY_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L, 60_000L, 60_000L, 60_000L, 60_000L, 60_000L)
@@ -216,7 +216,7 @@ object GuardEngine {
         outboxRetryTimer.schedule({
             val (key, late) = synchronized(lateWrites) { lateWrites.entries.first().toPair() }
             var next = 0; var done = true
-            try { writingLate.set(true); late.write() } catch (e: Exception) {
+            try { writingLate.set(late.since); late.write() } catch (e: Exception) {
                 next = minOf(tries + 1, LOCKED_RETRY_MS.size - 1); done = !locked(e) || tries + 1 >= LOCKED_RETRY_MS.size
                 if (done) try { late.giveUp() } catch (_: Exception) {}
             } finally {   // whatever one write throws, the others go on
@@ -532,7 +532,7 @@ object GuardEngine {
     private fun prefs(ctx: Context) = LocalVault.preferences(ctx)
 
     fun nowTimeStr(): String = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-    fun nowDateTimeStr(): String = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date())
+    fun nowDateTimeStr(at: Long = System.currentTimeMillis()): String = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(at))
 
     fun constantTimeEquals(a: String, b: String): Boolean {
         val bytesA = a.toByteArray(Charsets.UTF_8)
@@ -2380,7 +2380,7 @@ object GuardEngine {
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
             completeAlertCallback(onComplete,false,(if(!captureServicesAvailable)L("家庭配對已變更，原有的傳送已停止", "The family pairing changed, so the earlier sending was stopped") else L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped")));return false
         }
-        if (reason in RiskLocal.messageReasons && writingLate.get() != true && isTemporarilyUnlocked(ctx)) {
+        if (reason in RiskLocal.messageReasons && writingLate.get() == null && isTemporarilyUnlocked(ctx)) {
             completeAlertCallback(onComplete, false, L("私人時間內不傳送訊息警報", "No message alerts are sent during private time")); return false
         }
         val token=expectedSession?.second ?: getOrCreateFamilyToken(ctx)
@@ -2410,8 +2410,9 @@ object GuardEngine {
             put("text", cleanText)
             // Marks an alert whose text was removed by scores-only mode (ordinary alerts never carry this field).
             if (scrubbed) put("content_free", true)
-            put("ts_ms", System.currentTimeMillis())
-            put("time", nowDateTimeStr())
+            val at = minOf(writingLate.get() ?: Long.MAX_VALUE, System.currentTimeMillis())
+            put("ts_ms", at)
+            put("time", nowDateTimeStr(at))
             put("trusted_csv", getTrustedHandles(ctx).joinToString(","))
             put("child_self_handle", getChildSelfHandle(ctx))
             extra?.keys()?.forEach { put(it, extra.get(it)) }
@@ -3506,9 +3507,9 @@ class IgNotificationListener : NotificationListenerService() {
         val plain=if(bundles.isNullOrEmpty() && GuardEngine.mayReadMessage(this,0L,true,sbn.postTime) && private.none{untimed.first<=it.last && it.first<=untimed.last})
             (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
                 .takeUnless{it.isBlank() || GuardEngine.NON_MESSAGE_UI_PATTERN.matches(it.trim()) || GuardEngine.isNotificationSummary(it)} else null
-        if(conversation.isBlank()) {
-            // "friend: child" can be the child's reply.
-            val mine=title.split(':','：').any{own(it.trim())}
+        // "friend: child" can be the child's reply: no record of it, whatever the chat is called.
+        val mine=title.split(':','：').any{own(it.trim())}
+        if(conversation.isBlank() || plain!=null && mine) {
             if(plain!=null && GuardEngine.keywordMatch(plain))GuardEngine.reportOnce(this,"$title|${sbn.postTime}|$plain",Long.MAX_VALUE) { id ->
                 GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",RiskLocal.screenAlertName(this,title),if(mine)"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
                     extra=if(mine)JSONObject().put("same_name",true) else null)

@@ -89,7 +89,8 @@ class ScoresAlertNameTest : UploadTestBase() {
             val a = c.get()
             val speaker = MainActivity::class.java.getDeclaredMethod("evidenceSpeaker", JSONObject::class.java).apply { isAccessible = true }
             fun shown(alert: JSONObject): String { val id = alert.getString("event_id"); val stored = FamilyEvidence(ctx).use { it.append(scope, id, alert); it.find(scope, id)!! }; return speaker.invoke(a, stored) as String }
-            assertEquals("子女寫的 · 與 good_friend 的聊天", shown(own)); assertEquals("對方 · badguy", shown(other))
+            val extra = JSONObject(own.toString()).put("event_id", UUID.randomUUID().toString()).apply { remove("content_free") }
+            assertEquals("子女寫的 · 與 good_friend 的聊天", shown(own)); assertEquals("without scores-only mode too", "子女寫的 · 與 good_friend 的聊天", shown(extra)); assertEquals("對方 · badguy", shown(other))
             for (quiet in listOf(unsaid, forged)) assertEquals("帳戶 · someone（未說明誰寫）", shown(quiet))
         } finally { c.pause().stop().destroy() }
         assertTrue("the consent page says it", ScoresChildCopy.consentPoints(false, ScoresMethod.CAPTURE).any { it.second.contains("also when you wrote it") })

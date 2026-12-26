@@ -153,10 +153,19 @@ class BusyDatabaseTest : UploadTestBase() {
         GuardEngine.captureMessages(ctx, listOf(note("read afterwards")))
         assertEquals("the earlier mode works again", 1, text("read afterwards").size)
     }
+    @Test fun whatWaitsWhileScoresOnlyModeBeginsIsNotAnalysed() {
+        activate(ScoresMethod.CAPTURE); prefs.edit().putBoolean("scores_policy_enabled", false).commit(); assertFalse(RiskLocal.contentFree(ctx))
+        busy { GuardEngine.captureMessages(ctx, listOf(note("read before the mode"))); prefs.edit().putBoolean("scores_policy_enabled", true).commit(); assertTrue(RiskLocal.active(ctx)); assertEquals(1, waiting()) }
+        settle(); assertEquals(0, count("risk_store")); assertFalse(outbox().toString().contains("read before the mode"))
+        GuardEngine.captureMessages(ctx, listOf(note("read in the mode"))); assertEquals(1, count("risk_store"))
+    }
     @Test fun aScreenMessageKeepsTheTimeOfReading() {
         val before = System.currentTimeMillis(); var read = 0L
-        busy { screen("seen now"); read = System.currentTimeMillis(); Thread.sleep(1_500) }
-        settle(); assertTrue(text("seen now").single().getLong("ts_ms") in before..read)
+        busy {
+            screen("seen now"); GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "seen too", bypassDedupe = true) }
+            read = System.currentTimeMillis(); Thread.sleep(1_500)
+        }
+        settle(); assertTrue("an alert too", text("seen too").single().getLong("ts_ms") in before..read); assertTrue(text("seen now").single().getLong("ts_ms") in before..read)
     }
     @Test fun theTriesEndWhenTheDatabaseStaysBusy() {
         GuardEngine.LOCKED_RETRY_MS = longArrayOf(100L, 100L, 100L); var told: Boolean? = null

@@ -110,6 +110,16 @@ class MissedAlertsTest : UploadTestBase() {
         l.get().onNotificationPosted(reply(1)); alertsOnly(); advance(minute); l.get().onNotificationPosted(reply(2))
         assertEquals("both routes", List(2) { "invented_friend: own.handle|$key|" }, sent()); assertTrue(rows().all { it.optBoolean("same_name") }); l.destroy()
     }
+    @Test fun theSameHoldsWhenTheChatHasATitleOfItsOwn() {
+        val l = listener(); l.get().onListenerConnected()
+        for ((n, outgoing) in listOf(true, false).withIndex()) {
+            GuardEngine.setCaptureOptions(ctx, outgoing, false); assertTrue(GuardEngine.fullCaptureEnabled(ctx)); advance(minute)
+            for ((i, words) in listOf("hello there", "send me a pic").withIndex()) l.get().onNotificationPosted(plain(10 * n + i, "invented_friend: own.handle", words).apply {
+                notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle"); notification.extras.putCharSequence(Notification.EXTRA_CONVERSATION_TITLE, "invented_friend") })
+            assertEquals("outgoing $outgoing", "invented_friend: own.handle|$key|", sent().last()); assertFalse(outbox().toString().contains("hello there") || outbox().toString().contains("send me a pic"))
+        }
+        l.destroy()
+    }
     @Test fun aChatThatCannotBeNamedGetsANeutralNameInScoresOnlyMode() {
         activate(ScoresMethod.CAPTURE); val l = listener(); l.get().onListenerConnected(); advance(minute)
         val n = plain(2, "own.handle : Invented Club 7", "send me a pic").apply { notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle") }
