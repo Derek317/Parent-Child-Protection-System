@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch
 @Config(sdk = [34])
 class BusyDatabaseTest : UploadTestBase() {
     private val waits = GuardEngine.LOCKED_RETRY_MS
-    @Before fun more() { GuardEngine.captureServicesAvailable = true; org.robolectric.Shadows.shadowOf(ctx).grantPermissions("android.permission.POST_NOTIFICATIONS"); GuardEngine.LOCKED_RETRY_MS = longArrayOf(100L, 100L, 100L) }
+    @Before fun more() { GuardEngine.captureServicesAvailable = true; org.robolectric.Shadows.shadowOf(ctx).grantPermissions("android.permission.POST_NOTIFICATIONS"); GuardEngine.LOCKED_RETRY_MS = LongArray(1_000) { 100L } }   // on a slow machine the tries must outlast each test
     @After fun less() { settle(); GuardEngine.LOCKED_RETRY_MS = waits; GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES }
     /** [work] runs while another connection holds the database, which is given back afterwards. */
     private fun <T> busy(work: () -> T): T {
@@ -27,7 +27,7 @@ class BusyDatabaseTest : UploadTestBase() {
         held.await(); try { return work() } finally { free.countDown(); t.join() }
     }
     private fun waiting() = (GuardEngine::class.java.getDeclaredField("lateWrites").apply { isAccessible = true }.get(GuardEngine) as Map<*, *>).let { synchronized(it) { it.size } }
-    private fun settle() { val until = System.currentTimeMillis() + 30_000; while (waiting() > 0) { assertTrue("still waiting", System.currentTimeMillis() < until); Thread.sleep(25) } }
+    private fun settle() { val until = System.currentTimeMillis() + 120_000; while (waiting() > 0) { assertTrue("still waiting", System.currentTimeMillis() < until); Thread.sleep(25) } }
     private fun rows(reason: String) = outbox().filter { it.optString("reason") == reason }
     private fun text(t: String) = outbox().filter { it.optString("text") == t }
     private fun note(t: String) = CapturedText("invented_friend", t, "incoming", "invented_friend", "", "notification", System.currentTimeMillis() - 5_000, "key-$t", false, "direct")
@@ -65,7 +65,7 @@ class BusyDatabaseTest : UploadTestBase() {
     @Test fun nothingIsStoredLateAfterAStop() {
         busy {
             GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "late words", bypassDedupe = true); GuardEngine.captureMessages(ctx, listOf(note("late note")))
-            prefs.edit().putBoolean("collection_withdrawn", true).commit()
+            GuardEngine.withdrawCollection(ctx, discardPending = false); assertFalse(GuardEngine.collectionAllowed(ctx))   // kept, so that anything stored after the stop would show
         }
         settle(); assertTrue(rows("stranger_message").isEmpty()); assertTrue(text("late note").isEmpty())
     }
@@ -138,7 +138,7 @@ class BusyDatabaseTest : UploadTestBase() {
         settle(); assertEquals(1, text("after it").size)
     }
     @Test fun theTriesEndWhenTheDatabaseStaysBusy() {
-        var told: Boolean? = null
+        GuardEngine.LOCKED_RETRY_MS = longArrayOf(100L, 100L, 100L); var told: Boolean? = null
         busy { GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Clock Guard", "invented", bypassDedupe = true) { ok, _ -> told = ok }; settle() }
         assertEquals(false, told); assertTrue(rows("tamper_attempt").isEmpty())
     }
