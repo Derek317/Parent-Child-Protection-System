@@ -365,6 +365,8 @@ internal object InstagramImport {
             } catch (_: Throwable) { ImportSummary(ImportResult.IO_ERROR) }   // an Error too: `running` must never stay true (bug-review B-6)
             finish(job, summary)   // says nothing when the import was cancelled meanwhile
         })
+        // A file provider that never answers never reaches the check in [Guarded].
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ stop(job, ImportResult.TIMED_OUT) }, MAX_MS)
         listener?.invoke()
         return true
     }
@@ -406,8 +408,9 @@ internal object InstagramImport {
                         val (c, recent, ids) = conversation
                         for ((i, m) in recent.withIndex()) {
                             val stamp = minOf(m.ts, now)
-                            if (db.storeRiskMessage(scope, ids[i], if (m.outgoing) "outgoing" else "incoming", sealed[i], stamp, stamp, i.toLong(), now)) stored++
+                            if (db.storeRiskMessage(scope, ids[i], if (m.outgoing) "outgoing" else "incoming", sealed[i], stamp, stamp, i.toLong(), now, tidy = false)) stored++
                         }
+                        db.tidyRiskThread(scope, sealed.first().thread, now)
                         if (recent.size < c.messages.size) db.noteRiskCut(scope, c.key, now)
                     }
                     for (c in parsed.conversations) if (c.cut) db.noteRiskCut(scope, c.key, now)
