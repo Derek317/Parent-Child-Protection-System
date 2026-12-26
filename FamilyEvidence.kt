@@ -27,7 +27,7 @@ data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacy
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 14), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 16), java.io.Closeable {
     companion object {
         private val openLock=Any()
         private const val DAY=86_400_000L
@@ -136,7 +136,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(oldVersion<11)addColumn(db,"seen","stored_at","INTEGER")
         if(oldVersion<12)sentLogSchema(db)
         if(oldVersion<13)riskTagsSchema(db)
-        if(oldVersion<14) {
+        if(oldVersion<16) {   // 14 and 15 belong to other additions; every step below looks at what is there
             contentFreeSchema(db)
             db.execSQL("UPDATE risk_tombstones SET label='',up_to=deleted_at")
             db.execSQL("INSERT OR IGNORE INTO archive_maintenance VALUES(1)")   // so the removed labels leave the file as well

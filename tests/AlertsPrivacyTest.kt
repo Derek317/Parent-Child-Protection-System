@@ -201,8 +201,34 @@ class AlertsPrivacyTest : UploadTestBase() {
             db.writableDatabase.execSQL("INSERT INTO risk_tombstones(scope,label_index,label,deleted_at) VALUES('p','i','sealed name',$now)"); db.writableDatabase.version = 13
         }
         FamilyEvidence(ctx).use { db ->
-            assertEquals(14, db.readableDatabase.version); assertEquals(listOf(""), labels("")); assertEquals(1, count("outbox"))
+            assertEquals(16, db.readableDatabase.version); assertEquals(listOf(""), labels("")); assertEquals(1, count("outbox"))
             db.rotate("p", "q") { it }; db.storeScoresReport("q", report("invented.friend", now - 1000), now); assertEquals(0, db.riskScores("q").size)
+        }
+    }
+    @Test fun aDatabaseOfAnyEarlierVersionGetsTheSameColumns() {
+        fun columns(db: FamilyEvidence, t: String) = db.readableDatabase.rawQuery("PRAGMA table_info($t)", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } }
+        val added = listOf("outbox" to "content", "capture_seen" to "stored_at", "risk_tombstones" to "up_to")
+        for (from in 13..15) {
+            ctx.deleteDatabase("family_evidence.db")
+            FamilyEvidence(ctx).use { db ->
+                db.enqueue("p", "a:0", "x"); val sql = db.writableDatabase
+                for ((t, column) in added) {   // the table as it was before the column
+                    val create = sql.rawQuery("SELECT sql FROM sqlite_master WHERE name='$t'", null).use { it.moveToFirst(); it.getString(0) }
+                    val old = columns(db, t).filter { it != column }.joinToString(",")
+                    sql.execSQL("ALTER TABLE $t RENAME TO was_$t"); sql.execSQL(create.replace(Regex(",\\s*$column [^,)]*"), "")); sql.execSQL("INSERT INTO $t($old) SELECT $old FROM was_$t"); sql.execSQL("DROP TABLE was_$t")
+                    assertFalse(column in columns(db, t))
+                }
+                sql.execSQL("DROP TABLE risk_deleted")
+                // What versions 14 and 15 of other branches add, if this one does not have it already.
+                if (from >= 14 && "analysed" !in columns(db, "risk_store")) sql.execSQL("ALTER TABLE risk_store ADD COLUMN analysed INTEGER NOT NULL DEFAULT 0")
+                if (from >= 15 && "queued" !in columns(db, "outbox_lifetimes")) sql.execSQL("ALTER TABLE outbox_lifetimes ADD COLUMN queued INTEGER")
+                sql.version = from
+            }
+            FamilyEvidence(ctx).use { db ->
+                assertEquals(16, db.readableDatabase.version); for ((t, column) in added) assertEquals("$from $t", 1, columns(db, t).count { it == column })
+                assertEquals("$from", 1, db.due("p", Long.MAX_VALUE).size); assertEquals(0, db.due("p", Long.MAX_VALUE, hold = OutboxHold()).size)   // an older row counts as content
+                db.enqueue("p", "b:0", "y", content = false); assertEquals(1, db.due("p", Long.MAX_VALUE, hold = OutboxHold()).size); assertEquals(0, count("risk_deleted"))
+            }
         }
     }
 }
