@@ -1137,8 +1137,9 @@ internal object ScoresReportCodec {
             val at = long(o.get("scored_at_ms"))
             require(at > 0)
             // A child clock that moved back between scoring and sending: clamp, as the state's time is clamped, rather than
-            // drop rows the child has already marked as sent.
-            ScoresReportRow(label.trim(), score, reason, minOf(at, sentAt), if (o.has("tags")) tags(o.get("tags") as JSONArray) else emptySet(), o.has("screen_only") && o.get("screen_only") as Boolean)
+            // drop rows the child has already marked as sent. Also never later than the arrival: a clock that was ahead would hide every
+            // score from the time until then.
+            ScoresReportRow(label.trim(), score, reason, minOf(at, sentAt, now), if (o.has("tags")) tags(o.get("tags") as JSONArray) else emptySet(), o.has("screen_only") && o.get("screen_only") as Boolean)
         }
         ParsedScoresReport(json.getString("command_id"), sentAt, ChildScoresState(policy, model, consent, paused, pausedAt, lastRun, scored, unknown, active, partly), rows)
     } catch (_: Exception) { null }

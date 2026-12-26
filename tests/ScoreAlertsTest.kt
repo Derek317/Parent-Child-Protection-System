@@ -17,7 +17,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.UUID
 
-/** Parent phone: each chat that newly reaches 50 is heard, and reading the scores clears their notification. */
+/** Parent phone: each chat that newly reaches 50 is heard, reading the scores clears their notification, and a clock that was ahead hides no later score. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class ScoreAlertsTest {
@@ -84,5 +84,13 @@ class ScoreAlertsTest {
         val now = System.currentTimeMillis(); deliver(now, row("invented_a", 60.0, now - 3000))
         FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE risk_scores SET result='damaged'") }
         open("scores"); assertEquals(listOf("scores"), lists())
+    }
+    @Test fun aScoreSentAfterTheChildClockWasSetRightReplacesTheOneFromTheFuture() {
+        val now = System.currentTimeMillis(); val ahead = now + 5 * 3_600_000L
+        deliver(ahead, row("invented_a", 20.0, ahead - 1000)); assertEquals(emptyList<String>(), lists())
+        // The clock is right again; the child still dates the row by its latest-dated result.
+        deliver(System.currentTimeMillis(), row("invented_a", 90.0, ahead - 1000))
+        val stored = FamilyEvidence(ctx).use { it.riskScores(scope) }.single()
+        assertEquals(90.0, stored.score!!, 0.0001); assertTrue(stored.scoredAt <= System.currentTimeMillis()); assertEquals(listOf("scores"), lists())
     }
 }
