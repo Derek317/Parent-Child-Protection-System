@@ -35,6 +35,11 @@ class Checks(unittest.TestCase):
   self.assertEqual(ttl,'7','relay packet lifetime changed: update the in-app texts')
   idle=re.search(r'const REGISTRATION_TTL = (\d+) \* 24',(root/'relay/src/worker.js').read_text()).group(1)
   self.assertEqual(idle,'90','relay registration lifetime changed: update the Terms and privacy texts')
+  consent=(root/'AppConsent.kt').read_text()
+  for name,zh,en in [('UNJOINED_IDLE','從未有子女手機加入的房間為 %s 天','(%s days for a room no child phone joined'),('TRIAL_IDLE','使用不足一天的房間為 %s 天','%s days for a room used for less than a day')]:
+   days=re.search(name+r' = (\d+) \* 24',(root/'relay/src/worker.js').read_text()).group(1)
+   for text in (zh,en):self.assertIn(text%days,consent,name)
+  for text in ('只分析了一部分','how many only in part'):self.assertIn(text,consent)
   for source in list(root.glob('*.kt'))+list((root/'ui-res').rglob('*.xml')):
    for number,line in enumerate(source.read_text().splitlines(),1):
     for clause in re.split('[。；;]',line):

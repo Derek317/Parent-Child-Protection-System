@@ -23,7 +23,7 @@ Convoy is a family safety app for a parent and a teen who both agree to use it. 
 How it works
 - The teen downloads their own Instagram data, in JSON format, with Instagram's "Export your information" tool and imports the file into Convoy on their own phone.
 - The teen's phone analyses one-to-one chats with a model that runs on the phone. Chat text stays on the teen's phone.
-- The parent's phone receives, for each chat: the other account's name, a risk score from 0 to 100 (or "needs review"), the time, and, when the teen agreed to them, labels such as "asks for secrecy". It also receives the app's status: paused or withdrawn, whether the model is ready, when the last analysis ran, how many chats were scored or set aside, a regular check-in, and the phone model. The parent never receives message text.
+- The parent's phone receives, for each chat: the other account's name, a risk score from 0 to 100 (or "needs review"), the time, and, when the teen agreed to them, labels such as "asks for secrecy". It also receives the app's status: paused or withdrawn, whether the model is ready, when the last analysis ran, how many chats were scored, analysed only in part or set aside, a regular check-in, and the phone model. The parent never receives message text.
 - Results travel encrypted between the two phones through a relay that cannot read them.
 
 What the teen controls
@@ -74,7 +74,8 @@ Limits you should know
 | Question | Answer |
 |---|---|
 | Does the app collect or share user data? | Yes |
-| Data collected from the teen's phone and sent off the device | Risk scores, the other account's name in each chat, risk labels, times, app status (paused and since when, withdrawn, which parent setting was answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, how many were set aside as groups or unconfirmed), heartbeat with the time of the next one, delivery counters (how many records wait for the parent, how long the oldest has waited, whether one expired), notices without content (paused, withdrawn, stopped, unlock code used, clock set back), phone model (sent at pairing, in the heartbeat and in the test alert). Sent to the paired parent phone only, end-to-end encrypted |
+| Data collected from the teen's phone and sent off the device | Risk scores, the other account's name in each chat, risk labels, times, app status (paused and since when, withdrawn, which parent setting was answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, how many were analysed only in part, how many were set aside as groups or unconfirmed), heartbeat with the time of the next one, delivery counters (how many records wait for the parent, how long the oldest has waited, whether one expired), notices without content (paused, withdrawn, stopped, unlock code used, clock set back), phone model (sent at pairing, in the heartbeat and in the test alert). Sent to the paired parent phone only, end-to-end encrypted |
+| Data the parent enters | The trusted-friends list: account names typed by the parent. Sent to the paired teen's phone, stored encrypted there, and repeated in the notices and check-ins that phone sends back. End-to-end encrypted |
 | Messages | Processed on the device only; not sent off the device in this edition |
 | Is data encrypted in transit? | Yes |
 | Can users request deletion? | Yes: withdraw in the app, "Delete all evidence for this family" on the parent phone, or the contact address in the privacy policy |
