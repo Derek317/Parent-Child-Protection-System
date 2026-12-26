@@ -3023,10 +3023,11 @@ object GuardEngine {
                 val newPin = inner.optString("new_pin")
                 if (newToken.isNotEmpty()) {
                     val importLost = RiskLocal.keyChangeLosesImport(ctx)   // read before the change deletes the store
-                    // With the token: an interrupted move is finished without this command, which stays in the old room.
-                    setFamilyToken(ctx, newToken, preserveFamilyHistory = true, stored = JSONObject().put("parent_password_verifier", newPin)
-                        .put("parent_master_password", JSONObject.NULL).put("parent_share_verifier", JSONObject.NULL).apply { if (importLost) put(RiskLocal.IMPORT_LOST, true) })
                     if (importLost) RiskLocal.noteImportLost(ctx)
+                    // With the token: an interrupted move is finished without this command, which stays in the old room.
+                    try { setFamilyToken(ctx, newToken, preserveFamilyHistory = true, stored = JSONObject().put("parent_password_verifier", newPin)
+                        .put("parent_master_password", JSONObject.NULL).put("parent_share_verifier", JSONObject.NULL))
+                    } finally { if (importLost) RiskLocal.tellImportLost(ctx) }   // an interrupted move has deleted the store too
                     // The waiting records moved to the new room (FamilyEvidence.rotate): send them now, not at the next trigger.
                     // Only starts the delivery thread; its relay I/O runs outside pollLock (held here, re-entrant).
                     retryPendingAlerts(ctx, justQueued = true)

@@ -302,7 +302,7 @@ internal object RiskLocal {
     /** Child: that request's card was closed by the child's "OK" or a successful import. Wiped with the store. */
     private const val IMPORT_REQUEST_DONE = "scores_import_request_done"
     /** Child: a family key change deleted what was imported; cleared by the next import. */
-    internal const val IMPORT_LOST = "scores_import_lost"
+    private const val IMPORT_LOST = "scores_import_lost"
     /** Parent: the policy id for which this app version has told the child what it can read ([PARENT_READS]). */
     private const val PARENT_FLAGS_SENT = "scores_parent_flags_sent"
     private const val PARENT_READS = "tags,partly_read"
@@ -707,10 +707,14 @@ internal object RiskLocal {
     }
     /** Something was imported, a single file too, since the store was last wiped. */
     fun hasImported(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORTED, false) || lastImport(ctx) > 0
-    /** Child: a family key update, which deletes the store, means that the child must import again. [IMPORT_LOST] is stored with the new key. */
+    /** Child: a family key update, which deletes the store, means that the child must import again. */
     fun keyChangeLosesImport(ctx: Context): Boolean = hasImported(ctx) && uploadMethodOn(ctx) && consentState(ctx) == "accepted"
+    /** Before the deletion: afterwards an interruption would leave nothing that tells an import was there. */
     fun noteImportLost(ctx: Context) {
+        check(prefs(ctx).edit().putBoolean(IMPORT_LOST, true).commit())
         InstagramImport.last = null
+    }
+    fun tellImportLost(ctx: Context) {
         try { notifyUpload(ctx, ScoresChildCopy.KEY_CHANGED_TITLE, ScoresChildCopy.KEY_CHANGED_TEXT) } catch (_: RuntimeException) { /* The card is the record; the notice is best effort. */ }
     }
     fun importLost(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORT_LOST, false)
