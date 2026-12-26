@@ -57,7 +57,8 @@ class ParentAlertsTest {
     // ---- language ----
     private val marks = listOf(GuardEngine.NOTICE_OFF_MARK, GuardEngine.NOTICE_OFF_UPLOAD_MARK, GuardEngine.CAPTURE_HELD_MARK, GuardEngine.NOTICE_OFF_MARK + GuardEngine.CAPTURE_HELD_MARK)
     private val checkIns = listOf("裝置 Pixel 8 IG Guard 運作中 (通知讀取: ON ✅ | 畫面保護: 選用) • 下次隨機回報約 61 分鐘後",
-        "裝置 Pixel 8 IG Guard 運作中（通知讀取：已關閉 · 畫面保護：已開啟）· 下次回報約 61 分鐘後（時間隨機）", "裝置 Pixel 8 Convoy 運作中（通知讀取：已開啟 · 畫面保護：選用）· 下次回報約 61 分鐘後（時間隨機）")
+        "裝置 Pixel 8 IG Guard 運作中（通知讀取：已關閉 · 畫面保護：已開啟）· 下次回報約 61 分鐘後（時間隨機）", "裝置 Pixel 8 Convoy 運作中（通知讀取：已開啟 · 畫面保護：選用）· 下次回報約 61 分鐘後（時間隨機）",
+        "裝置 Pixel 8 Convoy 運作中（手動上載版本，不讀取 Instagram）· 下次回報約 61 分鐘後（時間隨機）")
     /** What the released versions and this one write: sender, text, and what must stay in every language. */
     private val written = listOf(
         Triple("Capture Control", "子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。", ""),
@@ -72,6 +73,10 @@ class ParentAlertsTest {
         Triple("子女手機離線/解除安裝警告", "已超過 100 分鐘未收到子女手機的定時心跳回報！子女可能已熄機、斷網或解除安裝 Convoy。", "100"),
         Triple("Pixel 8", "子女手機已用 QR 碼完成配對。", "QR"), Triple("Pixel 8", "子女手機主動發送加密連線測試。", ""),
         Triple("@kid", "子女手機已使用 6 位臨時解鎖碼解鎖 15 分鐘", "15"),
+        Triple("@kid", "子女以臨時碼開始了 15 分鐘私人時間，至 21:45。期間子女手機不讀取、分析或傳送訊息，之後也不會補回。", "15"),
+        Triple("@kid", "子女以家長主密碼開始了 3 分鐘私人時間，至 21:45。期間子女手機不讀取、分析或傳送訊息，之後也不會補回。", "21:45"),
+        Triple(ChildRecords.DATE_SENDER, ChildRecords.DATE_TEXT_ZH, ""), Triple(ChildRecords.DATE_SENDER, ChildRecords.DATE_TEXT_EN, ""),
+        Triple(ChildRecords.TAMPER_SENDER, GuardEngine.ENDED_PAIRING_TEXT_ZH, ""), Triple(ChildRecords.TAMPER_SENDER, GuardEngine.ENDED_PAIRING_TEXT_EN, ""),
         Triple("Pixel 8", "子女手機 (Pixel 8) 已開啟 IG 私訊保護！系統將自動偵測並同步子女 IG 帳號。", "Pixel 8"),
     ) + listOf("💓 子女手機定時回報", "子女手機定時回報").flatMap { s -> checkIns.flatMap { c -> (marks + "").map { Triple(s, c + it, "61") } } } +
         listOf(Triple(ChildRecords.TAMPER_SENDER, ChildRecords.TAMPER_TEXT_ZH, ""), Triple(ChildRecords.TAMPER_SENDER, ChildRecords.TAMPER_TEXT_EN, ""),
@@ -82,6 +87,7 @@ class ParentAlertsTest {
             val row = alert("tamper_attempt", sender, text)
             Lang.choose(ctx, "en")
             assertFalse(text + " -> " + AlertText.text(row), cjk.containsMatchIn(AlertText.text(row) + AlertText.sender(row))); assertTrue(AlertText.text(row).contains(keep)); assertTrue(AlertText.text(row).length > 20)
+            if (text.startsWith("子女以臨時碼")) assertTrue(AlertText.text(row).contains("temporary code"))
             Lang.choose(ctx, "zh")
             assertTrue(AlertText.text(row), cjk.containsMatchIn(AlertText.text(row))); assertTrue(AlertText.text(row).contains(keep))
         }
@@ -100,14 +106,35 @@ class ParentAlertsTest {
     @Test fun everyTextThisVersionSendsIsKnown() {
         val root = java.io.File(java.io.File(System.getProperty("igguard.protocol.vector")!!).parentFile, "../..").canonicalFile
         val source = java.io.File(root, "MainActivity.kt").readText()
-        val calls = Regex("(?<!fun )(?:sendAlertFromChild|noticeToParent)\\(").findAll(source).mapNotNull { m ->
+        /** Every text in [code], each branch of it; what stands in ${"$"}{...} becomes 5. */
+        fun literals(code: String): List<String> {
+            val found = mutableListOf<String>(); var i = 0
+            while (i < code.length) {
+                if (code[i++] != '"') continue
+                val s = StringBuilder()
+                while (i < code.length && code[i] != '"') {
+                    if (code.startsWith("${"$"}{", i)) { var depth = 0; do { if (code[i] == '{') depth++ else if (code[i] == '}') depth--; i++ } while (depth > 0); s.append('5') }
+                    else { if (code[i] == '\\') i++; s.append(code[i++]) }
+                }
+                i++; found += s.toString()
+            }
+            return found
+        }
+        /** The texts of a value that is declared shortly before [at], or as a constant. */
+        fun named(id: String, at: Int): List<String> = (Regex("val $id = ([^\n]*)").findAll(source.substring(maxOf(0, at - 2500), at)).lastOrNull() ?: Regex("const val $id = ([^\n]*)").find(source))
+            ?.let { literals(it.groupValues[1]) }.orEmpty().filter { cjk.containsMatchIn(it) }
+        fun whole(text: String, at: Int): List<String> { val m = Regex("\\$([a-zA-Z]+)").find(text) ?: return listOf(text)
+            return named(m.groupValues[1], at).ifEmpty { listOf("5") }.flatMap { whole(text.replaceRange(m.range, it), at) } }
+        val calls = Regex("(?<!fun )(?:sendAlertFromChild|noticeToParent)\\(").findAll(source).flatMap { m ->
             var depth = 0; var end = m.range.last
             do { if (source[end] == '(') depth++ else if (source[end] == ')') depth--; end++ } while (depth > 0)
-            Regex("\"([^\"]*)\"").findAll(source.substring(m.range.first, end)).map { it.groupValues[1] }.firstOrNull { cjk.containsMatchIn(it) }
-        }.toList()
-        assertTrue(calls.toString(), calls.size >= 11)
+            val code = source.substring(m.range.first, end); val at = m.range.first
+            (literals(code).filter { cjk.containsMatchIn(it) } + Regex("[a-zA-Z_]+").findAll(code).flatMap { named(it.value, at) }).flatMap { whole(it, at) }
+        }.toSet()
+        assertTrue(calls.toString(), calls.size >= 16); assertTrue(calls.toString(), calls.any { it.contains("手動上載版本") } && calls.any { it.contains("提早結束私人時間") } && calls.any { it.contains("分鐘私人時間") })
         Lang.choose(ctx, "en")
-        for (c in calls) { val text = c.replace(Regex("\\$\\{[^}]*\\}"), "5"); assertFalse(text + " -> " + AlertText.status(text), cjk.containsMatchIn(AlertText.status(text))) }
+        fun shown(text: String) = AlertText.status(text).takeUnless { cjk.containsMatchIn(it) } ?: AlertText.sender(alert("tamper_attempt", text, ""))
+        for (text in calls) assertFalse(text + " -> " + shown(text), cjk.containsMatchIn(shown(text)))
     }
     @Test fun anEnglishParentPhoneShowsNoChineseForReportsOfThePhones() {
         GuardEngine.recordChildHeartbeatOnParent(ctx, checkIns[2] + GuardEngine.NOTICE_OFF_MARK, System.currentTimeMillis() - 101 * 60_000L)

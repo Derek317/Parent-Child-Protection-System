@@ -25,6 +25,11 @@ object AlertText {
         fixed("子女手機已用 QR 碼完成配對。") { L("子女手機已用 QR 碼完成配對。", "The child phone was paired with the QR code.") },
         fixed("子女手機主動發送加密連線測試。") { L("子女手機主動發送加密連線測試。", "An encrypted connection test sent from the child phone.") },
         fixed("子女手機已使用 6 位臨時解鎖碼解鎖 15 分鐘") { L("子女手機已使用 6 位臨時解鎖碼解鎖 15 分鐘。", "The 6-digit temporary code was used to unlock the child phone for 15 minutes.") },
+        fixed("子女已提早結束私人時間。") { L("子女已提早結束私人時間。", "Your child ended the private time early.") },
+        Known("子女以(.{1,12}?)開始了 (\\d+) 分鐘私人時間，至 ([\\d:]+)。期間子女手機不讀取、分析或傳送訊息，之後也不會補回。") { (by, minutes, until) ->
+            L("子女以${by}開始了 $minutes 分鐘私人時間，至 $until。期間子女手機不讀取、分析或傳送訊息，之後也不會補回。",
+                "Your child started $minutes minutes of private time with ${when (by) { "臨時碼" -> "the temporary code"; "家長主密碼" -> "the parent master password"; else -> by }}, until $until. During that time the child phone does not read, analyse or send messages, and nothing is added afterwards.")
+        },
         Known("子女手機 \\(([^)]*)\\) 已開啟 IG 私訊保護！系統將自動偵測並同步子女 IG 帳號。") { (model) -> L("子女手機（$model）已開啟 Instagram 私訊保護。Convoy 會自動識別子女的 Instagram 帳號。", "Instagram message protection is on for the child phone ($model). Convoy finds the child's Instagram account automatically.") },
         fixed(GuardEngine.NOTICE_PAUSE_ALERT) { L(GuardEngine.NOTICE_PAUSE_ALERT, GuardEngine.NOTICE_PAUSE_ALERT.substringAfter('\n')) },
         // The three wordings of the check-in; its end marks follow it.
@@ -33,11 +38,17 @@ object AlertText {
             L("裝置 $model Convoy 運作中（通知讀取：${if (read) "已開啟" else "已關閉"} · 畫面保護：${if (protect) "已開啟" else "選用"}）· 下次回報約 $minutes 分鐘後（時間隨機）",
                 "Convoy is running on $model (notification access: ${if (read) "on" else "off"} · screen protection: ${if (protect) "on" else "optional, off"}) · next check-in in about $minutes minutes (random timing)")
         },
+        Known("裝置 (.*?) Convoy 運作中（手動上載版本，不讀取 Instagram）· 下次回報約 (\\d+) 分鐘後（時間隨機）") { (model, minutes) ->
+            L("裝置 $model Convoy 運作中（手動上載版本，不讀取 Instagram）· 下次回報約 $minutes 分鐘後（時間隨機）",
+                "Convoy is running on $model (manual upload edition, does not read Instagram) · next check-in in about $minutes minutes (random timing)")
+        },
         fixed(GuardEngine.NOTICE_OFF_UPLOAD_MARK) { L(GuardEngine.NOTICE_OFF_UPLOAD_MARK, " · the monitoring notice is off, so analysis and sending are paused") },
         fixed(GuardEngine.NOTICE_OFF_MARK) { L(GuardEngine.NOTICE_OFF_MARK, " · the monitoring notice is off, so capture is paused") },
         fixed(GuardEngine.CAPTURE_HELD_MARK) { L(" · 擷取已暫停", " · capture is paused") },
         // Written on this phone, in the language it had then.
         Known("(?:" + Regex.escape(ChildRecords.TAMPER_TEXT_ZH) + "|" + Regex.escape(ChildRecords.TAMPER_TEXT_EN) + ")") { ChildRecords.TAMPER_TEXT },
+        Known("(?:" + Regex.escape(ChildRecords.DATE_TEXT_ZH) + "|" + Regex.escape(ChildRecords.DATE_TEXT_EN) + ")") { ChildRecords.DATE_TEXT },
+        Known("(?:" + Regex.escape(GuardEngine.ENDED_PAIRING_TEXT_ZH) + "|" + Regex.escape(GuardEngine.ENDED_PAIRING_TEXT_EN) + ")") { GuardEngine.ENDED_PAIRING_TEXT },
         Known("(?:" + Regex.escape(DeliveryHealth.NOTICE_TEXT_ZH) + "|" + Regex.escape(DeliveryHealth.NOTICE_TEXT_EN) + ")") { DeliveryHealth.NOTICE_TEXT },
     )
 
@@ -60,6 +71,7 @@ object AlertText {
         GuardEngine.HEARTBEAT_SENDER to { L(GuardEngine.HEARTBEAT_SENDER, "Child phone check-in") },
         GuardEngine.OFFLINE_SENDER to { L(GuardEngine.OFFLINE_SENDER, "Child phone offline or Convoy uninstalled") },
         ChildRecords.TAMPER_SENDER to { L(ChildRecords.TAMPER_SENDER, "Message check") },
+        ChildRecords.DATE_SENDER to { L(ChildRecords.DATE_SENDER, "Date check") },
         DeliveryHealth.NOTICE_SENDER to { L(DeliveryHealth.NOTICE_SENDER, "Delivery check") },
         "舊版本資料待復原" to { L("舊版本資料待復原", "Old data waiting to be recovered") },
     )
