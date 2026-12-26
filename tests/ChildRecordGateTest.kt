@@ -263,6 +263,7 @@ class ChildRecordGateTest {
         assertEquals("newer", GuardEngine.getChildSelfHandle(ctx))
         assertEquals(RelayConsumption.CONSUMED, deliver(signed(handleSync("newest_sync", now))))
         assertEquals("newest_sync", GuardEngine.getChildSelfHandle(ctx))
+        if (!BuildConfig.CAPTURE_SERVICES) return   // a Play parent takes no captured text
         // A captured message of an old chat message: its handle was read at capture time (captured_at_ms), not at ts_ms.
         val policy = UUID.randomUUID().toString(); prefs.edit().putString("capture_policy_id", policy).commit()
         val captured = ConversationCapture.record(CapturedText("stranger", "hello", "incoming", author = "stranger", messageTime = now - 86_400_000L), now + 1, false, false)

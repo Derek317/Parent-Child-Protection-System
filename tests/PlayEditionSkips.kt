@@ -78,7 +78,6 @@ internal object PlayEditionSkips {
                 theHoldSurvivesALaterPolicyUntilNormalConsentAndIsClearedByAFamilyReset
         """,
         "Its parent takes in the text of a captured message, which this edition refuses" to """
-            ChildRecordGateTest: anOlderRecordArrivingAfterANewerOneDoesNotSetTheChildHandleBack
             ConversationProtocolTest: ordinaryCapturedRecordsAreArchivedWithoutAlertCallbackOrChartCount
         """,
         "It asks for or confirms two-way capture" to """
