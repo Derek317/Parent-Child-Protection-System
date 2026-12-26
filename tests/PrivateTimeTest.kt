@@ -144,8 +144,8 @@ class PrivateTimeTest : UploadTestBase() {
         assertTrue(first.isCancelled); assertFalse(timer().isCancelled); assertTrue(timer().getDelay(TimeUnit.MILLISECONDS) in 170_000L..180_500L)
     }
     @Test fun oneThatStartsWhileTheEndOfAnotherIsNoticedGoesOn() {
-        GuardEngine.setPrivateTime(ctx, minute); advance(2 * minute); var once = true
-        GuardEngine.monotonicClock = { if (once) { once = false; GuardEngine.grantTemporaryUnlock(ctx, 15 * minute) }; mono }
+        GuardEngine.setPrivateTime(ctx, minute); advance(2 * minute); var once = true; val me = Thread.currentThread()
+        GuardEngine.monotonicClock = { if (once && Thread.currentThread() === me) { once = false; GuardEngine.grantTemporaryUnlock(ctx, 15 * minute) }; mono }
         assertTrue(GuardEngine.isTemporarilyUnlocked(ctx)); assertTrue(GuardEngine.getUnlockRemainingSeconds(ctx) > 14 * 60)
     }
     /** A photo without words, shown with the text of an earlier message. */
