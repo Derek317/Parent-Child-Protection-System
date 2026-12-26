@@ -98,7 +98,7 @@ class ScoresModeParentTest {
             deliver(payload)
             assertTrue("$name stored rows", scores().isEmpty()); assertNull("$name stored state", childState())
         }
-        assertEquals(0, count("evidence"))
+        assertEquals("only the note about the wrong date", listOf(ChildRecords.DATE_SENDER), GuardEngine.getParentAlerts(ctx).map { it.optString("sender") }); assertEquals(1, count("evidence"))
         // The same shape, valid, is accepted (a negative control for the table above).
         deliver(report()); assertEquals(1, scores().size)
         // Exactly 200 rows are allowed.
@@ -138,7 +138,8 @@ class ScoresModeParentTest {
         }
         assertEquals(0, count("evidence"))
         // 14 days later the same conversation may notify again.
-        deliver(report(listOf(row("alice", 70.0, now + 15 * day - 1000)), sentAt = now + 15 * day), { seen.add(it) }, ); assertEquals(2, seen.size)
+        deliver(report(listOf(row("alice", 70.0, now + 15 * day - 1000)), sentAt = now + 15 * day), { seen.add(it) }, ); assertEquals(2, seen.count { it.optString("reason") == "scores_threshold" })
+        assertEquals("a record from the wrong date is reported as such", listOf(ChildRecords.DATE_SENDER), seen.drop(2).map { it.optString("sender") })
     }
     @Test fun theParentCannotEnableWithoutAValidModelReportButCanAlwaysDisable() {
         GuardEngine.relayPublicKey(ctx)

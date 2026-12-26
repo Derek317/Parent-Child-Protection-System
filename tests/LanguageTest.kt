@@ -82,6 +82,10 @@ class LanguageTest {
         }
         GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES
     }
+    @Test fun everyRiskTagHasALabelInTheChosenLanguage() {
+        Lang.choose(ctx, "en"); for (tag in RiskTags.IDS) assertTrue(tag, RiskTags.label(tag).matches(Regex("[a-z][a-z ]+")))
+        Lang.choose(ctx, "zh"); for (tag in RiskTags.IDS) assertTrue(tag, RiskTags.label(tag).none { it in 'a'..'z' })
+    }
     @Test fun theChoiceCanFollowThePhoneAgain() {
         Lang.choose(ctx, "en"); GuardEngine.setRole(ctx, "child")
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
