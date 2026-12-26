@@ -391,7 +391,7 @@ class QrPairingUiTest {
                 call(a, "navigateTo", "overview")
                 val shell = field(a, "screenShell").get(a) as View
                 assertNotNull(shell.findViewWithTag<View>("child_not_verified"))
-                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對 · Pair again") })
+                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.toString() == "重新配對" })
                 shell.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY)); shell.layout(0, 0, 390, 844)
                 val bitmap = Bitmap.createBitmap(390, 844, Bitmap.Config.ARGB_8888); shell.draw(Canvas(bitmap))
                 File("build/test-screenshots/qr-parent-banner-not-verified-${suffix(bright)}.png").apply { parentFile?.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
