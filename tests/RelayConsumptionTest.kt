@@ -44,6 +44,37 @@ class RelayConsumptionTest {
         assertEquals(RelayConsumption.RETRY,GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,alert())),"parent",null))
         FamilyEvidence(ctx).use{assertTrue(it.due(GuardEngine.getChannelTopic(ctx),Long.MAX_VALUE,"parent").isEmpty())}
     }
+    /** The step after the alert was stored fails: the relay delivers it again, and then it is no longer new here. */
+    @Test fun aStoredAlertRaisesItsNotificationOnceWhateverFailsAfterwards() {
+        val raw=ctx.getSharedPreferences("ig_guard_prefs",Context.MODE_PRIVATE)
+        val nm=ctx.getSystemService(android.app.NotificationManager::class.java);val show=ParentAlertService.alerts(ctx)!!
+        for(reason in listOf("sexual_or_grooming_content","test_alert")) {
+            nm.cancelAll();var shown=0;val payload=alert().put("reason",reason)
+            val stored=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->if(key=="weekly_stats_json")TestKeyStore.failReads=true}
+            raw.registerOnSharedPreferenceChangeListener(stored)
+            val first=try{GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,payload)),"parent",{shown++;show(it)})}
+                finally{raw.unregisterOnSharedPreferenceChangeListener(stored);TestKeyStore.failReads=false}
+            assertEquals("the later step failed",RelayConsumption.RETRY,first)
+            assertNotNull(FamilyEvidence(ctx).use{it.find(GuardEngine.getChannelTopic(ctx),payload.getString("event_id"))})
+            assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,payload)),"parent",{shown++;show(it)}))
+            assertEquals(reason,1,shown);assertEquals(reason,1,nm.activeNotifications.size)
+        }
+    }
+    /** The alert is stored, but the settings file with the statistics cannot be written. */
+    @Test fun aStoredAlertRaisesItsNotificationAlsoWhenTheStatisticsCannotBeWritten() {
+        val raw=ctx.getSharedPreferences("ig_guard_prefs",Context.MODE_PRIVATE)
+        val nm=ctx.getSystemService(android.app.NotificationManager::class.java);val show=ParentAlertService.alerts(ctx)!!
+        var shown=0;val payload=alert().put("reason","sexual_or_grooming_content");val line=outer(PairedChild.signed(ctx,payload))
+        val folder=java.io.File(ctx.dataDir,"shared_prefs");val away=java.io.File(ctx.dataDir,"shared_prefs_away")
+        assertTrue(folder.renameTo(away));assertTrue(folder.createNewFile())
+        val first=try{assertFalse("nothing can be written",raw.edit().putInt("invented",1).commit());GuardEngine.processIncomingRelayLine(ctx,line,"parent",{shown++;show(it)})}
+            finally{assertTrue(folder.delete());assertTrue(away.renameTo(folder))}
+        assertEquals("the statistics failed",RelayConsumption.RETRY,first)
+        assertNotNull(FamilyEvidence(ctx).use{it.find(GuardEngine.getChannelTopic(ctx),payload.getString("event_id"))})
+        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,outer(PairedChild.signed(ctx,payload)),"parent",{shown++;show(it)}))
+        assertEquals("notifications raised",1,shown);assertEquals(1,nm.activeNotifications.size)
+        assertEquals("counted once",1L,GuardEngine.getParentStatistics(ctx).dailyTotals().sum())
+    }
     @Test fun wrongFamilyCiphertextIsRejectedAndDurablePartialFragmentsCanBeConsumed() {
         val bad=JSONObject().put("event","message").put("id","wrong-family").put("message",GuardEngine.encryptPayload(UUID.randomUUID().toString(),alert().toString()))
         assertEquals(RelayConsumption.REJECTED,GuardEngine.processIncomingRelayLine(ctx,bad.toString(),"parent",null))

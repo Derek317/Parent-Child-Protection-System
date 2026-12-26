@@ -48,6 +48,9 @@ object DeliveryHealth {
             .put("expired", if (expired) "1" else "0")
     }
 
+    /** The same widths for counts that could not be read. [parse] refuses them in every version, so the parent keeps what it knew. */
+    fun notKnown(): JSONObject = JSONObject().put("waiting", "--").put("oldest_min", "----").put("expired", "-")
+
     /** Always 13 digits; all zeros before the first receipt. */
     fun receiptField(at: Long): String = String.format(Locale.ROOT, "%013d", at.coerceIn(0L, 9_999_999_999_999L))
     private val thirteen = Regex("[0-9]{13}")

@@ -21,14 +21,14 @@ class BusyDatabaseTest : UploadTestBase() {
     @After fun less() { settle(); GuardEngine.LOCKED_RETRY_MS = waits; GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES }
     /** Background work of the app may be writing at this moment: its end is waited for. */
     private fun <T> once(open: () -> T): T { val until = System.currentTimeMillis() + 60_000; while (true) try { return open() } catch (e: android.database.sqlite.SQLiteException) { if (System.currentTimeMillis() > until) throw e; Thread.sleep(25) } }
-    /** [work] runs while another connection holds the database, which is given back afterwards. */
-    private fun <T> busy(work: () -> T): T {
+    /** [work] runs while another connection holds the database, [forReading] too, which is given back afterwards. */
+    private fun <T> busy(forReading: Boolean = false, work: () -> T): T {
         // A delivery that reads the locked database keeps the session lock while Android tries for two minutes: it ends first.
         val delivering = GuardEngine::class.java.getDeclaredField("deliveryInFlight").apply { isAccessible = true }.get(GuardEngine) as java.util.concurrent.atomic.AtomicBoolean
         val until = System.currentTimeMillis() + 60_000; while (delivering.get()) { assertTrue("still delivering", System.currentTimeMillis() < until); Thread.sleep(25) }
         val held = CountDownLatch(1); val free = CountDownLatch(1); once { FamilyEvidence(ctx).use { it.writableDatabase } }
         val t = Thread {
-            SQLiteDatabase.openDatabase(ctx.getDatabasePath("family_evidence.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db -> once { db.beginTransaction() }; held.countDown(); free.await(); db.endTransaction() }
+            SQLiteDatabase.openDatabase(ctx.getDatabasePath("family_evidence.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db -> if (forReading) once { db.rawQuery("PRAGMA journal_mode=DELETE", null).use { it.moveToFirst(); check(it.getString(0) == "delete") } }; once { db.beginTransaction() }; held.countDown(); free.await(); db.endTransaction() }
         }.apply { start() }
         assertTrue(held.await(90, TimeUnit.SECONDS)); try { return work() } finally { free.countDown(); t.join() }
     }
@@ -42,6 +42,21 @@ class BusyDatabaseTest : UploadTestBase() {
     @Test fun anAlertIsQueuedOnceWhenTheDatabaseIsFree() {
         assertTrue("it is not lost", busy { GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Clock Guard", "invented", bypassDedupe = true, eventId = "late-1") })
         settle(); assertEquals(listOf("late-1"), rows("tamper_attempt").map { it.getString("event_id") })
+    }
+    @Test @Config(sdk = [28]) fun aDueCheckInIsSentWithoutTheCountsItCouldNotRead() {
+        GuardEngine.setRole(ctx, "unconfigured"); QrPairing.pairChild(ctx); GuardEngine.LOCKED_RETRY_MS = LongArray(1_000) { 5_000L }
+        fun checkIns() = outbox().mapNotNull { it.optString("child_signed").takeIf(String::isNotEmpty)?.let(::JSONObject) }.filter { it.optString("sender") == GuardEngine.HEARTBEAT_SENDER }
+        prefs.edit().putLong(DeliveryHealth.RECEIPT_AT_MS, 1_700_000_000_000L).putLong("next_heartbeat_at_ms", System.currentTimeMillis() - 1_000).commit()
+        busy(forReading = true) { GuardEngine.checkAndSendChildHeartbeatIfDue(ctx) }
+        // A second one while the first may still wait to be stored.
+        GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true); assertTrue(checkIns().any { it.optString("waiting") == "01" })
+        settle(); val (unread, read) = checkIns().partition { it.getString("waiting") == "--" }; val first = unread.single()
+        assertNull("not known is not the same as nothing waits", DeliveryHealth.parse(first))
+        fun length(r: JSONObject) = r.toString().length - r.getString("text").length
+        assertEquals("its size does not show it", length(read.single()), length(first))
+        assertTrue(first.getString("edition") in setOf("play", "full")); assertEquals(1_700_000_000_000L, DeliveryHealth.receipt(first))
+        GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
+        assertEquals("only the pairing record is counted, no check-in", listOf("01", "01"), checkIns().filter { it.getString("waiting") != "--" }.map { it.getString("waiting") })
     }
     @Test fun messagesFromANotificationAreKept() {
         busy { assertTrue(GuardEngine.captureMessages(ctx, listOf(note("invented one"), note("invented two"))).isEmpty()) }

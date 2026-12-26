@@ -330,6 +330,19 @@ class ScoresModeParentTest {
         // Manual send again keeps the id.
         assertTrue(GuardEngine.resendScoresModePolicy(ctx)); assertEquals(id, GuardEngine.scoresModePolicy(ctx)!!.policyId); assertEquals(id, queuedPolicies().single().getString("policy_id"))
     }
+    @Test fun aStoredScoreRaisesItsNoticeAlsoWhenThePolicyCannotBeSentAgain() {
+        GuardEngine.relayPublicKey(ctx)
+        deliver(report(state = state("valid"))); assertTrue(GuardEngine.sendScoresModePolicy(ctx, true))
+        // The child shows another policy, so the current one is due again; the phone's storage fails at that moment.
+        val raw = ctx.getSharedPreferences("ig_guard_prefs", Context.MODE_PRIVATE); val seen = mutableListOf<JSONObject>()
+        val due = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "scores_policy_repost_ms") TestKeyStore.failReads = true }
+        val payload = report(listOf(row("bob", 90.0, System.currentTimeMillis() - 1000)))
+        raw.registerOnSharedPreferenceChangeListener(due)
+        val first = try { deliver(payload) { seen.add(it) } } finally { raw.unregisterOnSharedPreferenceChangeListener(due); TestKeyStore.failReads = false }
+        assertEquals("sending it again failed", RelayConsumption.RETRY, first); assertEquals(90.0, scores().single { it.accountLabel == "bob" }.score!!, 0.0001)
+        assertEquals(RelayConsumption.CONSUMED, deliver(payload) { seen.add(it) })
+        assertEquals(listOf("scores_threshold"), seen.map { it.getString("reason") })
+    }
     @Test fun aSwitchOffThatTheChildMissedIsRepostedAsOffWithTheSameId() {
         GuardEngine.relayPublicKey(ctx)
         deliver(report(state = state("valid")))

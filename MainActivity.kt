@@ -693,18 +693,20 @@ object GuardEngine {
     }
 
     /** Child: the heartbeat [heartbeatId]'s three delivery fields. Heartbeats are not counted: their ids are remembered (only while
-     *  still queued) so the count and FamilyEvidence.pruneExpired can leave them out. */
+     *  still queued) so the count and FamilyEvidence.pruneExpired can leave them out. While the database cannot be read they say
+     *  "not known", never zeros, which would say that nothing waits: the check-in itself must still go. */
     internal fun deliveryHealthFields(ctx: Context, heartbeatId: String, now: Long): JSONObject = synchronized(pollLock) {
         val scope = getChannelTopic(ctx)
-        FamilyEvidence(ctx).use { db ->
-            val known = prefs(ctx).getStringSet(DeliveryHealth.HEARTBEAT_IDS, emptySet()).orEmpty()
-            val stillQueued = known.filter { db.hasQueuedEvent(scope, it) }.toSet()
+        val known = prefs(ctx).getStringSet(DeliveryHealth.HEARTBEAT_IDS, emptySet()).orEmpty()
+        check(prefs(ctx).edit().putStringSet(DeliveryHealth.HEARTBEAT_IDS, known + heartbeatId).commit())
+        val counted = try { FamilyEvidence(ctx).use { db ->
+            val stillQueued = known.filter { waitsForDatabase("$LATE_ALERT$it") || db.hasQueuedEvent(scope, it) }.toSet()
             check(prefs(ctx).edit().putStringSet(DeliveryHealth.HEARTBEAT_IDS, stillQueued + heartbeatId).commit())
             val (waiting, oldest) = db.receiptWaiting(scope, stillQueued + heartbeatId)
             val since = listOfNotNull(oldest, RiskReporter.unconfirmedSince(ctx, scope, db)).minOrNull()
             DeliveryHealth.fields(waiting, since, prefs(ctx).getLong(DeliveryHealth.EXPIRED_AT_MS, 0L) > 0L, now)
-                .put(DeliveryHealth.RECEIPT_FIELD, DeliveryHealth.receiptField(prefs(ctx).getLong(DeliveryHealth.RECEIPT_AT_MS, 0L)))
-        }
+        } } catch (_: android.database.SQLException) { DeliveryHealth.notKnown() }
+        counted.put(DeliveryHealth.RECEIPT_FIELD, DeliveryHealth.receiptField(prefs(ctx).getLong(DeliveryHealth.RECEIPT_AT_MS, 0L)))
     }
     /** Child, on a parent receipt for [eventId]: a counted record queued after the last unreceipted expiry clears the sticky bit. */
     private fun noteReceiptForDeliveryHealth(ctx: Context, scope: String, eventId: String) {
@@ -2397,7 +2399,7 @@ object GuardEngine {
         onComplete: ((Boolean, String) -> Unit)? = null
     ): Boolean {
         if (!transferAllowed(ctx) || stopping.let { it != null && it.only != eventId }) {
-            completeAlertCallback(onComplete, false, (if(!captureServicesAvailable)L("尚未同意使用條款，分析及傳送未啟用", "The terms of use have not been accepted, so analysis and sending are off") else L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off"))); return false
+            completeAlertCallback(onComplete, false, if(AppConsent.hasAccepted(ctx))sendingStopped() else (if(!captureServicesAvailable)L("尚未同意使用條款，分析及傳送未啟用", "The terms of use have not been accepted, so analysis and sending are off") else L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off"))); return false
         }
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
             completeAlertCallback(onComplete,false,(if(!captureServicesAvailable)L("家庭配對已變更，原有的傳送已停止", "The family pairing changed, so the earlier sending was stopped") else L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped")));return false
@@ -2544,6 +2546,7 @@ object GuardEngine {
         if (unapplied && RiskLocal.repostDue(ctx) || RiskLocal.parentFlagsUnsent(ctx, state)) resendScoresModePolicy(ctx)
     }
 
+    private fun sendingStopped() = if(!captureServicesAvailable)L("分析與待傳送已停止", "Analysis and queued sending are stopped") else L("擷取與待傳送已停止", "Capture and queued sending are stopped")
     private fun postEncryptedToChannel(
         ctx: Context,
         topic: String,
@@ -2554,7 +2557,7 @@ object GuardEngine {
         dueNow: Boolean = false,
         late: Boolean = false
     ) {
-        if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,if(!captureServicesAvailable)L("分析與待傳送已停止", "Analysis and queued sending are stopped") else L("擷取與待傳送已停止", "Capture and queued sending are stopped"));return}
+        if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,sendingStopped());return}
         val payload = JSONObject(plainJson)
         if (payload.optString("type") == "alert") {
             val queuedSession = expectedSession ?: captureRelaySession(ctx)
@@ -2979,9 +2982,10 @@ object GuardEngine {
                 if(report!=null) {
                     val reached=FamilyEvidence(ctx).use{it.storeScoresReport(topic,report,received)}
                     // Generic notice only: no account label, no score, no text.
-                    if(reached>=0)repostUnappliedScoresPolicy(ctx,report.state)
                     if(reached>0)onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_threshold").put("event_id","scores:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
                     if(reached>=0 && RiskLocal.reconsentNoticeDue(ctx,report.state))onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_reconsent").put("event_id","scores_reconsent:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
+                    // After the notices: if it fails, the report comes again and has then nothing new to tell.
+                    if(reached>=0)repostUnappliedScoresPolicy(ctx,report.state)
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
                 // A verified report stored here, now or before, is receipted; one refused by the parser never is (sendDeliveryReceipt checks).
@@ -3069,7 +3073,9 @@ object GuardEngine {
                     if (verified != null && inner.optString("reason") == "pairing_verified") checkPhoneProof(ctx, proof)
                     // The Google Play edition takes no message text in, also not from a child phone that does not know yet that it need not send any.
                     if(!captureServicesAvailable && RiskLocal.aboutAContact(inner.optString("reason")) && inner.optString("text").isNotEmpty())inner.put("text","").put("content_free",true)
-                    val inserted = recordParentAlert(ctx, inner, "relay:$msgId")
+                    val inserted = recordParentAlert(ctx, inner, "relay:$msgId") {
+                        if(ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert")onNewAlertForParent?.invoke(inner)
+                    }
                     sendDeliveryReceipt(ctx,inner.optString("event_id"),inner.optBoolean("receipt_requested"))
                     if (!inserted) return RelayConsumption.CONSUMED
                     // Only a newly stored record, and only one newer than the record that set the stored handle.
@@ -3092,7 +3098,6 @@ object GuardEngine {
                     val pending = try { JSONObject(prefs(ctx).getString("pending_rotation_json", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
                     if (token == pending.optString("new_token")) prefs(ctx).edit().remove("pending_rotation_json").apply()
                     addCheckpointLog(ctx, "CP4-RECV", L("已解密 $reason", "Decrypted $reason"))
-                    if(ConversationCapture.actionable(inner) || reason=="test_alert")onNewAlertForParent?.invoke(inner)
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
@@ -3170,7 +3175,7 @@ object GuardEngine {
         check(prefs(ctx).edit().putLong(DeliveryHealth.NOTICE_MS, now).commit())
         val notice = JSONObject().put("type", "alert").put("event_id", "delivery:" + UUID.randomUUID()).put("reason", "tamper_attempt")
             .put("sender", DeliveryHealth.NOTICE_SENDER).put("text", DeliveryHealth.NOTICE_TEXT).put("ts_ms", now).put("time", nowDateTimeStr())
-        if (recordParentAlert(ctx, notice, notice.getString("event_id"))) onNewAlertForParent?.invoke(notice)
+        recordParentAlert(ctx, notice, notice.getString("event_id")) { onNewAlertForParent?.invoke(notice) }
     }
 
     /** One content-free local evidence row for a refused frame (design 3.5), at most one per hour. Never a sign of life. */
@@ -3180,7 +3185,7 @@ object GuardEngine {
         check(prefs(ctx).edit().putLong(timer, now).commit())
         val notice = JSONObject().put("type", "alert").put("event_id", "tamper:" + UUID.randomUUID()).put("reason", "tamper_attempt")
             .put("sender", sender).put("text", text).put("ts_ms", now).put("time", nowDateTimeStr())
-        if (recordParentAlert(ctx, notice, notice.getString("event_id"))) onNewAlertForParent?.invoke(notice)
+        recordParentAlert(ctx, notice, notice.getString("event_id")) { onNewAlertForParent?.invoke(notice) }
         ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
     }
 
@@ -3191,7 +3196,7 @@ object GuardEngine {
         check(prefs(ctx).edit().putLong(ENDED_PAIRING_NOTICE_MS, now).commit())
         val notice = JSONObject().put("type", "alert").put("event_id", "ended:" + UUID.randomUUID()).put("reason", "tamper_attempt")
             .put("sender", ChildRecords.TAMPER_SENDER).put("text", ENDED_PAIRING_TEXT).put("ts_ms", now).put("time", nowDateTimeStr())
-        if (recordParentAlert(ctx, notice, notice.getString("event_id"))) onNewAlertForParent?.invoke(notice)
+        recordParentAlert(ctx, notice, notice.getString("event_id")) { onNewAlertForParent?.invoke(notice) }
         ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
     }
     internal const val ENDED_PAIRING_TEXT_ZH = "與子女手機的舊配對已結束：它在舊版本以聊天邀請建立，未能證明記錄來自子女手機，因此不再接收。請在兩部手機更新 Convoy，然後以 QR 碼重新配對。"
@@ -3263,7 +3268,8 @@ object GuardEngine {
         if(isParentMode(ctx)){migrateEvidence(ctx);FamilyEvidence(ctx).use{it.pruneExpired(getChannelTopic(ctx))}}
     }
     fun hasUnmigratedEvidence(ctx: Context): Boolean = prefs(ctx).contains("parent_alerts_json")
-    fun recordParentAlert(ctx: Context, alertObj: JSONObject, eventId: String): Boolean = synchronized(pollLock) {
+    /** [onNew] raises the notification: directly after the alert is stored, because an alert that comes again is no longer new. */
+    fun recordParentAlert(ctx: Context, alertObj: JSONObject, eventId: String, onNew: () -> Unit = {}): Boolean = synchronized(pollLock) {
         if (!isParentMode(ctx)) return false
         migrateEvidence(ctx)
         val id = alertObj.optString("event_id").takeIf { it.matches(Regex("[A-Za-z0-9:_-]{1,160}")) }
@@ -3275,6 +3281,7 @@ object GuardEngine {
             val stats = loadParentStatistics(ctx)
             val inserted = db.append(scope, id, alertObj)
             alertObj.put("_id", id)
+            if (inserted) onNew()
             // Replaying a committed archive row can finish a statistics write interrupted by process death.
             stats.record(id, alertObj)
             check(prefs(ctx).edit().putString("weekly_stats_json", stats.state.toString()).commit())
@@ -3978,12 +3985,9 @@ class ParentAlertService : Service() {
                     put("time", GuardEngine.nowDateTimeStr())
                 }
                 // The service, the job and the relay now share the database: a busy moment must not use up the only alert.
-                val stored = try { GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}") }
+                val stored = try { GuardEngine.recordParentAlert(applicationContext, missingAlert, "offline:${missingAlert.optLong("ts_ms")}") { fireNativeParentNotification(missingAlert) } }
                     catch (_: android.database.SQLException) { GuardEngine.rearmHeartbeatMissingAlert(applicationContext); return false }
-                if (stored) {
-                    fireNativeParentNotification(missingAlert)
-                    sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
-                }
+                if (stored) sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))
             }
             return true
         }
@@ -5762,9 +5766,11 @@ class MainActivity : Activity() {
     }
     private fun evidenceSpeaker(message:JSONObject):String {
         val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")L("作者未確認", "Author not confirmed") else AlertText.sender(message).ifEmpty{L("未識別來源", "Unknown source")}}
+        // The child phone writes this word in every language when it does not know the account.
+        val own=message.optString("author").takeUnless{it=="子女"}.orEmpty()
         return when(message.optString("direction","unknown")) {
             "incoming"->L("對方 · $author", "Other person · $author")
-            "outgoing"->if(message.optString("type")!="captured_message")L("子女寫的 · 與 $author 的聊天", "Written by your child · in the chat with $author") else L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
+            "outgoing"->if(message.optString("type")!="captured_message")L("子女寫的 · 與 $author 的聊天", "Written by your child · in the chat with $author") else if(own.isBlank())L("子女", "Child") else L("子女 · $own", "Child · $own")
             else->if(message.optBoolean("content_free"))L("帳戶 · $author（未說明誰寫）", "Account · $author (writer not stated)") else L("方向未能判斷 · $author", "Direction unclear · $author")
         }
     }
@@ -6267,9 +6273,10 @@ class MainActivity : Activity() {
         rootContainer.addView(textAction(L("立即發送測試及心跳回報", "Send a test and check-in report now")) {
             GuardEngine.retryPendingAlerts(this, force = true)
             GuardEngine.checkAndSendChildHeartbeatIfDue(this, force = true)
-            GuardEngine.sendAlertFromChild(this,"test_alert",Build.MODEL,"子女手機主動發送加密連線測試。",bypassDedupe=true,
-                onComplete={_,message->runOnUiThread { if(!isDestroyed)Toast.makeText(this,message,Toast.LENGTH_LONG).show() }})
-            Toast.makeText(this, L("測試已加入傳送佇列，等候中繼站及家長手機確認。", "The test was queued. Waiting for the relay and the parent phone to confirm."), Toast.LENGTH_LONG).show()
+            // Not queued: the callback has already said why.
+            if(GuardEngine.sendAlertFromChild(this,"test_alert",Build.MODEL,"子女手機主動發送加密連線測試。",bypassDedupe=true,
+                onComplete={_,message->runOnUiThread { if(!isDestroyed)Toast.makeText(this,message,Toast.LENGTH_LONG).show() }}))
+                Toast.makeText(this, L("測試已加入傳送佇列，等候中繼站及家長手機確認。", "The test was queued. Waiting for the relay and the parent phone to confirm."), Toast.LENGTH_LONG).show()
         })
         rootContainer.addView(label(if (!GuardEngine.captureServicesAvailable) L("最新傳送：${GuardEngine.cpLastHttpStatus}", "Latest sending: ${GuardEngine.cpLastHttpStatus}") else L("通知已連接代表 Instagram 讀取服務已就緒，並非家長已收妥。\n最新傳送：${GuardEngine.cpLastHttpStatus}", "Notifications connected means the Instagram reading service is ready, not that the parent has received anything.\nLatest sending: ${GuardEngine.cpLastHttpStatus}"),13f,t.textSecondary,topPad=10))
     }
