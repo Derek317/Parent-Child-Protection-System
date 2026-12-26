@@ -716,11 +716,14 @@ internal object RiskLocal {
     }
     /** Something was imported, a single file too, since the store was last wiped. */
     fun hasImported(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORTED, false) || lastImport(ctx) > 0
-    /** Child: the parent updated the family key and [setFamilyToken] deleted the store. What was [imported] before it must be imported again. */
-    fun noteKeyChange(ctx: Context, imported: Boolean) {
-        if (!imported || !uploadMethodOn(ctx) || consentState(ctx) != "accepted") return
+    /** Child: a family key update, which deletes the store, means that the child must import again. */
+    fun keyChangeLosesImport(ctx: Context): Boolean = hasImported(ctx) && uploadMethodOn(ctx) && consentState(ctx) == "accepted"
+    /** Before the deletion: afterwards an interruption would leave nothing that tells an import was there. */
+    fun noteImportLost(ctx: Context) {
+        check(prefs(ctx).edit().putBoolean(IMPORT_LOST, true).commit())
         InstagramImport.last = null
-        prefs(ctx).edit().putBoolean(IMPORT_LOST, true).commit()
+    }
+    fun tellImportLost(ctx: Context) {
         try { notifyUpload(ctx, ScoresChildCopy.KEY_CHANGED_TITLE, ScoresChildCopy.KEY_CHANGED_TEXT) } catch (_: RuntimeException) { /* The card is the record; the notice is best effort. */ }
     }
     fun importLost(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORT_LOST, false)

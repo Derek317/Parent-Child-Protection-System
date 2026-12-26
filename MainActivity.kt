@@ -1777,14 +1777,14 @@ object GuardEngine {
      * died mid-pairing). Never the stored alias; the parent identity has another alias pattern. Skipped while a pairing machine of
      * this process is running (both are main-thread only, so none can start meanwhile). Never throws.
      */
-    /** Parent: the token S of each QR shown here whose rendezvous room the relay has not yet confirmed gone, stored as
+    /** Parent: the token S of each QR shown here, and that of an undone pairing, whose room the relay has not yet confirmed gone, stored as
      *  "<time first stored, ms>:<token>" in the same encrypted preferences as the other pairing state. It is that room's credential,
      *  so it is kept only until then, at most RENDEZVOUS_MAX_AGE_MS (by then the relay has retired the unused room itself) and at
-     *  most RENDEZVOUS_MAX entries (the oldest go first). */
+     *  most RENDEZVOUS_MAX entries (the oldest go first; enough that many tries without a connection keep the undone pairing's room). */
     private const val RENDEZVOUS_TOKENS = "pairing_rendezvous_tokens"
     /** relay/src/worker.js REGISTRATION_TTL: an idle room is retired by the relay after 90 days. */
     internal const val RENDEZVOUS_MAX_AGE_MS = 90L * 24 * 60 * 60_000L
-    internal const val RENDEZVOUS_MAX = 8
+    internal const val RENDEZVOUS_MAX = 64
     private fun storedRendezvous(ctx: Context, now: Long): List<Pair<Long, String>> =
         prefs(ctx).getStringSet(RENDEZVOUS_TOKENS, emptySet()).orEmpty().mapNotNull { entry ->
             val at = entry.substringBefore(':').toLongOrNull() ?: return@mapNotNull null
@@ -1798,7 +1798,8 @@ object GuardEngine {
     fun forgetRendezvous(ctx: Context, token: String, now: Long = System.currentTimeMillis()) = synchronized(pollLock) {
         storeRendezvous(ctx, storedRendezvous(ctx, now).filter { it.second != token })
     }
-    /** App start: retire rendezvous rooms a process death left alive (best effort, never throws; skipped while a pairing runs).
+    /** App start, the daily job and an accepted pairing: retire the remembered rooms, those of a QR and those of an undone pairing, that
+     *  the relay has not confirmed gone (best effort, never throws; skipped while a pairing runs).
      *  A phone that is no longer a parent cannot prove it owns them: their tokens are dropped and the rooms expire at the relay. */
     fun retireLeftoverRendezvous(ctx: Context, now: Long = System.currentTimeMillis()) {
         try {
@@ -1808,7 +1809,8 @@ object GuardEngine {
                 if (pairingInProgress(prefs(ctx).getString(CHILD_KEY_ALIAS, null))) return
                 if (!isParentMode(ctx)) { if (prefs(ctx).contains(RENDEZVOUS_TOKENS)) check(prefs(ctx).edit().remove(RENDEZVOUS_TOKENS).commit()); return }
                 // A pairing that was being undone when the process died is still the current one: undoing it again retires its room.
-                kept.map { it.second } - getOrCreateFamilyToken(ctx)
+                // Once undone, its room has no further use, although its key stays the current one until the next pairing.
+                kept.map { it.second }.filter { childPairingFailed(ctx) || it != getOrCreateFamilyToken(ctx) }
             }
             for (token in tokens) CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) forgetRendezvous(ctx, token) }
         } catch (_: Exception) {}
@@ -1822,7 +1824,7 @@ object GuardEngine {
     private fun replacedRoomsWith(ctx: Context, tokens: List<String>, now: Long = System.currentTimeMillis()): Set<String> =
         (replacedRooms(ctx).filter { it.second !in tokens } + tokens.map { now to it }).takeLast(REPLACED_MAX).map { "${it.first}:${it.second}" }.toSet()
     /** App start and the daily job: best effort, never throws; a room the relay has not confirmed gone is tried again next time. Never
-     *  the current room, one a held child phone may return to, or one a pending key change still uses. */
+     *  the current room, one a held child phone may return to, or the old and new room of a key change no report has confirmed. */
     fun retireReplacedRooms(ctx: Context, now: Long = System.currentTimeMillis()) {
         try {
             val due = synchronized(pollLock) {
@@ -1831,7 +1833,9 @@ object GuardEngine {
                 // A time ahead of now was written while this phone's date was wrong: the wait starts now.
                 val rooms = replacedRooms(ctx).map { minOf(it.first, now) to it.second }
                 check(prefs(ctx).edit().putStringSet(REPLACED_ROOMS, rooms.map { "${it.first}:${it.second}" }.toSet()).commit())
-                val used = heldFamilies(ctx).map { it.getString("token") } + getOrCreateFamilyToken(ctx) + pendingRotation(ctx).let { if (getOrCreateFamilyToken(ctx) == it.optString("old_token")) listOf(it.optString("new_token")) else emptyList() }
+                fun inUse(token: String, update: JSONObject) = listOf(update.optString("old_token"), update.optString("new_token")).let { if (token in it) it else listOf(token) }
+                val used = inUse(getOrCreateFamilyToken(ctx), pendingRotation(ctx)) + heldFamilies(ctx).flatMap { held ->
+                    inUse(held.getString("token"), try { JSONObject(held.getJSONObject("prefs").getString("pending_rotation_json")) } catch (_: Exception) { JSONObject() }) }
                 rooms.filter { now - it.first > FamilySecurity.RELAYED_COMMAND_LIFETIME_MS && it.second !in used }.map { it.second }
             }
             for (token in due) CloudRelay.retirePairingRoom(ctx, token) { settled -> if (settled) synchronized(pollLock) {
@@ -1857,7 +1861,7 @@ object GuardEngine {
      * new room's outbox: the family connection opens that room with the v2 proof carrying K and publishes nothing before the relay's
      * `ready`, so the room is registered and locked to K before (c) M3 can go out. A failed registration is retried by the outbox
      * like any record; the overview says the pairing is not complete until the child's first verified record, and after
-     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnconfirmedChildPairing] undoes it. [onSent] reports M3's relay acceptance, after
+     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnansweredChildPairing] undoes it. [onSent] reports M3's relay acceptance, after
      * which the caller retires the rendezvous room (d). Null: nothing changed. [StoredPairing.session] is the relay session this
      * pairing created, captured under the same lock: the only session the Accept may grant (a later change still locks).
      */
@@ -1885,7 +1889,8 @@ object GuardEngine {
             val session = captureRelaySession(ctx)
             val scope = getChannelTopicForToken(result.token)
             val frames = AlertFrames.split(result.complete).mapIndexed { index, frame -> "$eventId:$index" to encryptPayload(result.token, frame.toString()) }
-            FamilyEvidence(ctx).use { it.enqueueBatch(scope, frames, role = "parent", kind = "control") }
+            // Not sent after the wait: a child phone that confirmed late could still take it while this phone undoes the pairing.
+            FamilyEvidence(ctx).use { it.enqueueBatch(scope, frames, role = "parent", kind = "control"); it.expireBy(scope, eventId, now + Pairing.CONFIRM_WINDOW_MS) }
             if (onSent != null) deliveryCallbacks[scope to eventId] = DeliveryCallback(session) { ok, _ -> onSent(ok) }
             addCheckpointLog(ctx, "CP3-PAIR", L("已固定子女手機金鑰，等待子女手機確認", "Child phone key pinned, waiting for the child phone to confirm"))
             StoredPairing(eventId, session)
@@ -1924,8 +1929,11 @@ object GuardEngine {
      *  phone is marked unpaired (a replaced 5.2 child stays held: this family takes no unsigned record any more). [force]: the
      *  parent's own "取消並重新配對", the same at once and, where nothing is restored, marked as a deliberate cancel. True when it did. */
     /** [expireUnconfirmedChildPairing] is due and would bring the previous child phone's archive back. */
-    fun expiryMovesArchive(ctx: Context): Boolean = isParentMode(ctx) && prefs(ctx).getLong(PAIRING_PENDING_MS, 0L).let { it != 0L && System.currentTimeMillis() - it >= Pairing.CONFIRM_WINDOW_MS } &&
-        heldFamilies(ctx).lastOrNull()?.has("prefs") == true
+    fun expiryMovesArchive(ctx: Context): Boolean = pairingWaitEnd(ctx) != 0L && parentReportsRead(ctx) && heldFamilies(ctx).lastOrNull()?.has("prefs") == true
+    /** Parent: when the wait for the accepted child phone's first report ended; 0 while it runs or when nothing is pending. */
+    private fun pairingWaitEnd(ctx: Context): Long = if (!isParentMode(ctx)) 0L else prefs(ctx).getLong(PAIRING_PENDING_MS, 0L).let { if (it != 0L && System.currentTimeMillis() - it >= Pairing.CONFIRM_WINDOW_MS) it + Pairing.CONFIRM_WINDOW_MS else 0L }
+    /** The 10-minute rollback: only once the waiting reports have been read, because the child phone may have confirmed in time. */
+    fun expireUnansweredChildPairing(ctx: Context): Boolean = synchronized(pollLock) { pairingWaitEnd(ctx) != 0L && parentReportsRead(ctx) && expireUnconfirmedChildPairing(ctx) }
     fun expireUnconfirmedChildPairing(ctx: Context, now: Long = System.currentTimeMillis(), force: Boolean = false): Boolean = synchronized(pollLock) {
         if (!isParentMode(ctx)) return false
         val since = prefs(ctx).getLong(PAIRING_PENDING_MS, 0L)
@@ -1934,11 +1942,11 @@ object GuardEngine {
         FamilyEvidence(ctx).use { it.discardPending(getChannelTopicForToken(abandoned), "parent") }
         val held = heldFamilies(ctx)
         val previous = held.lastOrNull()?.takeIf { it.has("prefs") }
+        // Remembered before the change: if the relay cannot be reached now, or after a restart, the abandoned room is still retired later.
+        rememberRendezvous(ctx, abandoned)
         val retired = { ok: Boolean -> addCheckpointLog(ctx, "CP3-PAIR", if (ok) L("已刪除未完成配對的中繼房間", "Deleted the relay room of the unfinished pairing") else L("未能確認刪除未完成配對的中繼房間", "Could not confirm that the relay room of the unfinished pairing was deleted")) }
         if (previous != null) {
             val token = previous.getString("token"); val scope = getChannelTopicForToken(token)
-            // Remembered before the switch: a restart that finds the old family current still retires the abandoned room.
-            rememberRendezvous(ctx, abandoned)
             // A reset queued for the previous child before it was replaced must not reach it now that it stays.
             FamilyEvidence(ctx).use { it.discardPendingMatching(scope, "parent") { wire -> decryptPayload(token, wire)?.let(Pairing::signedType) == "remote_reset_child" } }
             val change = previous.getJSONObject("prefs").put(HELD_FAMILIES, if (held.size > 1) JSONArray(held.dropLast(1)).toString() else JSONObject.NULL).put(PAIRING_RESTORED, true)
@@ -1949,14 +1957,14 @@ object GuardEngine {
             .putBoolean(PAIRING_CANCELLED, force).commit())
         addCheckpointLog(ctx, "CP3-PAIR", if (force) L("家長已取消未完成的配對", "The parent cancelled the unfinished pairing") else L("子女手機未在 10 分鐘內確認；配對已取消", "The child phone did not confirm within 10 minutes; pairing cancelled"))
         relayGeneration++; CloudRelay.disconnect()
+        CloudRelay.retirePairingRoom(ctx, abandoned) { ok -> if (ok) forgetRendezvous(ctx, abandoned); retired(ok) }
         if (previous != null) {
-            CloudRelay.retirePairingRoom(ctx, abandoned) { ok -> if (ok) forgetRendezvous(ctx, abandoned); retired(ok) }
             // What the kept child sent meanwhile arrives at once: with the parent service's connection, so it still notifies.
             CloudRelay.connect(ctx); ParentAlertService.reconnectActiveStream()
             // Changes made to the trusted list while the new pairing waited went to the abandoned room. This also delivers what is queued.
             syncTrustedFromParent(ctx)
             try { resendScoresModePolicy(ctx) } catch (_: Exception) {}
-        } else CloudRelay.retireRoom(ctx) { ok, _ -> retired(ok) }
+        }
         true
     }
 
@@ -1979,10 +1987,9 @@ object GuardEngine {
 
     private fun announceRepair(ctx: Context, waitMs: Long) = noticeToParent(ctx, "Re-pair Guard",
         "子女手機已用家長主密碼確認，改為配對另一個家庭。若這不是你操作的，請盡快查看。", waitMs)
-    /** The child phone confirmed with the parent password that it is leaving the family (role switch to unconfigured). */
-    fun announceChildLeaving(ctx: Context, waitMs: Long) {
-        if (isChildMode(ctx)) noticeToParent(ctx, "Role Guard", "子女手機已用家長主密碼確認，離開目前的家庭，回到未設定狀態。", waitMs)
-    }
+    /** The child phone confirmed with the parent password that it is leaving the family (role switch to unconfigured). False: the relay did not take the notice in time. */
+    fun announceChildLeaving(ctx: Context, waitMs: Long): Boolean =
+        !isChildMode(ctx) || noticeToParent(ctx, "Role Guard", "子女手機已用家長主密碼確認，離開目前的家庭，回到未設定狀態。", waitMs)
     /** Queues one content-free alert and, off the main thread, waits up to [waitMs] for the relay to take it. True when it did in that time. */
     private fun noticeToParent(ctx: Context, sender: String, text: String, waitMs: Long, eventId: String = UUID.randomUUID().toString()): Boolean {
         val delivered = java.util.concurrent.CountDownLatch(1); val told = AtomicBoolean(false)
@@ -3025,10 +3032,14 @@ object GuardEngine {
                 val newToken = inner.optString("new_token")
                 val newPin = inner.optString("new_pin")
                 if (newToken.isNotEmpty()) {
-                    val imported = RiskLocal.hasImported(ctx)   // read before the change deletes the store
-                    setFamilyToken(ctx, newToken, preserveFamilyHistory = true)
-                    RiskLocal.noteKeyChange(ctx, imported)
-                    storeChildVerifier(ctx, newPin)
+                    val importLost = RiskLocal.keyChangeLosesImport(ctx)   // read before the change deletes the store
+                    if (importLost) RiskLocal.noteImportLost(ctx)
+                    // With the token: an interrupted move is finished without this command, which stays in the old room.
+                    var moved = false
+                    try { setFamilyToken(ctx, newToken, preserveFamilyHistory = true, stored = JSONObject().put("parent_password_verifier", newPin)
+                        .put("parent_master_password", JSONObject.NULL).put("parent_share_verifier", JSONObject.NULL))
+                        moved = true
+                    } finally { if (importLost && (moved || !RiskLocal.hasImported(ctx))) RiskLocal.tellImportLost(ctx) }   // interrupted: only once the store is gone
                     // The waiting records moved to the new room (FamilyEvidence.rotate): send them now, not at the next trigger.
                     // Only starts the delivery thread; its relay I/O runs outside pollLock (held here, re-entrant).
                     retryPendingAlerts(ctx, justQueued = true)
@@ -3125,10 +3136,10 @@ object GuardEngine {
     @Volatile internal var READ_QUIET_MS = 5_000L
     /** A stream that never goes quiet must not hold the missing-child alert back for ever; far longer than a full relay mailbox (512 records) takes to read. */
     @Volatile internal var READ_BUSY_MS = 10 * 60_000L
-    /** Parent: a report is missing and this connection is older than that: after a sleep it may be dead and still look ready, so connect anew. */
+    /** Parent: a report or the confirmation of a pairing is missing and this connection is older than that: after a sleep it may be dead and still look ready, so connect anew. */
     internal fun parentConnectionTooOld(ctx: Context): Boolean {
         val since = parentRelayReadySince
-        return since != 0L && heartbeatMissingAlertDue(ctx) && since < prefs(ctx).getLong("parent_last_child_hb_ms", 0L) + 100 * 60_000L
+        return since != 0L && (since < pairingWaitEnd(ctx) || heartbeatMissingAlertDue(ctx) && since < prefs(ctx).getLong("parent_last_child_hb_ms", 0L) + 100 * 60_000L)
     }
     /** Parent: the reports waiting at the relay have been read, so a missing one is really missing. */
     internal fun parentReportsRead(ctx: Context): Boolean {
@@ -3907,12 +3918,7 @@ class ParentAlertService : Service() {
         private fun pollRelay(ctx: Context): Boolean {
             if(!GuardEngine.isParentMode(ctx))return false
             if(GuardEngine.parentConnectionTooOld(ctx))CloudRelay.disconnect()
-            val refresh={ctx.sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(ctx.packageName))}
-            if(Looper.myLooper()==Looper.getMainLooper()) {
-                if(GuardEngine.archiveMoving)return false // the service's own pass: again in a minute
-                if(GuardEngine.expiryMovesArchive(ctx)){GuardEngine.moveArchive({GuardEngine.expireUnconfirmedChildPairing(ctx)}){refresh()};return false}
-            }
-            if(GuardEngine.expireUnconfirmedChildPairing(ctx))refresh()
+            if(Looper.myLooper()==Looper.getMainLooper() && GuardEngine.archiveMoving)return false // the service's own pass: again in a minute
             CloudRelay.connect(ctx){ctx.fireNativeParentNotification(it)}
             GuardEngine.retryPendingAlerts(ctx)
             return ctx.checkOnceRead()
@@ -3939,6 +3945,10 @@ class ParentAlertService : Service() {
         private fun Context.checkOnceRead(): Boolean {
             if(!GuardEngine.parentReportsRead(this))return false
             clearUnreachable()
+            val refresh={sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))}
+            if(Looper.myLooper()==Looper.getMainLooper() && GuardEngine.expiryMovesArchive(this)){GuardEngine.moveArchive({GuardEngine.expireUnansweredChildPairing(this)}){refresh()};return false}
+            // An earlier child phone is the paired one again: its room has not been read yet.
+            if(GuardEngine.expireUnansweredChildPairing(this)){refresh();if(GuardEngine.pinnedChildKey(this)!=null)return false}
             return checkHeartbeatMissing()
         }
         /** Not an alert and nothing about the child: reports are overdue here, but this phone has no connection to fetch them. */
@@ -4814,10 +4824,14 @@ class MainActivity : Activity() {
                         if (!ok) { checking(false); error.text = L("家長主密碼不正確。", "The parent master password is not correct."); password.error = L("請重新輸入", "Please enter it again"); return@runOnUiThread }
                         inputDrafts.remove(L("家長主密碼", "Parent master password"))
                         if (!announceLeaving) { dialog.dismiss(); onSuccess(); return@runOnUiThread }
-                        error.setTextColor(color(t.textSecondary)); error.text = L("正在通知家長手機…", "Telling the parent phone…")
+                        // A phone that has stopped sending sends no notice either.
+                        if (GuardEngine.transferAllowed(this@MainActivity)) { error.setTextColor(color(t.textSecondary)); error.text = L("正在通知家長手機…", "Telling the parent phone…") }
                         thread {
-                            GuardEngine.announceChildLeaving(this@MainActivity, 6_000L)
-                            runOnUiThread { if (!isDestroyed && dialog.isShowing) { dialog.dismiss(); onSuccess() } }
+                            val told = GuardEngine.announceChildLeaving(this@MainActivity, 6_000L)
+                            runOnUiThread { if (!isDestroyed && dialog.isShowing) {
+                                dialog.dismiss(); onSuccess()
+                                if (!told) alert().setTitle(L("已離開家庭", "Left the family")).setMessage(L("家長可能未獲通知此手機已離開家庭，請自行告訴他們。", "Your parent may not have been told that this phone left the family. Please tell them yourself.")).setPositiveButton(L("知道了", "OK"), null).show()
+                            } }
                         }
                     }
                 }
@@ -4831,7 +4845,7 @@ class MainActivity : Activity() {
     }
     private fun renderUi(animate: Boolean = false) {
         if (!storageReady || consentVisible || !AppConsent.hasAccepted(this)) return
-        if (!GuardEngine.archiveMoving && !expiryMoveTried && GuardEngine.expiryMovesArchive(this)) { expiryMoveTried = true; moveArchive({ if (it) expiryMoveTried = false }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext) } }
+        if (!GuardEngine.archiveMoving && !expiryMoveTried && GuardEngine.expiryMovesArchive(this)) { expiryMoveTried = true; moveArchive({ if (it) expiryMoveTried = false }) { GuardEngine.expireUnansweredChildPairing(applicationContext) } }
         try {
             if(GuardEngine.archiveMoving && GuardEngine.isParentMode(this)){dismissUiDialogs();renderParentLock();return}
             movingShown=false
@@ -5184,7 +5198,7 @@ class MainActivity : Activity() {
         val card = makeCard(t)
         val handle = GuardEngine.getChildSelfHandle(this)
         card.addView(label(if (handle.isEmpty()) L("子女手機", "Child phone") else "@$handle", 16f, t.textPrimary, true, bottomPad = 8))
-        GuardEngine.expireUnconfirmedChildPairing(this)
+        GuardEngine.expireUnansweredChildPairing(this)
         val trust = GuardEngine.childTrust(this)
         val waiting = if (connected) "" else if (trust == GuardEngine.ChildTrust.REMOTE_RESET) L("已遠端重設 · Remotely reset", "Remotely reset")
             else if (trust == GuardEngine.ChildTrust.PAIRING_FAILED) L("未與任何子女手機配對 · Not paired with any child phone", "Not paired with any child phone") else childReportWaiting()
@@ -5349,15 +5363,7 @@ class MainActivity : Activity() {
                 rootContainer.addView(stateNote(Note.LOADING, L("配對尚未完成 · 等待子女手機首次已核實回報。\nPairing not complete yet · waiting for the child phone's first verified report.", "Pairing not complete yet · waiting for the child phone's first verified report."), t, cardTag = "child_pairing_pending"))
                 rootContainer.addView(textAction(L("立即重試傳送 · Retry now", "Retry now")) { CloudRelay.retryNow(this); GuardEngine.retryPendingAlerts(this, force = true) })
                 // The 10-minute rollback at once (unpin, drop M3, retire the new room), then a new QR.
-                rootContainer.addView(actionButton(L("取消並重新配對 · Cancel and pair again", "Cancel and pair again"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
-                    requireFreshParentAuth {
-                        moveArchive({ ok -> if (ok && activityVisible) {
-                            // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
-                            parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
-                        } }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext, force = true) }
-                        renderUi()
-                    }
-                }.apply { tag = "cancel_pairing" })
+                rootContainer.addView(actionButton(L("取消並重新配對 · Cancel and pair again", "Cancel and pair again"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) { cancelAndPairAgain() }.apply { tag = "cancel_pairing" })
             }
             GuardEngine.ChildTrust.PAIRING_FAILED -> {
                 val (cancelled, held) = GuardEngine.childPairingCancelled(this) to GuardEngine.replacedChildNotReleased(this)
@@ -5378,8 +5384,26 @@ class MainActivity : Activity() {
     }
 
     private var parentPairing: ParentPairingLink? = null
+    private fun cancelAndPairAgain() = requireFreshParentAuth {
+        moveArchive({ ok ->
+            if (ok && activityVisible) {
+                // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
+                parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
+            } else if (activityVisible && !GuardEngine.childPairingPending(this)) startParentPairing() // that phone finished meanwhile: nothing was cancelled
+        }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext, force = true) }
+        renderUi()
+    }
     /** P1: a fresh device authentication first, then the QR sheet. */
     private fun startParentPairing() {
+        // Its phone may still confirm: undone first, so that it does not stay in a family that no parent phone reads.
+        if (GuardEngine.childPairingPending(this)) {
+            alert(critical = true).setTitle(L("取消等待中的配對？ · Cancel the waiting pairing?", "Cancel the waiting pairing?"))
+                .setMessage(L("已接受的子女手機仍未傳來首次已核實回報。每個家庭只配對一部子女手機；繼續會取消該次配對，即使那部手機已按確認，也要用新的 QR 碼重新配對。\n" +
+                    "The child phone you accepted has not sent its first verified report yet. A family pairs one child phone; if you continue, that pairing is cancelled, and that phone must pair again with a new QR code even if it already confirmed.", "The child phone you accepted has not sent its first verified report yet. A family pairs one child phone; if you continue, that pairing is cancelled, and that phone must pair again with a new QR code even if it already confirmed."))
+                .setNegativeButton(L("保留配對 / Keep the pairing", "Keep the pairing"), null)
+                .setPositiveButton(L("取消並重新配對 / Cancel and pair again", "Cancel and pair again")) { _, _ -> cancelAndPairAgain() }.show()
+            return
+        }
         if (!GuardEngine.pairingReplacesChild(this)) { requireFreshParentAuth { showParentPairingSheet() }; return }
         alert(critical = true).setTitle(L("取代目前的子女手機？ · Replace the current child phone?", "Replace the current child phone?"))
             .setMessage(L("每個家庭只配對一部子女手機。完成新的配對後，目前的子女手機會被解除並停止傳送記錄；它會在下次連線時收到解除指令。\n" +
@@ -5631,10 +5655,11 @@ class MainActivity : Activity() {
             link == null -> {
                 // C3: consent and the warning, then the join press creates K and sends M1.
                 val repair = GuardEngine.isChildMode(this)
-                body.addView(label(if (repair) L("此手機已配對子女保護。更換家庭需要目前的家長主密碼，並會先通知原本的家長手機。\nThis phone is already a protected child phone: the current parent password is needed, and the old parent phone is told first.", "This phone is already a protected child phone: the current parent password is needed, and the old parent phone is told first.")
+                val stopped = GuardEngine.captureStoppedHere(this)
+                body.addView(label(if (repair && stopped) L("此手機已配對子女保護。更換家庭需要目前的家長主密碼。你已在此手機停止傳送，因此不會通知原本的家長手機；請自行告訴他們。\nThis phone is already a protected child phone: the current parent password is needed. You stopped sending on this phone, so the old parent phone will not be told. Please tell them yourself.", "This phone is already a protected child phone: the current parent password is needed. You stopped sending on this phone, so the old parent phone will not be told. Please tell them yourself.")
+                    else if (repair) L("此手機已配對子女保護。更換家庭需要目前的家長主密碼；App 會先嘗試通知原本的家長手機。\nThis phone is already a protected child phone: the current parent password is needed, and the app first tries to tell the old parent phone.", "This phone is already a protected child phone: the current parent password is needed, and the app first tries to tell the old parent phone.")
                     else L("確認後，此手機會切換為子女模式，並加入掃描到的家庭。\nAfter you confirm, this phone switches to child mode and joins the family you scanned.", "After you confirm, this phone switches to child mode and joins the family you scanned."), 14f, t.textSecondary, bottomPad = 12))
                 body.addView(stateNote(Note.WARNING, L("只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。\nScan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person.", "Scan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person."), t, cardTag = "join_warning"))
-                val stopped = GuardEngine.captureStoppedHere(this)
                 if (stopped) body.addView(stateNote(Note.WARNING, L("你曾在此手機停止擷取及傳送。加入家庭會重新開始；之後你仍可隨時停止。\nYou stopped capture and sending on this phone. Joining starts it again; you can still stop it at any time.", "You stopped capture and sending on this phone. Joining starts it again; you can still stop it at any time."), t, cardTag = "join_restarts"))
                 val joinTitle = if (stopped) L("重新開始並加入 · Start again and join", "Start again and join") else L("加入此家庭 · Join this family", "Join this family")
                 val password = if (repair) inputBox(t, L("家長主密碼", "Parent master password"), "", isPassword = true, remember = false).apply { tag = "repair_password" }.also { body.addView(it) } else null
