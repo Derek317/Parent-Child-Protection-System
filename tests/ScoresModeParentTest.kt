@@ -98,7 +98,8 @@ class ScoresModeParentTest {
             deliver(payload)
             assertTrue("$name stored rows", scores().isEmpty()); assertNull("$name stored state", childState())
         }
-        assertEquals("only the note about the wrong date", listOf(ChildRecords.DATE_SENDER), GuardEngine.getParentAlerts(ctx).map { it.optString("sender") }); assertEquals(1, count("evidence"))
+        assertEquals("only the notice that a record's date does not fit", listOf(ChildRecords.DATE_SENDER to ChildRecords.DATE_TEXT), GuardEngine.getParentAlerts(ctx).map { it.getString("sender") to it.getString("text") })
+        assertEquals(1, count("evidence"))
         // The same shape, valid, is accepted (a negative control for the table above).
         deliver(report()); assertEquals(1, scores().size)
         // Exactly 200 rows are allowed.
@@ -138,8 +139,9 @@ class ScoresModeParentTest {
         }
         assertEquals(0, count("evidence"))
         // 14 days later the same conversation may notify again.
-        deliver(report(listOf(row("alice", 70.0, now + 15 * day - 1000)), sentAt = now + 15 * day), { seen.add(it) }, ); assertEquals(2, seen.count { it.optString("reason") == "scores_threshold" })
-        assertEquals("a record from the wrong date is reported as such", listOf(ChildRecords.DATE_SENDER), seen.drop(2).map { it.optString("sender") })
+        deliver(report(listOf(row("alice", 70.0, now + 15 * day - 1000)), sentAt = now + 15 * day), { seen.add(it) }, ); assertEquals(2, seen.count { it.getString("reason") == "scores_threshold" })
+        // That report is dated too far ahead, so the parent is told about the date and nothing else.
+        assertEquals(listOf(ChildRecords.DATE_SENDER to ChildRecords.DATE_TEXT), seen.filter { it.getString("reason") != "scores_threshold" }.map { it.getString("sender") to it.getString("text") })
     }
     @Test fun theParentCannotEnableWithoutAValidModelReportButCanAlwaysDisable() {
         GuardEngine.relayPublicKey(ctx)

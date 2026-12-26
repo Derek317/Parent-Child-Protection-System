@@ -97,6 +97,29 @@ class ImportFileSafetyTest : UploadTestBase() {
         assertFalse(InstagramImport.running); assertEquals(ImportResult.TIMED_OUT, InstagramImport.last!!.result); assertEquals(0, count("risk_store"))
         assertTrue(ScoresChildCopy.exportResult(InstagramImport.last!!).second.contains("沒有儲存任何內容")); assertTrue(UiSupport.english { ScoresChildCopy.exportResult(InstagramImport.last!!).second }.contains("Nothing was stored"))
     }
+    @Test fun anImportWhoseFileNeverAnswersEndsAfterFifteenMinutes() {
+        activate(ScoresMethod.UPLOAD)
+        val reading = CountDownLatch(1); val release = CountDownLatch(1); val done = CountDownLatch(1)
+        InstagramImport.runner = { r -> Thread { r.run(); done.countDown() }.start() }
+        shadowOf(ctx.contentResolver).registerInputStream(uri, object : java.io.FilterInputStream(ByteArrayInputStream(export(message("late words")))) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int { reading.countDown(); release.await(60, TimeUnit.SECONDS); return super.read(b, off, len) }
+        })
+        assertTrue(InstagramImport.start(ctx, uri)); assertTrue(reading.await(20, TimeUnit.SECONDS))
+        val main = shadowOf(android.os.Looper.getMainLooper())
+        main.idleFor(java.time.Duration.ofMillis(InstagramImport.MAX_MS - 60_000L)); assertTrue(InstagramImport.running)
+        main.idleFor(java.time.Duration.ofMinutes(2)); assertFalse(InstagramImport.running); assertEquals(ImportResult.TIMED_OUT, InstagramImport.last!!.result)
+        release.countDown(); assertTrue(done.await(20, TimeUnit.SECONDS)); assertEquals(0, count("risk_store")); assertEquals(ImportResult.TIMED_OUT, InstagramImport.last!!.result)
+    }
+    @Test fun aBigImportIsTidiedOncePerChatAndKeepsTheSameMessages() {
+        activate(ScoresMethod.UPLOAD); val now = System.currentTimeMillis()
+        fun batch(from: Int) = export(*Array(RiskLimits.MESSAGES) { i -> message("words ${from + i}") { put("timestamp_ms", now - 10 * 86_400_000L + (from + i) * 60_000L) } })
+        assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(batch(0))).result); assertEquals(RiskLimits.MESSAGES, count("risk_store"))
+        // How many messages the chat holds while the second file is stored: the limit is applied at its end, not after each row.
+        FamilyEvidence(ctx).use { it.writableDatabase.run { execSQL("CREATE TABLE peak(n INTEGER)"); execSQL("CREATE TRIGGER watch AFTER INSERT ON risk_store BEGIN INSERT INTO peak SELECT COUNT(*) FROM risk_store; END") } }
+        assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(batch(RiskLimits.MESSAGES))).result)
+        assertEquals(2 * RiskLimits.MESSAGES, FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT MAX(n) FROM peak", null).use { it.moveToFirst(); it.getInt(0) } })
+        assertEquals(RiskLimits.MESSAGES, count("risk_store")); assertEquals("the older ones left unread are counted", 1, RiskLocal.status(ctx).partlyRead)
+    }
     @Test fun theTeenCanCancelAnImportWhoseFileNeverAnswers() {
         activate(ScoresMethod.UPLOAD)
         val reading = CountDownLatch(1); val release = CountDownLatch(1); val done = CountDownLatch(1)

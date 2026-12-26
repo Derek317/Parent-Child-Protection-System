@@ -121,7 +121,8 @@ class CollectionGuideTest : UploadTestBase() {
     private val scheduler get() = ctx.getSystemService(android.app.job.JobScheduler::class.java)
     private fun afterImportJob() = scheduler.allPendingJobs.singleOrNull { it.id == RiskScoringSchedule.AFTER_IMPORT_ID }
     /** One invented one-to-one chat, [hoursAgo] old, as Instagram's JSON. */
-    private fun export(hoursAgo: Long = 2): ByteArray {
+    private fun export(hoursAgo: Long = 2): ByteArray = zipped(oneFile(hoursAgo))
+    private fun oneFile(hoursAgo: Long = 2): ByteArray {
         val at = System.currentTimeMillis() - hoursAgo * 3_600_000L
         return org.json.JSONObject().put("participants", org.json.JSONArray().put(org.json.JSONObject().put("name", "Bea Friend")).put(org.json.JSONObject().put("name", "alex_teen")))
             .put("messages", org.json.JSONArray().put(org.json.JSONObject().put("sender_name", "Bea Friend").put("timestamp_ms", at).put("content", "invented test words")))
@@ -178,6 +179,16 @@ class CollectionGuideTest : UploadTestBase() {
         assertFalse(RiskLocal.importReminderDue(ctx, at + 6 * day))
         assertTrue(RiskLocal.importReminderDue(ctx, at + 8 * day))
         import("not an export".toByteArray()); assertEquals("a failed import does not count", at, RiskLocal.lastImport(ctx))
+    }
+    @Test fun oneMessageFileIsStoredAndScoredButIsNoFreshImport() {
+        activate(ScoresMethod.UPLOAD)
+        assertTrue(RiskLocal.receiveImportRequest(ctx))
+        val r = import(oneFile()); assertEquals(ImportResult.OK, r.result); assertEquals(1, count("risk_store")); assertNotNull("scored at the next charge", afterImportJob())
+        assertEquals(0L, RiskLocal.lastImport(ctx)); assertTrue(RiskLocal.importReminderDue(ctx, System.currentTimeMillis() + 8 * day))
+        assertTrue("the parent's request stays open", RiskLocal.importRequestPending(ctx))
+        val line = "所以每週提醒會繼續"
+        assertTrue(ScoresChildCopy.exportResult(r).second.contains(line))
+        val all = import(export()); assertFalse(ScoresChildCopy.exportResult(all).second.contains(line)); assertTrue(RiskLocal.lastImport(ctx) > 0); assertFalse(RiskLocal.importRequestPending(ctx))
     }
     @Test fun theReminderIsContentFreeOpensTheUploadCardAndComesFromTheDailyJob() {
         activate(ScoresMethod.UPLOAD); import(export())

@@ -115,7 +115,9 @@ class RiskTagsTest {
         assertEquals(emptySet<String>(), RiskTags.of(listOf(me("keep this between us, add me on snap"), them("ok"))))
     }
 
-    @Test fun everyTagHasAChineseLabelInChineseMode() {
-        for (tag in RiskTags.IDS) assertTrue(tag, RiskTags.label(tag).matches(Regex("""\p{IsHan}+""")))
+    @Test fun everyTagHasALabelInEachLanguage() {
+        val english = Lang::class.java.getDeclaredField("english").apply { isAccessible = true }; val before = english.getBoolean(null)
+        try { for ((on, form) in listOf(false to """\p{IsHan}+""", true to """[a-z][a-z ]+""")) { english.setBoolean(null, on); for (tag in RiskTags.IDS) assertTrue(tag, RiskTags.label(tag).matches(Regex(form))) } }
+        finally { english.setBoolean(null, before) }
     }
 }

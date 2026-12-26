@@ -43,7 +43,8 @@ class ImportRequestChildTest : UploadTestBase() {
     private fun shown() = RiskLocal.importRequestPending(ctx)
     /** The time of the last request shown is stored (it outlives the card, for the 20-hour limit). */
     private fun kept() = RiskLocal.importRequestAt(ctx) > 0
-    private fun export(): ByteArray {
+    private fun export(): ByteArray = zipped(oneFile())
+    private fun oneFile(): ByteArray {
         val at = System.currentTimeMillis() - 2 * hour
         return JSONObject().put("participants", org.json.JSONArray().put(JSONObject().put("name", "Bea Friend")).put(JSONObject().put("name", "alex_teen")))
             .put("messages", org.json.JSONArray().put(JSONObject().put("sender_name", "Bea Friend").put("timestamp_ms", at).put("content", "invented test words")))
@@ -178,7 +179,7 @@ class ImportRequestChildTest : UploadTestBase() {
         assertTrue(RiskLocal.receiveImportRequest(ctx)); RiskLocal.wipeData(ctx); assertFalse("wipe", kept()); assertFalse("wipe", shown())
         assertTrue(RiskLocal.receiveImportRequest(ctx))
         assertEquals(ImportResult.TOO_OLD, InstagramImport.run(ctx, java.io.ByteArrayInputStream(
-            String(export()).replace(Regex("\"timestamp_ms\":\\d+"), "\"timestamp_ms\":${System.currentTimeMillis() - 20 * 24 * hour}").toByteArray())).result)
+            zipped(String(oneFile()).replace(Regex("\"timestamp_ms\":\\d+"), "\"timestamp_ms\":${System.currentTimeMillis() - 20 * 24 * hour}").toByteArray()))).result)
         assertTrue("an import that stored nothing does not close it", shown())
         assertEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream(export())).result)
         assertFalse("import closes the card", shown()); assertTrue("import keeps the time", kept())

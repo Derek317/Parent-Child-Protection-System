@@ -1317,7 +1317,7 @@ class ScoresModeChildTest {
     @Test fun anUntitledGroupNamedAfterItsSenderDoesNotSetThatPersonsChatAside() {
         activate()
         capture(note("Pal", "group msg ${secret}", "incoming", 3000, kind = "group", author = "Pal"))
-        assertEquals(0, count("risk_unknown")); assertEquals(0, count("risk_store"))
+        assertEquals("set aside", 1, count("risk_unknown")); assertEquals(0, count("risk_store"))
         capture(note("Pal", "direct chat ${secret}", "incoming", 2000, kind = "direct"))
         assertEquals(1, count("risk_store"))
     }
