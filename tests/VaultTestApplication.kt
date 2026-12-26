@@ -45,6 +45,7 @@ class VaultTestApplication : Application(), org.robolectric.TestLifecycleApplica
         // Existing regression scenarios describe configured, explicitly consenting installations.
         // Fresh-install consent tests clear this separate receipt before exercising production gates.
         AppConsent.accept(this, AppConsent.acknowledgments)
+        GuardEngine.cancelPrivateTimeWake() // of an earlier test: it would send for that test's phone in the middle of this one
     }
 }
 

@@ -40,7 +40,6 @@ class CaptureHeldChildTest : UploadTestBase() {
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
         assertFalse(heartbeats().single().getString("text").contains(GuardEngine.CAPTURE_HELD_MARK))
     }
-    @org.junit.After fun ownEdition() { GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES }
     @Test fun theParentReadsTheMarkerOnlyAtTheEndOfAReportAndNeverShowsItRaw() {
         val now = System.currentTimeMillis()
         GuardEngine.recordChildHeartbeatOnParent(ctx, "summary" + GuardEngine.CAPTURE_HELD_MARK, now - 1000)

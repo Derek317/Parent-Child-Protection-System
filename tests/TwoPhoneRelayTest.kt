@@ -450,6 +450,32 @@ class TwoPhoneRelayTest {
         assertEquals(21, prefs.getStringSet("replaced_family_rooms", null)!!.size)
     }
 
+    /** The 65th replaced room takes the place of the oldest. The rooms still in use are left alone however old their entries are. */
+    @Test fun aFullListOfReplacedRoomsDropsTheOldestAndNeverARoomInUse() {
+        val old = pairedPhones(); val now = System.currentTimeMillis(); val rooms = (1..64).map { UUID.randomUUID().toString() }
+        fun stored() = prefs.getStringSet("replaced_family_rooms", emptySet()).orEmpty().map { it.substringAfter(':') }.toSet()
+        prefs.edit().putStringSet("replaced_family_rooms", rooms.mapIndexed { i, room -> "${now - i}:$room" }.toSet()).commit()
+        val p = Phones(); p.upToDigits(); assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept()); assertTrue(p.child.confirm())
+        waitUntil("paired") { p.result != null }; report(p.result!!)
+        assertEquals((rooms.take(63) + old.token).toSet(), stored())
+
+        val current = p.result!!.token; val held = UUID.randomUUID().toString(); val pending = UUID.randomUUID().toString(); val used = listOf(current, held, pending)
+        val lifetime = FamilySecurity.RELAYED_COMMAND_LIFETIME_MS
+        prefs.edit().putStringSet("replaced_family_rooms", (used + rooms.take(61)).mapIndexed { i, room -> "${now - 2 * lifetime + i}:$room" }.toSet())
+            .putString("held_families_json", org.json.JSONArray().put(JSONObject().put("token", held)).toString())
+            .putString("pending_rotation_json", JSONObject().put("old_token", current).put("new_token", pending).toString()).commit()
+        GuardEngine.retireReplacedRooms(ctx, now); waitUntil("the others are gone") { stored() == used.toSet() }
+        for (room in used) assertFalse(roomOf(room).retired); assertTrue(rooms.take(61).all { roomOf(it).retired })
+        assertEquals(current, GuardEngine.getOrCreateFamilyToken(ctx))
+    }
+
+    /** What was sent to the earlier phone says nothing about the new one: its first differing list is answered at once. */
+    @Test fun theTimeOfTheLastTrustedListBelongsToTheEarlierPhone() {
+        pairedPhones(); GuardEngine.syncTrustedFromParent(ctx); val sent = prefs.getLong("trusted_sent_ms", 0L); assertTrue(sent > 0L)
+        val p = Phones(); p.upToDigits(); assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept()); assertFalse(prefs.contains("trusted_sent_ms"))
+        GuardEngine.expireUnconfirmedChildPairing(ctx, force = true); assertTrue("the earlier phone is paired again and gets the list", prefs.getLong("trusted_sent_ms", 0L) >= sent)
+    }
+
     /** A date set too far ahead when the key was replaced does not put the deletion off until then; a phone that is no parent keeps no key. */
     @Test fun aReplacedRoomsWaitStartsAgainAfterAWrongDateAndEndsWithTheRole() {
         pairedPhones(); val now = System.currentTimeMillis(); val token = UUID.randomUUID().toString(); val lifetime = FamilySecurity.RELAYED_COMMAND_LIFETIME_MS

@@ -32,7 +32,6 @@ class HeldChildWordingTest : UploadTestBase() {
         GuardEngine.captureServicesAvailable = true   // only the full edition had an earlier mode
         assertTrue(ScoresChildCopy.statusLines(ScoresChildCopy.StatusState.WAITING, "none").joinToString("\n").contains("仍會像以往一樣收到訊息"))
     }
-    @org.junit.After fun ownEdition() { GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES }
     @Test fun childHeaderFollowsTheCollectionMethod() {
         fun header(): String { val c = Robolectric.buildActivity(MainActivity::class.java).setup()
             try { UiSupport.nav(c.get(), "overview"); return UiSupport.texts(c.get().window.decorView).joinToString("\n") } finally { c.pause().stop().destroy() } }
