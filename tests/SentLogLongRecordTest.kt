@@ -68,12 +68,12 @@ class SentLogLongRecordTest {
         assertEquals(1, GuardEngine.captureMessages(ctx, listOf(CapturedText("invented_peer", "invented words ".repeat(120), "incoming", author = "invented_peer", sourceKey = "k1"))).size)
         assertEquals(listOf("message"), logged())
     }
-    @Test fun aRecordWhoseContentCannotBeReadAnyMoreIsNotGuessed() {
+    @Test fun aRecordWhosePartsCannotBeReadAnyMoreIsListedWithoutAGuess() {
         pair(); clearQueue(); longTrustedList()
         GuardEngine.sendAlertFromChild(ctx, "heartbeat_ok", "子女手機定時回報", "status", bypassDedupe = true)
         val frames = waiting(); accept(frames.dropLast(1))
         FamilyEvidence(ctx).use { it.acknowledge(scope, frames.first().id) }
-        accept(frames.takeLast(1)); assertEquals(emptyList<String>(), kinds())
+        accept(frames.takeLast(1)); assertEquals(listOf("unknown"), kinds())
     }
     /** A family paired before parent commands were signed gets no receipts: nothing waits once the relay has the record. */
     @Test fun aLongCheckInWithoutReceiptsIsNamedToo() {

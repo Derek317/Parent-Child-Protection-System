@@ -41,7 +41,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         @Volatile internal var contentLookups=0
         internal const val SENT_LOG_CAP=200
         private const val SENT_LOG_DAYS=30
-        private val SENT_KINDS=setOf("heartbeat","score_report","alert","message","control")
+        private val SENT_KINDS=setOf("heartbeat","score_report","alert","message","control","unknown")
         /** Longer than any message is met again on the way back through a chat; every sighting starts the time anew. */
         private const val CAPTURE_SEEN_KEEP=180*DAY
         /** Child: where the marks of group titles are kept: with no family, so neither a new one nor the age of handled ids ends them. Only the newest ones stay. */

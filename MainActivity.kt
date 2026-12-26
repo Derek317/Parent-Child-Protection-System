@@ -2703,7 +2703,7 @@ object GuardEngine {
     private fun sentKind(ctx:Context,scope:String,frame:PendingEvidence):String? {
         if(frame.kind=="control")return if(frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx,scope))"score_report" else "control"
         if(frame.kind !in setOf("data","urgent"))return null
-        val record=queuedRecord(ctx,scope,frame) ?: return null
+        val record=queuedRecord(ctx,scope,frame) ?: return "unknown"   // listed all the same: the log names every record
         val reason=record.optString("reason")
         return when {
             record.optString("type")!="alert" -> "message"
@@ -6945,6 +6945,7 @@ class MainActivity : Activity() {
         "score_report" -> L("分數報告 · Score report", "Score report")
         "alert" -> L("不含文字的警示 · Alert without text", "Alert without text")
         "message" -> L("訊息（含文字）· Message (with text)", "Message (with text)")
+        "unknown" -> L("種類無法讀取，可能是訊息（含文字）· Type could not be read; may be a message (with text)", "Type could not be read; may be a message (with text)")
         else -> L("設定同步 · Settings sync", "Settings sync")
     }
     private fun showSentLog(t: ThemeColors) = showSheet(L("已傳送記錄 · Sent log", "Sent log")) { dialog ->

@@ -59,7 +59,7 @@ class RelayRetirementTest {
             assertFalse("not described as a connection problem",lastMessage.contains("連線"))
         }
     }
-    /** A slow room deletion (up to 15 s each, 8 at app start) must not hold the single relay thread that sends and receives. */
+    /** A slow room deletion (up to 15 s each, several at app start) must not hold the single relay thread that sends and receives. */
     @Test fun aHeldRoomDeletionDoesNotBlockTheRelayThread(){
         val arrived=CountDownLatch(1);val release=CountDownLatch(1)
         MockWebServer().use{server->
