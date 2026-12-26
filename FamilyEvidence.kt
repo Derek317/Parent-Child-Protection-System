@@ -690,7 +690,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun noteRiskDirect(scope:String,threadKey:String,now:Long) {
         writableDatabase.insertWithOnConflict("risk_authors",null,ContentValues().apply{put("scope",scope);put("thread_index",index(scope,"direct_thread",threadKey));put("author_index","direct");put("seen_at",now)},SQLiteDatabase.CONFLICT_REPLACE)
     }
-    private fun riskDirect(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",
+    fun riskDirect(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",
         arrayOf(scope,index(scope,"direct_thread",threadKey),(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst()}
     /**
      * Child: sets a thread aside as a group chat (a group record, or a second incoming author): marks it first, then deletes
@@ -984,6 +984,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         val high=rows("priority>0",most-8);val context=rows("priority=0",most-high.size)
         return if(context.isEmpty())rows("priority>0",most) else high+context
     }
+    /** Whether a waiting record comes from messages; a record that is not known counts as one. */
+    fun carriesContent(scope:String,id:String):Boolean = readableDatabase.rawQuery("SELECT content FROM outbox WHERE scope=? AND id=?",arrayOf(scope,id)).use{!it.moveToFirst() || it.getInt(0)!=0}
     fun nextRetry(scope: String,role: String,now: Long,hold:OutboxHold?=null): Long? = readableDatabase.rawQuery("SELECT MIN(retry_at) FROM outbox WHERE scope=? AND role=? AND retry_at>? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)${mayLeave(hold)}",arrayOf(scope,role,now.toString(),now.toString())).use{if(it.moveToFirst() && !it.isNull(0))it.getLong(0) else null}
     fun pendingCount(scope: String): Int = readableDatabase.rawQuery("SELECT COUNT(*) FROM outbox WHERE scope=?",arrayOf(scope)).use{it.moveToFirst();it.getInt(0)}
     fun pendingEvent(scope:String,id:String,hold:OutboxHold?=null):Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND id=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)${mayLeave(hold)}",arrayOf(scope,id,System.currentTimeMillis().toString())).use{it.moveToFirst()}

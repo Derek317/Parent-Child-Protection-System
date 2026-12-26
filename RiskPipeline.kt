@@ -488,11 +488,19 @@ internal object RiskLocal {
 
     val GROUP_NAME get() = L("群組聊天 · group chat", "group chat")
 
+    /** Child, alerts only: whom an alert about the open chat names. A screen does not show whether a chat is a group; in scores-only mode its header goes out only when a notification said it is one-to-one. */
+    fun screenAlertName(ctx: Context, header: String): String {
+        if (!contentFree(ctx)) return header
+        val scope = GuardEngine.getChannelTopic(ctx); val now = System.currentTimeMillis()
+        return FamilyEvidence(ctx).use { if (it.riskDirect(scope, nameKey(header), now) && !it.riskExcluded(scope, nameKey(header), now)) header else UNCONFIRMED_NAME }
+    }
+    val UNCONFIRMED_NAME get() = L("未能確認的聊天 · unconfirmed chat", "unconfirmed chat")
+
     /**
      * Whom a content-free alert names: the person who wrote, when known, else the chat. Never the title of a known group: members
      * choose it, it can name other people, and the parent would read it as one account.
      */
-    private fun alertName(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject): String {
+    internal fun alertName(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject): String {
         val author = r.optString("author").trim()
         if (r.optString("direction") == "incoming" && nameKey(author).isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, nameKey(author))) return author
         val kind = r.optString("conversation_kind", "unknown")
@@ -501,15 +509,13 @@ internal object RiskLocal {
     }
 
     /**
-     * Sends a category-only alert (no text) for each record; the text is also dropped inside sendAlertFromChild. It says which side
+     * Sends a category-only alert (no text) for each record, under the name [alertName] gave it; the text is also dropped inside sendAlertFromChild. It says which side
      * wrote the message, so the other person is not taken for the writer of the child's words; only under the agreement that says so.
      */
-    fun sendContentFreeAlerts(ctx: Context, records: List<JSONObject>, session: Triple<String, String, Int>?) {
+    fun sendContentFreeAlerts(ctx: Context, records: List<Pair<JSONObject, String>>, session: Triple<String, String, Int>?) {
         if (records.isEmpty()) return
-        val scope = GuardEngine.getChannelTopic(ctx)
-        val names = FamilyEvidence(ctx).use { db -> records.map { alertName(ctx, db, scope, it) } }
         val agreed = consentState(ctx) == "accepted"
-        for ((r, name) in records.zip(names)) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), name, "",
+        for ((r, name) in records) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), name, "",
             bypassDedupe = true, fromNotification = r.optString("capture_source") == "notification", expectedSession = session,
             extra = JSONObject().apply {
                 r.optString("direction").takeIf { agreed && it in setOf("incoming", "outgoing") }?.let { put("direction", it) }
@@ -523,23 +529,24 @@ internal object RiskLocal {
      * no message text and the parent has not received them yet; only [resetFamily] deletes them. A failed wipe leaves a
      * persisted flag that the daily maintenance retries.
      */
-    fun wipeData(ctx: Context) {
+    fun wipeData(ctx: Context, tries: Int = 8) {
         prefs(ctx).edit().putBoolean(WIPE_PENDING, true).commit()
-        wipeStore(ctx)
+        wipeStore(ctx, tries)
     }
 
     /** Another thread can hold the database for a moment: wait briefly on a lock before leaving it to the daily retry. */
-    private fun retrying(what: String, step: () -> Unit) {
-        for (attempt in 1..8) {
+    private fun retrying(what: String, tries: Int = 8, step: () -> Unit) {
+        for (attempt in 1..tries) {
             try { step(); return }
             catch (e: android.database.sqlite.SQLiteDatabaseLockedException) {
-                if (attempt == 8) Log.w("IGGuard", "Scoring $what wipe failed: database stayed locked") else Thread.sleep(40L * attempt)
+                if (attempt == tries) Log.w("IGGuard", "Scoring $what wipe failed: database stayed locked") else Thread.sleep(40L * attempt)
             } catch (e: Exception) { Log.w("IGGuard", "Scoring $what wipe failed: ${e.javaClass.simpleName}"); return }
         }
     }
 
     /** Store and results only: queued reports (such as the "model is valid" state) are left alone. */
-    private fun wipeStore(ctx: Context) = retrying("store") {
+    fun wipePending(ctx: Context): Boolean = prefs(ctx).getBoolean(WIPE_PENDING, false)
+    private fun wipeStore(ctx: Context, tries: Int = 8) = retrying("store", tries) {
         FamilyEvidence(ctx).use { it.wipeRisk() }
         prefs(ctx).edit().remove(LAST_SCORED).remove(LAST_REVIEW).remove(LAST_IMPORT).remove(IMPORT_REQUEST).remove(IMPORT_REQUEST_DONE).remove(WIPE_PENDING).remove(RiskBatch.IN_FLIGHT).remove(RiskBatch.IN_FLIGHT_SUSPECT).remove(RiskBatch.THREW_ONCE).remove(RiskReporter.TOLD).commit()
     }

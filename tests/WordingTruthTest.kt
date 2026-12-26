@@ -142,7 +142,7 @@ class WordingTruthTest : UploadTestBase() {
     @Test fun aStatusWithoutNewsSaysSoInTheChosenLanguage() {
         inBoth { english ->
             val page = on("overview") { a -> GuardEngine.cpLastHttpStatus = ""; UiSupport.nav(a, "permissions"); UiSupport.everything(UiSupport.current(a)).joinToString("\n") }
-            val none = if (english) "Ready, the connection is encrypted" else "已就緒，連線已加密"
+            val none = if (english) "nothing yet since the app was opened" else "這次開啟 App 後未有更新"
             assertTrue(page, page.contains(L("最新傳送：", "Latest sending: ") + none))
         }
     }

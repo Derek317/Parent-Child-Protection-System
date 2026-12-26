@@ -162,8 +162,8 @@ class RelayConnectionTest {
     @Test fun whoeverReconnectsTheParentItsAlertsAreShown() {
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString()); GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
         val room = startRelay(); CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["parent"] != null }
-        fun alert(n: Int) = room.sockets.getValue("parent").send(GuardEngine.encryptPayload(token, JSONObject().put("type", "alert").put("event_id", "e$n").put("reason", "sexual_or_grooming_content")
-            .put("sender", "stranger_x").put("text", "invented").put("ts_ms", System.currentTimeMillis()).put("time", "t").toString()).let { wire ->
+        fun alert(n: Int) = room.sockets.getValue("parent").send(GuardEngine.encryptPayload(token, PairedChild.signed(ctx, JSONObject().put("type", "alert").put("event_id", "e$n").put("reason", "sexual_or_grooming_content")
+            .put("sender", "stranger_$n").put("text", "invented").put("ts_ms", System.currentTimeMillis()).put("time", "t")).toString()).let { wire ->
             JSONObject().put("type", "message").put("id", "p2" + "$n".repeat(64)).put("wire", wire).put("digest", AlertFrames.digest(wire.toByteArray())).put("delivery_id", UUID.randomUUID().toString()).put("buffered", false).toString() })
         fun shown() = shadowOf(ctx.getSystemService(NotificationManager::class.java)).activeNotifications.count { it.tag != null }
         alert(1); waitUntil(what = "stored") { GuardEngine.getParentAlerts(ctx).size == 1 }; waitUntil(what = "shown") { shown() == 1 }
@@ -184,7 +184,7 @@ class RelayConnectionTest {
                 .put("data", android.util.Base64.encodeToString(raw.copyOfRange(n * 1024, minOf(raw.size, (n + 1) * 1024)), android.util.Base64.NO_WRAP)), "parent") } catch (e: Throwable) { e }
         }, "small-stack", 512 * 1024L).apply { start(); join() }
         assertEquals(RelayConsumption.REJECTED, last)
-        assertEquals(RelayConsumption.CONSUMED, deliver(JSONObject().put("type", "alert").put("event_id", "good").put("reason", "test_alert").put("sender", "s").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "t"), "parent"))
+        assertEquals(RelayConsumption.CONSUMED, deliver(PairedChild.signed(ctx, JSONObject().put("type", "alert").put("event_id", "good").put("reason", "test_alert").put("sender", "s").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "t")), "parent"))
         assertEquals(1, GuardEngine.getParentAlerts(ctx).size)
     }
 }

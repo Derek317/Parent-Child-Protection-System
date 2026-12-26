@@ -70,6 +70,29 @@ class AlertsPrivacyTest : UploadTestBase() {
         val id = FamilyEvidence(ctx).use { it.due(scope, Long.MAX_VALUE).first().id }
         assertFalse(FamilyEvidence(ctx).use { it.pendingEvent(scope, id, GuardEngine.outboxHold(ctx)) })
     }
+    @Test fun aStopIsKeptBeforeTheWaitAndFinishedAfterARestart() {
+        capture("invented queued"); idleWorker(); online(); relay!!.holdPublishes = true
+        val t = Thread { GuardEngine.withdrawCollection(ctx, true, 3_000L) }; t.start()
+        waitUntil("kept while the parent is told") { prefs.contains("collection_stop_pending") }; assertTrue(t.isAlive); assertFalse(prefs.getBoolean("collection_withdrawn", false))
+        waitUntil("stopped") { !t.isAlive }; assertFalse(prefs.contains("collection_stop_pending"))
+        // The process ended during the wait: only the mark is left.
+        GuardEngine.resumeCollection(ctx); GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "queued", bypassDedupe = true); assertTrue(outbox().isNotEmpty())
+        prefs.edit().putString("collection_stop_pending", "discard").commit(); assertFalse(GuardEngine.collectionAllowed(ctx)); assertTrue(GuardEngine.captureStoppedHere(ctx))
+        ArchiveMaintenance.backgroundTick(ctx); assertTrue(prefs.getBoolean("collection_withdrawn", false)); assertFalse(prefs.contains("collection_stop_pending")); assertTrue(outbox().isEmpty())
+    }
+    @Test fun aLongNoticeLeavesDuringPrivateTimeAndALongMessageAlertWaits() {
+        prefs.edit().putString("trusted_csv", (1..150).joinToString(",") { "invented_contact_$it" }).commit()
+        GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "waits", bypassDedupe = true, eventId = "msg"); GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Clock Guard", "goes", bypassDedupe = true, eventId = "note")
+        val all = FamilyEvidence(ctx).use { it.due(scope, Long.MAX_VALUE) }; assertTrue(all.count { it.id.startsWith("note:") } > 1); assertTrue(all.count { it.id.startsWith("msg:") } > 1)
+        GuardEngine.grantTemporaryUnlock(ctx, 60_000L)
+        for (f in all) assertEquals(f.id, f.id.startsWith("msg:"), GuardEngine.waitsForPrivateTime(ctx, scope, f))
+        assertTrue(FamilyEvidence(ctx).use { it.due(scope, Long.MAX_VALUE, hold = GuardEngine.outboxHold(ctx)) }.let { d -> d.isNotEmpty() && d.none { it.id.startsWith("msg:") } })
+    }
+    @Test fun aReleasedChildLeavesNoPrivateTimeBehindAndAHeldOneKeepsItsDateNotice() {
+        prefs.edit().putLong("private_until_ms", GuardEngine.wallClock() + 60_000L).commit(); assertTrue(GuardEngine.childPrivateUntil(ctx) > 0L)
+        GuardEngine::class.java.getDeclaredMethod("markChildRemotelyReset", Context::class.java).apply { isAccessible = true }.invoke(GuardEngine, ctx); assertEquals(0L, GuardEngine.childPrivateUntil(ctx))
+        assertTrue("child_date_notice_ms" in GuardEngine::class.java.getDeclaredField("heldChildKeys").apply { isAccessible = true }.get(GuardEngine) as List<*>)
+    }
     @Test fun nothingIsCapturedOrQueuedWhileTheNoticeIsOnItsWay() {
         online(); relay!!.holdPublishes = true
         val t = Thread { GuardEngine.withdrawCollection(ctx, true, 3_000L) }; t.start()

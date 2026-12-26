@@ -66,6 +66,22 @@ class MissedAlertsTest : UploadTestBase() {
     private fun keywords() = sent().filter { it.contains("|sexual_or_grooming_content|") }
     private val key = "sexual_or_grooming_content"
 
+    @Test fun aScreenAlertInScoresOnlyModeNamesOnlyAChatKnownToBeOneToOne() {
+        activate(ScoresMethod.CAPTURE); alertsOnly(); assertTrue(RiskLocal.contentFree(ctx))
+        val s = screen(); scan(s, "Invented Club 7", "send nudes"); scan(s, "Invented Club 7", "hello there")
+        assertEquals(2, rows().size); assertEquals(setOf(RiskLocal.UNCONFIRMED_NAME), rows().map { it.getString("sender") }.toSet()); assertTrue(outbox().none { it.toString().contains("Invented Club") })
+        FamilyEvidence(ctx).use { it.noteRiskDirect(scope, "invented_friend", System.currentTimeMillis()) }
+        scan(s, "invented_friend", "send nudes"); assertEquals("invented_friend", rows().last().getString("sender")); s.destroy()
+    }
+    @Test fun theSameWordsTwiceAtOnceAreTwoAlerts() {
+        alertsOnly(); val s = screen(); scan(s, "invented_friend", "send nudes", "send nudes"); scan(s, "invented_friend", "send nudes", "send nudes")
+        assertEquals(2, keywords().size); s.destroy()
+    }
+    @Test fun aMessageTimeFarAheadDoesNotStopTheReadingOfLaterMessages() {
+        GuardEngine.skipMissedNotifications(ctx, wall + 40 * 24 * 60 * minute); advance(10 * minute)
+        assertTrue(GuardEngine.mayReadMessage(ctx, wall, true, wall))
+    }
+
     // ---- matching ----
     private val oddForms = listOf("don\u2019t tell your mum", "take it  off", "take it\noff", "ｎｕｄｅｓ now", "nu\u200Bdes", "J图 send", "裸聊吗 做爱", "唔好同阿妈讲", "send me pics", "Send me some photos")
     private val harmless = listOf("I did not take the bus", "peacock feathers", "essex trip", "the scunthorpe match", "I took a photo of the board", "send me pics of the homework", "我爱你妈妈煮的饭", "点样去约你", "电话号码", "bring your fwbook", "hello\u200B there")

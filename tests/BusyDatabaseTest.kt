@@ -52,7 +52,7 @@ class BusyDatabaseTest : UploadTestBase() {
     }
     @Test fun aNoteThatIsLateDoesNotRaiseASecondAlert() {
         val held = CountDownLatch(1); val free = CountDownLatch(1); var holder: Thread? = null; var sent = 0
-        fun report(send: () -> Boolean) = GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE, send = send)
+        fun report(send: () -> Boolean) = GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { send() }
         assertTrue(report { sent++; holder = Thread { busy { held.countDown(); free.await() } }.apply { start() }; held.await(); true })
         assertTrue("known without the database", report { sent++; true }); free.countDown(); holder!!.join(); settle()
         assertTrue("and in it afterwards", FamilyEvidence(ctx).use { it.reported(scope, "sig", GuardEngine.wallClock(), Long.MAX_VALUE) }); assertEquals(1, sent)
@@ -78,6 +78,31 @@ class BusyDatabaseTest : UploadTestBase() {
             GuardEngine.grantTemporaryUnlock(ctx, 900_000L); GuardEngine.grantTemporaryUnlock(ctx, 0L)
         }
         settle(); assertEquals(emptyList<String>(), outbox().map { it.optString("text") }.filter { it.startsWith("waiting") }); assertEquals(1, rows("tamper_attempt").count { it.getString("event_id") == "late-2" })
+    }
+    @Test fun aStopHoldsWhileTheDatabaseIsBusyAndTheClearingFollows() {
+        GuardEngine.captureMessages(ctx, listOf(note("queued before"))); assertEquals(1, text("queued before").size)
+        busy { GuardEngine.withdrawCollection(ctx, true); assertFalse(GuardEngine.collectionAllowed(ctx)); assertTrue(GuardEngine.stopCleanUpPending(ctx)) }
+        settle(); assertTrue(text("queued before").isEmpty()); assertFalse(GuardEngine.stopCleanUpPending(ctx)); assertFalse(RiskLocal.wipePending(ctx)); assertFalse(GuardEngine.collectionAllowed(ctx))
+    }
+    @Test fun anAlertWithoutTextIsKeptWhenTheDatabaseIsBusyAfterItsMessageWasStored() {
+        val r = JSONObject().put("reason", "stranger_message").put("direction", "incoming")
+        busy { RiskLocal.sendContentFreeAlerts(ctx, listOf(r to "invented_peer"), null) }
+        settle(); assertEquals(listOf("invented_peer"), rows("stranger_message").map { it.getString("sender") })
+    }
+    @Test fun anAlertThatNeverReachedTheQueueIsNotNotedAsReported() {
+        GuardEngine.LOCKED_RETRY_MS = longArrayOf(100L, 100L); val held = CountDownLatch(1); val free = CountDownLatch(1); var holder: Thread? = null; var again = 0
+        fun keys() = (GuardEngine::class.java.getDeclaredField("lateWrites").apply { isAccessible = true }.get(GuardEngine) as Map<*, *>).let { synchronized(it) { it.keys.map(Any?::toString) } }
+        GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { id ->
+            holder = Thread { busy { held.countDown(); free.await() } }.apply { start() }; held.await()
+            GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "hello", bypassDedupe = true, eventId = id)
+        }
+        val until = System.currentTimeMillis() + 60_000; while (keys().any { it.startsWith("alert:") }) { assertTrue(System.currentTimeMillis() < until); Thread.sleep(5) }
+        free.countDown(); holder!!.join(); settle(); assertTrue(rows("stranger_message").isEmpty())
+        GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { again++; true }; assertEquals("the next look reports it", 1, again)
+    }
+    @Test fun oneWriteThatFailsBadlyDoesNotStopTheOthers() {
+        busy { GuardEngine.reportOnce(ctx, "bad", Long.MAX_VALUE) { throw StackOverflowError() }; GuardEngine.captureMessages(ctx, listOf(note("after it"))) }
+        settle(); assertEquals(1, text("after it").size)
     }
     @Test fun theTriesEndWhenTheDatabaseStaysBusy() {
         var told: Boolean? = null
