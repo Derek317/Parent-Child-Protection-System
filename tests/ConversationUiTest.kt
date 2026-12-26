@@ -63,6 +63,22 @@ class ConversationUiTest {
         assertTrue(views(a).filterIsInstance<TextView>().any{it.text.toString().contains("對方")})
         c.destroy()
     }
+    @Test fun aChildMessageWithoutAKnownAccountIsLabelledOnceInTheLanguageOfThisPhone(){
+        fun own(i:Int,author:String){val r=ConversationCapture.record(CapturedText("friend","own words $i","outgoing",author,"",messageTime=fixtureTime+i),fixtureTime+1000L+i,true,false).put("event_id","ui-$i");GuardEngine.recordParentAlert(ctx,r,"ui-$i")}
+        own(1,"子女");own(2,"");own(3,"child_account")
+        fun labels():List<String> {
+            val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
+            try {
+                nav(a);views(a).single{it.tag=="evidence_contact_friend"}.performClick()
+                val bubbles=views(a).filter{it.tag?.toString()?.startsWith("evidence_ui-")==true}
+                return bubbles.map{bubble->val head=(bubble as ViewGroup).getChildAt(0) as TextView;assertTrue(bubble.contentDescription.startsWith(head.text));head.text.toString()}
+            }finally{c.destroy()}
+        }
+        try {
+            Lang.choose(ctx,"en");assertEquals(listOf("Child","Child","Child · child_account"),labels())
+            Lang.choose(ctx,"zh");assertEquals(listOf("子女","子女","子女 · child_account"),labels())
+        }finally{Lang.choose(ctx,"auto")}
+    }
     @Test fun reviewQueueHidesOrdinaryContextButOpeningThreadRetainsIt(){
         add(1);add(2,body="send nudes")
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get();nav(a)

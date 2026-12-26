@@ -5732,9 +5732,11 @@ class MainActivity : Activity() {
     }
     private fun evidenceSpeaker(message:JSONObject):String {
         val author=message.optString("author").ifBlank{if(message.optString("type")=="captured_message")L("作者未確認", "Author not confirmed") else AlertText.sender(message).ifEmpty{L("未識別來源", "Unknown source")}}
+        // The child phone writes this word in every language when it does not know the account.
+        val own=message.optString("author").takeUnless{it=="子女"}.orEmpty()
         return when(message.optString("direction","unknown")) {
             "incoming"->L("對方 · $author", "Other person · $author")
-            "outgoing"->if(message.optString("type")!="captured_message")L("子女寫的 · 與 $author 的聊天", "Written by your child · in the chat with $author") else L("子女 · ${message.optString("author").ifBlank{"子女"}}", "Child · ${message.optString("author").ifBlank{"Child"}}")
+            "outgoing"->if(message.optString("type")!="captured_message")L("子女寫的 · 與 $author 的聊天", "Written by your child · in the chat with $author") else if(own.isBlank())L("子女", "Child") else L("子女 · $own", "Child · $own")
             else->if(message.optBoolean("content_free"))L("帳戶 · $author（未說明誰寫）", "Account · $author (writer not stated)") else L("方向未能判斷 · $author", "Direction unclear · $author")
         }
     }
