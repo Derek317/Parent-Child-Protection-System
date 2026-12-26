@@ -31,8 +31,8 @@ import org.json.JSONObject
 class ScreenCaptureConnectionTest {
     @Implements(AccessibilityService::class)
     class RootShadow:ShadowAccessibilityService(){
-        @Implementation fun getRootInActiveWindow():AccessibilityNodeInfo? = root
-        companion object { var root:AccessibilityNodeInfo?=null }
+        @Implementation fun getRootInActiveWindow():AccessibilityNodeInfo? { onRead();return root }
+        companion object { var root:AccessibilityNodeInfo?=null; var onRead:()->Unit={} }
     }
     private val ctx:Application get()=RuntimeEnvironment.getApplication()
     private var original:ProxySelector?=null

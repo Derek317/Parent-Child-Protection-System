@@ -34,7 +34,7 @@ class MissedAlertsTest : UploadTestBase() {
         ctx.resources.displayMetrics.apply { widthPixels = 1000; heightPixels = 2000 }
     }
     @After fun done() {
-        ScreenCaptureConnectionTest.RootShadow.root = null; GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES
+        ScreenCaptureConnectionTest.RootShadow.root = null; ScreenCaptureConnectionTest.RootShadow.onRead = {}; GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES
         GuardEngine.monotonicClock = { android.os.SystemClock.elapsedRealtime() }; GuardEngine.wallClock = { System.currentTimeMillis() }
     }
     /** Also ends the 45-second filter for repeats, which uses the phone's own clock. */
@@ -72,6 +72,28 @@ class MissedAlertsTest : UploadTestBase() {
         assertEquals(2, rows().size); assertEquals(setOf(RiskLocal.UNCONFIRMED_NAME), rows().map { it.getString("sender") }.toSet()); assertTrue(outbox().none { it.toString().contains("Invented Club") })
         FamilyEvidence(ctx).use { it.noteRiskDirect(scope, "invented_friend", System.currentTimeMillis()) }
         scan(s, "invented_friend", "send nudes"); assertEquals("invented_friend", rows().last().getString("sender")); s.destroy()
+    }
+    @Test fun whatIsReadWhileScoresOnlyModeEndsIsNotSentWithItsText() {
+        fun ends() { GuardEngine.withSessionLock { prefs.edit().putBoolean("scores_policy_enabled", false).commit() } }
+        val let = mutableListOf<String>()
+        for (full in listOf(true, false)) for (route in listOf("list", "plain", "screen")) {
+            resetChild(); clocks(); activate(ScoresMethod.CAPTURE); if (!full) alertsOnly(); assertTrue(RiskLocal.contentFree(ctx)); advance(minute); val before = outbox().size
+            if (route == "screen") {
+                val s = screen(); ScreenCaptureConnectionTest.RootShadow.onRead = { ends() }
+                scan(s, "invented_friend", "send nudes", "take it off", "hello there"); ScreenCaptureConnectionTest.RootShadow.onRead = {}; s.destroy()
+            } else {
+                val l = listener(); l.get().onListenerConnected(); advance(minute)
+                val n = if (route == "plain") plain(1, "Instagram", "send me a pic") else notification(2, "child", listOf(Triple("invented_friend", "send nudes", wall), Triple("invented_friend", "take it off", wall + 1)))
+                // The mode ends after the rule was looked up and before the text is.
+                val posted = object : StatusBarNotification("com.instagram.android", "com.instagram.android", n.id, null, 0, 0, 0, n.notification, android.os.UserHandle.getUserHandleForUid(0), wall) {
+                    var armed = false   // Android asks for the notification while it builds this object, too
+                    override fun getNotification(): Notification { if (armed) ends(); return super.getNotification() } }
+                posted.armed = true; l.get().onNotificationPosted(posted); l.destroy()
+            }
+            assertFalse(RiskLocal.contentFree(ctx)); val out = outbox().drop(before)
+            if (out.any { RiskLocal.aboutAContact(it.optString("reason")) || it.optString("type") == "captured_message" }) let += "$route full=$full"
+        }
+        assertEquals(emptyList<String>(), let)
     }
     @Test fun theSameWordsTwiceAtOnceAreTwoAlerts() {
         alertsOnly(); val s = screen(); scan(s, "invented_friend", "send nudes", "send nudes"); scan(s, "invented_friend", "send nudes", "send nudes")

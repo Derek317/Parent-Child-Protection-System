@@ -10,6 +10,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Child phone: a record that meets a database which another thread keeps busy is stored afterwards, once. Invented names and texts only. */
 @RunWith(RobolectricTestRunner::class)
@@ -18,16 +19,18 @@ class BusyDatabaseTest : UploadTestBase() {
     private val waits = GuardEngine.LOCKED_RETRY_MS
     @Before fun more() { GuardEngine.captureServicesAvailable = true; org.robolectric.Shadows.shadowOf(ctx).grantPermissions("android.permission.POST_NOTIFICATIONS"); GuardEngine.LOCKED_RETRY_MS = LongArray(1_000) { 100L } }   // on a slow machine the tries must outlast each test
     @After fun less() { settle(); GuardEngine.LOCKED_RETRY_MS = waits; GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES }
+    /** Background work of the app may be writing at this moment: its end is waited for. */
+    private fun <T> once(open: () -> T): T { val until = System.currentTimeMillis() + 60_000; while (true) try { return open() } catch (e: android.database.sqlite.SQLiteException) { if (System.currentTimeMillis() > until) throw e; Thread.sleep(25) } }
     /** [work] runs while another connection holds the database, which is given back afterwards. */
     private fun <T> busy(work: () -> T): T {
         // A delivery that reads the locked database keeps the session lock while Android tries for two minutes: it ends first.
         val delivering = GuardEngine::class.java.getDeclaredField("deliveryInFlight").apply { isAccessible = true }.get(GuardEngine) as java.util.concurrent.atomic.AtomicBoolean
         val until = System.currentTimeMillis() + 60_000; while (delivering.get()) { assertTrue("still delivering", System.currentTimeMillis() < until); Thread.sleep(25) }
-        val held = CountDownLatch(1); val free = CountDownLatch(1); FamilyEvidence(ctx).use { it.writableDatabase }
+        val held = CountDownLatch(1); val free = CountDownLatch(1); once { FamilyEvidence(ctx).use { it.writableDatabase } }
         val t = Thread {
-            SQLiteDatabase.openDatabase(ctx.getDatabasePath("family_evidence.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db -> db.beginTransaction(); held.countDown(); free.await(); db.endTransaction() }
+            SQLiteDatabase.openDatabase(ctx.getDatabasePath("family_evidence.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db -> once { db.beginTransaction() }; held.countDown(); free.await(); db.endTransaction() }
         }.apply { start() }
-        held.await(); try { return work() } finally { free.countDown(); t.join() }
+        assertTrue(held.await(90, TimeUnit.SECONDS)); try { return work() } finally { free.countDown(); t.join() }
     }
     private fun waiting() = (GuardEngine::class.java.getDeclaredField("lateWrites").apply { isAccessible = true }.get(GuardEngine) as Map<*, *>).let { synchronized(it) { it.size } }
     private fun settle() { val until = System.currentTimeMillis() + 120_000; while (waiting() > 0) { assertTrue("still waiting", System.currentTimeMillis() < until); Thread.sleep(25) } }
@@ -56,7 +59,7 @@ class BusyDatabaseTest : UploadTestBase() {
     @Test fun aNoteThatIsLateDoesNotRaiseASecondAlert() {
         val held = CountDownLatch(1); val free = CountDownLatch(1); var holder: Thread? = null; var sent = 0
         fun report(send: () -> Boolean) = GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { send() }
-        assertTrue(report { sent++; holder = Thread { busy { held.countDown(); free.await() } }.apply { start() }; held.await(); true })
+        busy { }; assertTrue(report { sent++; holder = Thread { busy { held.countDown(); free.await() } }.apply { start() }; assertTrue(held.await(90, TimeUnit.SECONDS)); true })
         assertTrue("known without the database", report { sent++; true }); free.countDown(); holder!!.join(); settle()
         assertTrue("and in it afterwards", FamilyEvidence(ctx).use { it.reported(scope, "sig", GuardEngine.wallClock(), Long.MAX_VALUE) }); assertEquals(1, sent)
     }
@@ -130,8 +133,9 @@ class BusyDatabaseTest : UploadTestBase() {
     @Test fun anAlertThatNeverReachedTheQueueIsNotNotedAsReported() {
         GuardEngine.LOCKED_RETRY_MS = longArrayOf(100L, 100L); val held = CountDownLatch(1); val free = CountDownLatch(1); var holder: Thread? = null; var again = 0
         fun keys() = (GuardEngine::class.java.getDeclaredField("lateWrites").apply { isAccessible = true }.get(GuardEngine) as Map<*, *>).let { synchronized(it) { it.keys.map(Any?::toString) } }
+        busy { }   // a running delivery ends first: it needs the session lock that the report holds below
         GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { id ->
-            holder = Thread { busy { held.countDown(); free.await() } }.apply { start() }; held.await()
+            holder = Thread { busy { held.countDown(); free.await() } }.apply { start() }; assertTrue(held.await(90, TimeUnit.SECONDS))
             GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "hello", bypassDedupe = true, eventId = id)
         }
         val until = System.currentTimeMillis() + 60_000; while (keys().any { it.startsWith("alert:") }) { assertTrue(System.currentTimeMillis() < until); Thread.sleep(5) }
@@ -142,12 +146,20 @@ class BusyDatabaseTest : UploadTestBase() {
         busy { GuardEngine.reportOnce(ctx, "bad", Long.MAX_VALUE) { throw StackOverflowError() }; GuardEngine.captureMessages(ctx, listOf(note("after it"))) }
         settle(); assertEquals(1, text("after it").size)
     }
+    /** As a signed command of the parent does it: under the session lock. */
+    private fun mode(on: Boolean) = GuardEngine.withSessionLock { prefs.edit().putBoolean("scores_policy_enabled", on).commit() }
+    @Test fun aReportThatWaitsWhileTheModeEndsIsNotSent() {
+        activate(ScoresMethod.CAPTURE); val held = CountDownLatch(1); var sent = 0
+        val t = Thread { GuardEngine.withSessionLock { held.countDown(); Thread.sleep(1_000); mode(false) } }.apply { start() }
+        held.await(); assertFalse(GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { sent++; true }); t.join(); assertEquals(0, sent)
+        assertTrue("the next look reports it", GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { sent++; true }); assertEquals(1, sent)
+    }
     @Test fun whatWaitsWhileScoresOnlyModeEndsIsNotSentWithItsText() {
         activate(ScoresMethod.CAPTURE); assertTrue(RiskLocal.contentFree(ctx))
         busy {
             GuardEngine.captureMessages(ctx, listOf(note("read without text")))
             GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "reported without text", bypassDedupe = true) }
-            prefs.edit().putBoolean("scores_policy_enabled", false).commit(); assertFalse(RiskLocal.contentFree(ctx)); assertEquals(2, waiting())
+            mode(false); assertFalse(RiskLocal.contentFree(ctx)); assertEquals(2, waiting())
         }
         settle(); assertFalse(outbox().toString().contains("without text")); assertTrue(rows("stranger_message").isEmpty())
         GuardEngine.captureMessages(ctx, listOf(note("read afterwards")))
@@ -155,7 +167,7 @@ class BusyDatabaseTest : UploadTestBase() {
     }
     @Test fun whatWaitsWhileScoresOnlyModeBeginsIsNotAnalysed() {
         activate(ScoresMethod.CAPTURE); prefs.edit().putBoolean("scores_policy_enabled", false).commit(); assertFalse(RiskLocal.contentFree(ctx))
-        busy { GuardEngine.captureMessages(ctx, listOf(note("read before the mode"))); prefs.edit().putBoolean("scores_policy_enabled", true).commit(); assertTrue(RiskLocal.active(ctx)); assertEquals(1, waiting()) }
+        busy { GuardEngine.captureMessages(ctx, listOf(note("read before the mode"))); mode(true); assertTrue(RiskLocal.active(ctx)); assertEquals(1, waiting()) }
         settle(); assertEquals(0, count("risk_store")); assertFalse(outbox().toString().contains("read before the mode"))
         GuardEngine.captureMessages(ctx, listOf(note("read in the mode"))); assertEquals(1, count("risk_store"))
     }
