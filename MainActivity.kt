@@ -3481,7 +3481,9 @@ class IgNotificationListener : NotificationListenerService() {
             if(author.isEmpty() || !(conversation.isBlank() || own(author) && !GuardEngine.outgoingCaptureAllowed(this)) || !GuardEngine.keywordMatch(text) || private.any{val written=if(stamp>0)stamp..stamp else untimed;written.first<=it.last && it.first<=written.last} ||
                 !GuardEngine.mayReadMessage(this,stamp,index==bundles!!.lastIndex,sbn.postTime))continue
             GuardEngine.reportOnce(this,"$author|${if(stamp>0)stamp else sbn.postTime}|$text",Long.MAX_VALUE) { id ->
-                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",author,if(own(author))"" else text,eventId=id,fromNotification=true,expectedSession=observationSession,
+                // The writer's name is part of the current agreement of scores-only mode.
+                val shown=if(RiskLocal.contentFree(this) && RiskLocal.consentState(this)!="accepted")RiskLocal.UNCONFIRMED_NAME else author
+                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",shown,if(own(author))"" else text,eventId=id,fromNotification=true,expectedSession=observationSession,
                     extra=if(own(author))JSONObject().put("same_name",true) else null)
             }
         }
@@ -3490,7 +3492,7 @@ class IgNotificationListener : NotificationListenerService() {
                 .takeUnless{it.isBlank() || GuardEngine.NON_MESSAGE_UI_PATTERN.matches(it.trim()) || GuardEngine.isNotificationSummary(it)} else null
         if(conversation.isBlank()) {
             if(plain!=null && GuardEngine.keywordMatch(plain))GuardEngine.reportOnce(this,"$title|${sbn.postTime}|$plain",Long.MAX_VALUE) { id ->
-                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",title,if(own(title))"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
+                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",RiskLocal.screenAlertName(this,title),if(own(title))"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
                     extra=if(own(title))JSONObject().put("same_name",true) else null)
             }
             return

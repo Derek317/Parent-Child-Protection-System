@@ -104,6 +104,16 @@ class MissedAlertsTest : UploadTestBase() {
         l.get().onNotificationPosted(seen); l.get().onNotificationPosted(list); assertEquals("written during private time", 1, sent().size)
         advance(minute); l.get().onNotificationPosted(plain(5, "Instagram", "naked")); assertEquals(2, sent().size); l.destroy()
     }
+    @Test fun aChatThatCannotBeNamedGetsANeutralNameInScoresOnlyMode() {
+        activate(ScoresMethod.CAPTURE); val l = listener(); l.get().onListenerConnected(); advance(minute)
+        val n = plain(2, "own.handle : Invented Club 7", "send me a pic").apply { notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle") }
+        l.get().onNotificationPosted(n); assertEquals(listOf(RiskLocal.UNCONFIRMED_NAME + "|$key|"), sent())
+        // The writer is named under the current agreement only.
+        val list = { id: Int -> notification(id, "child", listOf(Triple("invented one", "hello", wall + 1), Triple("invented two", "send nudes", wall + 2))) }
+        advance(minute); l.get().onNotificationPosted(list(3)); assertEquals("invented two|$key|", sent().last())
+        assertTrue(RiskLocal.withdraw(ctx)); advance(minute); l.get().onNotificationPosted(list(4)); assertEquals(RiskLocal.UNCONFIRMED_NAME + "|$key|", sent().last())
+        l.destroy()
+    }
     @Test fun theNewestOfSeveralMessagesIsReadWhenTheDateIsCorrected() {
         val l = listener(); l.get().onListenerConnected(); val real = wall
         wall = real + 400 * 86_400_000L; GuardEngine.skipMissedNotifications(ctx); wall = real + 5 * minute
