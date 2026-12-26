@@ -54,6 +54,19 @@ class ScoresTruthTest : UploadTestBase() {
         assertFalse(RiskLocal.reconsentNoticeDue(ctx, state("accepted"))); assertFalse("another policy", RiskLocal.reconsentNoticeDue(ctx, state("reconsent", "p0")))
         assertTrue(RiskLocal.reconsentNoticeDue(ctx, state("reconsent"))); assertFalse(RiskLocal.reconsentNoticeDue(ctx, state("reconsent")))
     }
+    @Test fun aDeletionThatFailedIsNotCalledDoneAndIsTriedAgain() {
+        fun failDeletes(on: Boolean) = FamilyEvidence(ctx).use { it.writableDatabase.execSQL(if (on) "CREATE TRIGGER keep_rows BEFORE DELETE ON risk_store BEGIN SELECT RAISE(ABORT,'forced'); END" else "DROP TRIGGER keep_rows") }
+        fun check(page: String, end: () -> Unit) {
+            resetChild(); activate(ScoresMethod.UPLOAD); assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(export())).result)
+            failDeletes(true); end(); assertTrue(count("risk_store") > 0)
+            screen(page) { assertTrue(page, texts(it).contains("仍未刪除（App 會自動再試）")); assertFalse(page, texts(it).contains("的訊息已刪除")) }
+            failDeletes(false); RiskLocal.enforceWording(ctx); assertEquals(page, 0, count("risk_store")); assertFalse(RiskLocal.wipePending(ctx))
+            screen(page) { assertTrue(page, texts(it).contains("的訊息已刪除")); assertFalse(page, texts(it).contains("仍未刪除")) }
+        }
+        check("overview") { assertTrue(RiskLocal.withdraw(ctx)) }
+        check("scores_change") { switchOff() }
+        assertTrue("without a hold too", ScoresChildCopy.changeOffBody(notDeleted = true).contains("仍未刪除"))
+    }
     @Test fun textThatCouldNotBeDeletedBlocksTheNewAgreementUntilItIsGone() {
         fun failDeletes(on: Boolean) = FamilyEvidence(ctx).use { it.writableDatabase.execSQL(if (on) "CREATE TRIGGER keep_rows BEFORE DELETE ON risk_store BEGIN SELECT RAISE(ABORT,'forced'); END" else "DROP TRIGGER keep_rows") }
         fun imported() { resetChild(); activate(ScoresMethod.UPLOAD); assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(export())).result); assertTrue(count("risk_store") > 0) }

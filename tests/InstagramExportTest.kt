@@ -197,6 +197,7 @@ class InstagramExportTest {
     @Test fun aGroupWithOnlyPrivateMessagesIsNotMentioned() {
         val people = listOf("Cy Pal", friend, teen); val club = jsonOf(listOf(M("Cy Pal", "one", 1), M(friend, "two", 2), M(teen, "three", 3)), people)
         val all = parsePrivate(club, 1, 2, 3); assertEquals(ImportResult.OK, all.result); assertEquals(0, all.groups); assertEquals(0, all.conversations.size + all.unclear.size)
+        val said = ScoresChildCopy.exportResult(ImportSummary(all.result, groups = all.groups)).second; assertTrue(said, said.contains("沒有可以分析的訊息")); assertFalse(said, said.contains("一對一") || said.contains("私人"))
         assertEquals("one message is left", 1, parsePrivate(club, 1, 2).groups)
         val unlisted = jsonOf(listOf(M("Cy Pal", "one", 1), M(friend, "two", 2), M(teen, "three", 3)))
         assertEquals("a private message still shows that it is a group", 1, parsePrivate(unlisted, 1).groups); assertEquals(0, parsePrivate(unlisted, 1, 2, 3).groups)
