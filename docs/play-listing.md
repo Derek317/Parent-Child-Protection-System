@@ -18,21 +18,21 @@ A teen shares risk scores for Instagram chats with a parent. No message text.
 
 **Full description (English):**
 
-Convoy is a family safety app for a parent and a teen who both agree to use it. It is a monitoring app: the parent receives information from the teen's phone, and the teen's phone shows a permanent notice while Convoy is set up.
+Convoy is a family safety app for a parent and a teen who both agree to use it. It is a monitoring app: the parent receives information from the teen's phone, and the teen's phone shows a permanent notice while Convoy is set up. If notifications are not allowed, the notice cannot show and analysis pauses.
 
 How it works
 - The teen downloads their own Instagram data, in JSON format, with Instagram's "Export your information" tool and imports the file into Convoy on their own phone.
 - The teen's phone analyses one-to-one chats with a model that runs on the phone. Chat text stays on the teen's phone.
-- The parent's phone receives, for each chat: the other account's name, a risk score from 0 to 100 (or "needs review"), the time, and, when the teen agreed to them, labels such as "asks for secrecy". It also receives the app's status: paused or withdrawn, whether the model is ready, when the last analysis ran, how many chats were scored, analysed only in part or set aside, a regular check-in, and the phone model. The parent never receives message text.
+- The parent's phone receives, for each chat: the other account's name, a risk score from 0 to 100 (or "needs review"), the time, and, when the teen agreed to them, labels such as "asks for secrecy". It also receives the app's status: paused or withdrawn, whether the model is ready, when the last analysis ran, how many chats were scored, analysed only in part or set aside, a regular check-in with delivery counters, notices without content (for example paused, stopped or unlock code used), the app edition, the phone model and, at pairing, certificates about the phone's key. The parent never receives message text.
 - Results travel encrypted between the two phones through a relay that cannot read them.
 
 What the teen controls
 - The teen must agree on their own phone before anything is analysed.
-- "What my parent sees" shows the teen exactly what the parent receives.
+- "What my parent sees" shows the teen the scores, account names and labels last sent.
 - "Sent log" lists what the phone has sent, by type and time: the latest 200 entries, for 30 days.
 - The teen can pause or withdraw at any time. The parent is told.
 - During a temporary unlock nothing is analysed and no score is sent; check-ins without content continue.
-- When a chat's score first reaches 50 and goes to the parent, the teen is told too, with a help page.
+- When a chat's score first reaches 50, or reaches it again after falling below, and goes to the parent, the teen is told too, with a help page.
 
 Languages: English and Traditional Chinese.
 
@@ -49,7 +49,7 @@ Limits you should know
 | Requirement | How the build meets it |
 |---|---|
 | `isMonitoringTool` manifest flag | `child_monitoring`, set in every build |
-| Persistent notification while the app runs | Shown on the teen's phone whenever it is paired |
+| Persistent notification while the app runs | Shown on the teen's phone whenever it is paired. If notifications are not allowed it cannot show, and analysis pauses |
 | No hiding or disguising | The app has a launcher icon and name on both phones; no stealth mode exists |
 | Listing discloses all monitoring | The "How it works" section above lists everything the parent receives |
 | Only parents monitoring children | Stated in the listing and in the Terms; both phones must accept the Terms |
@@ -74,7 +74,7 @@ Limits you should know
 | Question | Answer |
 |---|---|
 | Does the app collect or share user data? | Yes |
-| Data collected from the teen's phone and sent off the device | Risk scores, the other account's name in each chat, risk labels, times, app status (paused and since when, withdrawn, which parent setting was answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, how many were analysed only in part, how many were set aside as groups or unconfirmed), heartbeat with the time of the next one, delivery counters (how many records wait for the parent, how long the oldest has waited, whether one expired), notices without content (paused, withdrawn, stopped, unlock code used, clock set back), phone model (sent at pairing, in the heartbeat and in the test alert). Sent to the paired parent phone only, end-to-end encrypted |
+| Data collected from the teen's phone and sent off the device | Risk scores, the other account's name in each chat, risk labels, times, app status (paused and since when, withdrawn, which parent setting was answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, how many were analysed only in part, how many were set aside as groups or unconfirmed), heartbeat with the time of the next one, delivery counters (how many records wait for the parent, how long the oldest has waited, whether one expired, when the parent's phone last confirmed one), app edition, notices without content (paused, withdrawn, stopped, unlock code used, clock set back), phone model (sent at pairing, in the heartbeat and in the test alert), and at pairing, where available, certificates about the phone's hardware key (checked on the parent phone, not kept). Sent to the paired parent phone only, end-to-end encrypted |
 | Data the parent enters | The trusted-friends list: account names typed by the parent. Sent to the paired teen's phone, stored encrypted there, and repeated in the notices and check-ins that phone sends back. End-to-end encrypted |
 | Messages | Processed on the device only; not sent off the device in this edition |
 | Is data encrypted in transit? | Yes |

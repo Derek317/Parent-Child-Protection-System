@@ -5,10 +5,10 @@
 Signed pairings only, private time, the privacy policy in the app. Full notes: [6.2 release notes](docs/releases/6.2.md).
 
 - Update both phones, the parent phone first. Pairings made through a chat invitation have ended; pair again with the QR code. This replaces the earlier end date of 1 April 2027.
-- The child is asked to agree to AI risk analysis again. Instagram exports must be in JSON format.
-- Privacy: the policy can be read in the app; the 15-minute unlock is private time in which no message is read, stored, analysed or sent.
-- Pairing: neither phone can choose the check digits; the child phone's secure hardware can prove its key; only a verifier of the master password is kept.
-- Analysis: every new message is analysed in blocks of 30; up to 600 messages per chat are kept for at most 14 days.
+- The child is asked to agree to AI risk analysis again; messages stored for it are deleted. Instagram exports must be in JSON format.
+- Privacy: the policy can be read in the app; the unlock is private time in which no message is read, stored, analysed or sent.
+- Pairing: neither phone can choose the check digits; the child phone's secure hardware can prove its key; only a verifier of a new master password is kept.
+- Analysis: new messages are analysed in blocks of 30; up to 600 messages per chat are kept for at most 14 days, and the app says when some were left out.
 - Delivery: unsent records are kept for 7 days; every captured message with a listed keyword raises at least one alert.
 - Screens: one language at a time; the Google Play edition describes only what it does.
 - Relay: limits for every connection and room; deleting a room needs its own signed proof.

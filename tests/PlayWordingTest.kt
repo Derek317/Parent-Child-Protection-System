@@ -113,7 +113,7 @@ class PlayWordingTest : UploadTestBase() {
         }
     }
     @Test fun theStopPageSaysWhoIsToldAndWhatIsDeleted() {
-        for ((language, needles) in listOf("zh" to listOf("停止時會先通知家長", "刪除為分析儲存的對話"), "en" to listOf("Your parent is told that you stopped", "deletes the chats stored for analysis"))) {
+        for ((language, needles) in listOf("zh" to listOf("停止時會先嘗試通知家長", "刪除為分析儲存的對話"), "en" to listOf("tries to tell your parent that you stopped", "deletes the chats stored for analysis"))) {
             Lang.choose(ctx, language); val sheet = words("overview", L("停止分析及傳送", "Stop analysis and sending")); for (needle in needles) assertTrue(needle, sheet.contains(needle))
         }
     }

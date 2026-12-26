@@ -6,7 +6,7 @@ Updated: **25 December 2026 (Hong Kong)**. This notice describes the **Convoy 6.
 
 ## What Convoy does
 
-Convoy pairs a teen's Android phone with a dedicated parent or legal guardian's Android phone for authorized private family safeguarding. It is a monitoring app: the parent receives the information listed below from the teen's phone, and the teen's phone shows a permanent notice while it is paired. Surveillance of strangers, partners, staff, students or clients is prohibited.
+Convoy pairs a teen's Android phone with a dedicated parent or legal guardian's Android phone for authorized private family safeguarding. It is a monitoring app: the parent receives the information listed below from the teen's phone, and the teen's phone shows a permanent notice while it is paired. If notifications are not allowed, the notice cannot show and analysis pauses. On recent Android versions the notice can be swiped away; the app then shows it again by itself later. Surveillance of strangers, partners, staff, students or clients is prohibited.
 
 Convoy does not read Instagram. It has no notification listener, no Accessibility service and no screen reading, and it does not read the teen's notifications or screen. The only Instagram data it sees is the export file that the teen downloads with Instagram's own "Export your information" tool and imports into Convoy on their own phone, and only after the teen agrees on that phone. Instagram passwords and Meta access tokens are not used. Convoy is independent of Meta and has no Meta approval.
 
@@ -21,7 +21,7 @@ Each phone shows the complete bilingual Terms of Service offline on its first sc
 - **The imported file.** It is read as a stream and is not copied into Convoy. Only the JSON format of Instagram's export is accepted; an HTML export is refused, because it does not reliably show who wrote a message or whether a chat is a group. Only message text, direction, time and the conversation label of one-to-one chats are kept; group chats are skipped. The file itself stays wherever the teen saved it and is not encrypted; delete it there after importing.
 - **Stored chat text.** Kept only on the teen's phone, in an encrypted store: up to the latest 600 messages per conversation and nothing older than 14 days. It is read only by the risk model on the phone, and is never sent to the relay or the parent. All new messages of a chat are analysed, in blocks of 30; if some are still left out, the app's pages say so.
 - **The risk model.** It arrives with the install and runs on the teen's phone, only while the phone is charging. No message text is sent anywhere for analysis. It was trained and tested on invented conversations, a small number of real grooming conversations supplied by the developer and collected with consent (10 used in training; another 10 used for validation and 10 for testing were kept out of training), conversations from the PAN-12 research corpus (chats collected for research and released to researchers on request through Zenodo) and the developer's own ordinary chats. The developer's own chats are ordinary conversations, not grooming. None of that real material is stored as files in the app or the repository, and the conversations are not stored as files inside the model. A trained model can sometimes reproduce fragments of its training text, including text written by other people in those conversations. A limited test by the developer found no reproduction of the training conversations it checked; it used one setting and one prompt length, did not include the PAN-12 conversations, cannot show whether someone could tell that a particular conversation was used in training, and cannot prove that the model never reproduces training text. Because the model is published for anyone to download, this risk is greater: anyone with the file can try to draw such fragments out, and a downloaded copy cannot be recalled. **Open question:** the lawful basis and consent for using the developer's own chats (which include messages written by other people) and PAN-12 in training has not been settled and is with a Hong Kong privacy lawyer to answer.
-- **The teen's agreement, the time of the last import of a whole .zip, whether anything was imported, and the time of the parent's last request for a new import.** Small encrypted records on the phone.
+- **The teen's agreement, the time of the last import of a whole .zip, whether anything was imported, and the time of the parent's last request for a new import.** Small records in the app's private storage on the phone; the agreement is encrypted, the times and the import flag are not.
 - **The parent's list of trusted friends.** The parent can enter account names of friends. The list goes encrypted to the teen's phone and is stored encrypted on both phones. The teen's phone repeats it in the notices and check-ins it sends to the parent, so that the two lists stay the same. It does not change the scores.
 
 ## What the parent receives
@@ -33,9 +33,10 @@ For each one-to-one chat, only:
 - the time;
 - risk labels, only after the teen has agreed on a page that lists them (asks for secrecy, asks for photos, asks to move to another app, asks to meet in person, mentions money or gifts, threatens to share). A label carries no message text, comes from fixed word patterns and can be wrong. The patterns cover English and traditional Chinese (including Cantonese) wording only: other languages, unusual spelling, photos, videos and voice notes are not detected;
 - app status: whether analysis is on, paused (and since when) or withdrawn, which setting of the parent the teen answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, how many were analysed only in part, and how many were set aside because they are groups or could not be confirmed as one-to-one;
-- a check-in ("heartbeat") from the teen's phone, with the time of the next one and whether the app is paused because its notice cannot show. After QR pairing it also carries two counters and one flag about records not yet confirmed as delivered: how many, how long the oldest has waited, and whether one ever expired. They hold no content and no names. It also says which edition of Convoy the teen's phone uses;
+- a check-in ("heartbeat") from the teen's phone, with the time of the next one and whether the app is paused because its notice cannot show. After QR pairing it also carries delivery details about its records: how many are not yet confirmed as delivered, how long the oldest has waited, whether one ever expired, and when the parent's phone last confirmed one. They hold no content and no names. It also says which edition of Convoy the teen's phone uses;
 - notices without content, for example that the teen paused, withdrew or stopped, used an unlock code, or that the phone's clock was set back;
-- the phone model (`Build.MODEL`), sent at pairing, in the heartbeat and in the test alert.
+- the phone model (`Build.MODEL`), sent at pairing, in the heartbeat and in the test alert;
+- at pairing, where the phone offers it, certificates from its secure hardware about the key it uses. The parent's phone checks them and does not keep them.
 
 The parent never receives message text, even in an emergency. The parent also sees notices without content, for example that a record failed its signature check.
 
@@ -46,9 +47,9 @@ This also holds when only the parent's phone has this edition and the teen's pho
 - **What my parent sees** shows the scores, account names and risk labels last sent.
 - **Sent log** lists the type and time of each record sent to the parent, without content, for at most 200 entries and 30 days.
 - The teen can **pause** (storing and analysis stop at once, stored messages are kept, the parent is told) or **withdraw** (the stored chat text on the teen's phone is deleted and the parent is told) at any time.
-- When a chat's score reaches 50 for the first time and goes to the parent, the teen's phone says so, says it can be wrong, and links to a help page (999 and the Anti-Scam Helpline 18222). A later score of the same chat is only listed in the Sent log.
-- **Stop.** The teen can stop everything on their own phone; the parent is told. The phone then sends no messages and no scores. It still connects to the relay, only to fetch signed commands from the parent, such as a release from the family.
-- **Temporary unlock.** With a code from the parent (15 minutes) or the parent's master password (3 minutes) the app takes a real pause: nothing is read, analysed or sent in that time, and nothing from it is collected later. Check-ins without content continue.
+- When a chat's score reaches 50 for the first time, or again after falling below 50, and goes to the parent, the teen's phone says so, says it can be wrong, and links to a help page (999 and the Anti-Scam Helpline 18222). Any other later score of the same chat is only listed in the Sent log.
+- **Stop.** The teen can stop everything on their own phone. The app tries to tell the parent, and tells the teen if it could not. The phone then sends no messages and no scores. It still connects to the relay, only to fetch signed commands from the parent, such as a release from the family.
+- **Temporary unlock.** With a code from the parent (15 minutes) or the parent's master password (3 minutes) the app takes a real pause: nothing is read, analysed or sent in that time, and nothing from it is collected later. Check-ins and notices without content continue; one tells the parent when the pause starts and when it ends.
 - The teen's phone checks in about every 15 minutes in the background to send a heartbeat when one is due and to ask the relay for parent commands. Android may delay this under battery saving.
 
 ## Pairing
@@ -68,9 +69,9 @@ The parent screens require the phone's biometric or screen lock and relock when 
 ## Retention and deletion
 
 - **Teen's phone, waiting to be sent.** New records waiting to be sent are kept for at most 7 days, then removed.
-- **Teen's phone, stored chat text.** Up to the latest 600 messages per conversation, nothing older than 14 days. Deleted when the teen withdraws or stops, the parent switches the mode off or updates the family key, the model is removed, the role or family changes, or the room is deleted. Pausing does not delete it.
+- **Teen's phone, stored chat text.** Up to the latest 600 messages per conversation, nothing older than 14 days. Deleted when the teen withdraws or stops, the parent switches the mode off or updates the family key, the consent wording changes in an update, the model is removed, the role or family changes, or the room is deleted. Pausing does not delete it.
 - **Relay, not yet collected.** Encrypted packets that have not been collected are kept for at most 7 days, and are removed sooner once collected. The relay also keeps content-free packet records (identifier hashes, type and deadline) for up to 3 days after each packet's deadline.
-- **Relay, no connection.** If neither phone has connected for 90 days in a row, the room registration and any waiting packets are deleted. A room is deleted sooner when no child phone ever joined it (after 2 days without a connection, or later while a command from the parent phone still waits there, at most 7 days) or when it was in use for less than a day after a child phone joined (after 14 days without a connection); the relay then keeps nothing of it. An authenticated parent can also delete the room in the app, which reports whether the relay confirmed it. A room that a child phone joined is retired for good when a parent deletes it or it reaches the 90 days: the relay keeps only a content-free marker with no expiry, so the room cannot be used again. For a deleted room that no child phone joined, the marker is removed after 14 days.
+- **Relay, no connection.** If neither phone has connected for 90 days in a row, the room registration and any waiting packets are deleted. A room is deleted sooner when no child phone ever joined it (after 2 days without a connection, or later while a command from the parent phone still waits there, at most 7 days) or when it was in use for less than a day after a child phone joined (after 14 days without a connection); the relay then keeps nothing of it. Rooms opened before version 6.2 keep the 90 days. An authenticated parent can also delete the room in the app, which reports whether the relay confirmed it. A room that a child phone joined is retired for good when a parent deletes it or it reaches the 90 days: the relay keeps only a content-free marker with no expiry, so the room cannot be used again. For a deleted room that no child phone joined, the marker is removed after 14 days.
 - **Parent's phone.** New archive records are kept 30 days by default, counted from when the parent's phone receives them, with shorter periods available. A single record can be kept once for 90 days. Scores that were already received stay after the teen withdraws. They expire after the archive's retention period, counted from when they were scored. They hold no message text but do hold the other account's name, which is personal data.
 - **Each phone.** Android Settings, Apps, Convoy, Storage, Clear data (or uninstall) removes that phone's queue, settings, pairing and acceptance receipt. Do this on both phones. Copies already delivered or made outside the app are not recalled.
 - **Asking us to delete.** Email [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com) with the subject **Convoy data deletion request**. Say what you want removed and whether it concerns a phone, the relay or earlier support correspondence. Convoy has no user accounts to delete. Safe Guard cannot read or delete the records stored on your phones; use the steps above for those.
@@ -96,7 +97,7 @@ If your information appears in Convoy, email [ppefyp2026@gmail.com](mailto:ppefy
 
 ## Convoy 做甚麼
 
-Convoy 把青少年的 Android 手機與指定家長或法定監護人的 Android 手機配對，用於獲授權的私人家庭保障。它是監察 App：家長會收到下文列出、來自青少年手機的資料；配對期間，青少年的手機會一直顯示通知。禁止用來監視陌生人、伴侶、員工、學生或客戶。
+Convoy 把青少年的 Android 手機與指定家長或法定監護人的 Android 手機配對，用於獲授權的私人家庭保障。它是監察 App：家長會收到下文列出、來自青少年手機的資料；配對期間，青少年的手機會一直顯示通知；如未允許通知，便無法顯示，分析亦會暫停。在較新的 Android 版本，通知可被掃走；App 之後會自行再次顯示。禁止用來監視陌生人、伴侶、員工、學生或客戶。
 
 Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，亦不讀取畫面；它不會讀取青少年的通知或畫面。它唯一看到的 Instagram 資料，是青少年用 Instagram 自己的「匯出你的資料」工具下載，再在自己手機匯入 Convoy 的匯出檔案，而且只在青少年於該手機同意之後。Convoy 不使用 Instagram 密碼或 Meta 存取權杖。Convoy 獨立於 Meta，未獲 Meta 批准。
 
@@ -111,7 +112,7 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 - **匯入的檔案。** 檔案以串流讀取，不會複製到 Convoy。只接受 Instagram 匯出的 JSON 格式；HTML 匯出會被拒絕，因為它不能可靠顯示訊息由誰所寫，或對話是否群組。只保留一對一對話的訊息文字、方向、時間及對話標籤；群組對話會略過。檔案本身留在青少年儲存它的位置，而且沒有加密；匯入後請在該處刪除。
 - **儲存的對話文字。** 只存於青少年手機的加密儲存：每個對話最多保留最新 600 則訊息，不超過 14 天。只有手機上的風險模型會讀取，絕不會傳送到中繼站或家長。對話的所有新訊息會以每 30 則為一組分析；如仍有部分未有分析，App 的頁面會說明。
 - **風險模型。** 模型隨安裝提供，在青少年手機上運行，只在手機充電時進行。訊息文字不會為分析而傳到任何地方。模型的訓練及測試使用虛構對話、開發者提供並經同意收集的少量真實誘騙對話（10 段用於訓練；另有 10 段用於驗證、10 段用於測試，均沒有用於訓練）、PAN-12 研究語料庫的對話（為研究而收集，經 Zenodo 按申請提供予研究人員的聊天），以及開發者自己的普通聊天。開發者自己的聊天是普通對話，並非誘騙對話。這些真實資料沒有以檔案形式存於 App 或儲存庫，對話亦沒有以檔案形式存於模型內。經訓練的模型有時可能重現訓練文字的片段，包括其他人在這些對話中所寫的文字。開發者的有限測試沒有發現模型重現所檢查的訓練對話；測試只用了一種設定及一種提示長度，不包括 PAN-12 的對話，不能顯示別人能否得知某段對話曾用於訓練，亦不能證明模型永不重現訓練文字。由於模型公開供任何人下載，這項風險更大：任何持有檔案的人都可嘗試抽取這些片段，而已下載的副本無法收回。**未解決的問題：** 使用開發者自己的聊天（包括其他人所寫的訊息）及 PAN-12 作訓練的合法依據及同意，尚未有定論，正待香港私隱律師解答。
-- **青少年的同意記錄、上次匯入完整 .zip 的時間、是否曾匯入任何資料，以及家長最近一次要求重新匯入的時間。** 手機上的小量加密記錄。
+- **青少年的同意記錄、上次匯入完整 .zip 的時間、是否曾匯入任何資料，以及家長最近一次要求重新匯入的時間。** 存於手機上 App 私有儲存空間的小量記錄；同意記錄經加密，時間及匯入標記則沒有。
 - **家長的信任好友名單。** 家長可輸入好友的帳戶名稱。名單會加密傳送到青少年的手機，並以加密方式存於兩部手機。青少年的手機傳送通知及定時回報給家長時會附上這份名單，令兩部手機的名單保持一致。名單不會改變分數。
 
 ## 家長會收到甚麼
@@ -123,9 +124,10 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 - 時間；
 - 風險標籤，只在青少年於列出標籤的頁面同意之後（要求保密、索取相片、要求轉到其他 App、要求見面、提及金錢或禮物、威脅公開）。標籤不含訊息文字，來自固定字詞規則，可能出錯。規則只涵蓋英文及繁體中文（包括廣東話）的字句：其他語言、特殊寫法、相片、影片及語音訊息都不會被偵測；
 - App 狀態：分析是否開啟、暫停（及暫停時間）或撤回，青少年回應了家長的哪一項設定，風險模型是否已準備好，上次分析時間，已評分的對話數目，只分析了一部分的對話數目，以及因屬群組或無法確認為一對一而略過的數目；
-- 青少年手機的定時回報（「心跳」），附有下一次回報的時間，以及 App 是否因無法顯示通知而暫停。以 QR 碼配對後，亦附有兩個計數及一個標記，說明尚未確認送達的記錄：有多少、最舊的一項等了多久，以及曾否有記錄過期。當中不含內容或名稱。它亦會註明青少年的手機使用哪個 Convoy 版本；
+- 青少年手機的定時回報（「心跳」），附有下一次回報的時間，以及 App 是否因無法顯示通知而暫停。以 QR 碼配對後，亦附有記錄的送達情況：有多少尚未確認送達、最舊的一項等了多久、曾否有記錄過期，以及家長手機上次確認收到的時間。當中不含內容或名稱。它亦會註明青少年的手機使用哪個 Convoy 版本；
 - 不含內容的通知，例如青少年已暫停、撤回或停止、使用了解鎖碼，或手機時鐘被調後；
-- 手機型號（`Build.MODEL`），在配對時、心跳及測試提醒中傳送。
+- 手機型號（`Build.MODEL`），在配對時、心跳及測試提醒中傳送；
+- 配對時（如手機支援），手機安全硬件就其所用金鑰發出的證書。家長手機核對後不會保留。
 
 家長絕不會收到訊息文字，緊急情況亦然。家長亦會看到不含內容的通知，例如某項記錄未能通過簽署核實。
 
@@ -136,9 +138,9 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 - **家長看到甚麼** 顯示最近傳送的分數、帳戶名稱及風險標籤。
 - **已傳送記錄** 列出每項傳送給家長的記錄的類型及時間，不含內容，最多 200 項及 30 天。
 - 青少年可隨時 **暫停**（儲存及分析即時停止，已儲存的訊息保留，家長會獲告知）或 **撤回**（刪除青少年手機上儲存的對話文字，家長會獲告知）。
-- 當某個對話的分數首次達到 50 分並傳給家長時，青少年的手機會說明此事、說明它可能出錯，並連結至協助頁面（999 及防騙易熱線 18222）。同一對話之後的分數只會列在已傳送記錄。
-- **停止。** 青少年可在自己的手機停止一切；家長會獲告知。之後手機不會傳送訊息或分數。它仍會連接中繼站，只為收取家長經簽署的指令，例如解除家庭配對。
-- **臨時解鎖。** 使用家長提供的解鎖碼（15 分鐘）或家長主密碼（3 分鐘）時，App 會真正暫停：這段時間不會讀取、分析或傳送任何內容，之後亦不會補收。不含內容的定時回報會繼續。
+- 當某個對話的分數首次達到 50 分，或跌穿 50 分後再次達到，並傳給家長時，青少年的手機會說明此事、說明它可能出錯，並連結至協助頁面（999 及防騙易熱線 18222）。同一對話之後的其他分數只會列在已傳送記錄。
+- **停止。** 青少年可在自己的手機停止一切。App 會嘗試告知家長；如未能告知，會向青少年說明。之後手機不會傳送訊息或分數。它仍會連接中繼站，只為收取家長經簽署的指令，例如解除家庭配對。
+- **臨時解鎖。** 使用家長提供的解鎖碼（15 分鐘）或家長主密碼（3 分鐘）時，App 會真正暫停：這段時間不會讀取、分析或傳送任何內容，之後亦不會補收。不含內容的定時回報及通知會繼續，其中一項會告訴家長暫停何時開始及結束。
 - 青少年的手機約每 15 分鐘在背景檢查一次，在到期時傳送心跳，並向中繼站查詢家長指令。Android 在省電時可能延遲這項檢查。
 
 ## 配對
@@ -158,9 +160,9 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 ## 保留及刪除
 
 - **青少年手機，等待傳送。** 等待傳送的新記錄最多保留 7 天，之後移除。
-- **青少年手機，儲存的對話文字。** 每個對話最多保留最新 600 則訊息，不超過 14 天。青少年撤回或停止、家長關閉此模式或更新家庭金鑰、模型被移除、身份或家庭改變，或房間被刪除時，便會刪除。暫停不會刪除。
+- **青少年手機，儲存的對話文字。** 每個對話最多保留最新 600 則訊息，不超過 14 天。青少年撤回或停止、家長關閉此模式或更新家庭金鑰、更新後同意說明的文字有改動、模型被移除、身份或家庭改變，或房間被刪除時，便會刪除。暫停不會刪除。
 - **中繼站，尚未取走。** 未被取走的加密封包最多保留 7 天，取走後會較早移除。中繼站亦會保留不含內容的封包記錄（識別碼雜湊、類型及期限），直至每個封包期限後最多 3 天。
-- **中繼站，沒有連線。** 如兩部手機連續 90 天均沒有連線，房間登記及任何等候的封包會被刪除。有兩種房間會較早刪除，中繼站亦不會保留其任何資料：從未有子女手機加入的房間，沒有連線 2 天後刪除（如仍有家長手機的指令在等候，則待該指令到期，最長 7 天）；子女手機加入後使用不足一天的房間，沒有連線 14 天後刪除。已驗證的家長亦可在 App 內刪除房間，App 會說明中繼站是否已確認。曾有子女手機加入的房間，被家長刪除或滿 90 天後會永久停用：中繼站只保留一個不含內容、沒有期限的標記，令該房間不能再次使用。從未有子女手機加入的房間被刪除後，標記於 14 天後移除。
+- **中繼站，沒有連線。** 如兩部手機連續 90 天均沒有連線，房間登記及任何等候的封包會被刪除。有兩種房間會較早刪除，中繼站亦不會保留其任何資料：從未有子女手機加入的房間，沒有連線 2 天後刪除（如仍有家長手機的指令在等候，則待該指令到期，最長 7 天）；子女手機加入後使用不足一天的房間，沒有連線 14 天後刪除。6.2 版之前開設的房間仍為 90 天。已驗證的家長亦可在 App 內刪除房間，App 會說明中繼站是否已確認。曾有子女手機加入的房間，被家長刪除或滿 90 天後會永久停用：中繼站只保留一個不含內容、沒有期限的標記，令該房間不能再次使用。從未有子女手機加入的房間被刪除後，標記於 14 天後移除。
 - **家長手機。** 新封存記錄預設保留 30 天，由家長手機收到時起計，亦可選較短期限。個別記錄可保留一次 90 天。青少年撤回後，已收到的分數仍會保留。分數在封存的保留期限後到期，由評分時起計。分數不含訊息文字，但含有對方的帳戶名稱，屬個人資料。
 - **每部手機。** 在 Android 設定、應用程式、Convoy、儲存空間、清除資料（或解除安裝），會移除該手機的佇列、設定、配對及接受收據。請在兩部手機分別進行。已送達或在 App 以外製作的副本不會收回。
 - **要求我們刪除。** 電郵至 [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com)，主旨寫 **Convoy data deletion request**，說明你想刪除甚麼，以及是關於手機、中繼站還是以往的支援通訊。Convoy 沒有用戶帳戶需要刪除。Safe Guard 不能閱讀或刪除存於你手機的記錄；請使用上述步驟。
