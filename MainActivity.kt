@@ -1114,7 +1114,7 @@ object GuardEngine {
         for(key in listOf("parent_signing_private","pending_rotation_json","evidence_transition_json","control_state_json","last_control_ts_ms",
             "capture_policy_id","capture_local_ack_id","capture_child_ack_id","capture_sequence","parent_master_password","parent_share_verifier",
             "parent_password_verifier","parent_command_public_key","trusted_csv","flagged_offenders_csv","child_self_handle","child_self_handle_ts_ms","sent_setup_ok",
-            "parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,"parent_hb_missing_alerted","weekly_stats_json","parent_alerts_json",
+            "parent_last_child_hb_ms","parent_last_child_hb_text",CHILD_REPORT_MS,CHILD_REPORT_TEXT,REPLACED_ROOMS /* only the old signing key could delete them */,"parent_hb_missing_alerted","weekly_stats_json","parent_alerts_json",
             "synced_15m_code","synced_15m_exp","unlock_until_ms","synced_15m_rt","synced_15m_start_rt","synced_15m_boot",
             "unlock_until_rt","unlock_start_rt","unlock_boot","pw_lockout_rt","pw_lockout_start_rt","pw_lockout_boot")+parentChildKeys)editor.remove(key)
         check(editor.remove("fresh_family_recovery_json").commit())
@@ -1656,10 +1656,11 @@ object GuardEngine {
     /** Parent: family keys this phone has replaced, as "<time replaced, ms>:<token>". The old room still holds the release or key change
      *  for a child phone that is offline, so it is deleted at the relay only when that command has ended ([retireReplacedRooms]). */
     private const val REPLACED_ROOMS = "replaced_family_rooms"
+    private const val REPLACED_MAX = 64
     private fun replacedRooms(ctx: Context) = prefs(ctx).getStringSet(REPLACED_ROOMS, emptySet()).orEmpty()
         .mapNotNull { e -> e.substringBefore(':').toLongOrNull()?.let { it to e.substringAfter(':') } }.sortedBy { it.first }
     private fun replacedRoomsWith(ctx: Context, tokens: List<String>, now: Long = System.currentTimeMillis()): Set<String> =
-        (replacedRooms(ctx).filter { it.second !in tokens } + tokens.map { now to it }).takeLast(RENDEZVOUS_MAX).map { "${it.first}:${it.second}" }.toSet()
+        (replacedRooms(ctx).filter { it.second !in tokens } + tokens.map { now to it }).takeLast(REPLACED_MAX).map { "${it.first}:${it.second}" }.toSet()
     /** App start and the daily job: best effort, never throws; a room the relay has not confirmed gone is tried again next time. Never
      *  the current room, one a held child phone may return to, or one a pending key change still uses. */
     fun retireReplacedRooms(ctx: Context, now: Long = System.currentTimeMillis()) {
@@ -2170,8 +2171,19 @@ object GuardEngine {
             put("ts_ms", System.currentTimeMillis())
             put("time", nowDateTimeStr())
         }.toString()
+        prefs(ctx).edit().putLong(TRUSTED_SENT_MS, System.currentTimeMillis()).apply()
         postEncryptedToChannel(ctx, topic, token, plain, null)
     }
+
+    /** Parent: the child's verified record names another trusted list than this phone's (an update was lost or came too late, for example
+     *  while the child phone was stopped): send the list again, an hour after the last time at the earliest. */
+    private fun repostTrustedIfDifferent(ctx: Context, record: JSONObject, now: Long = System.currentTimeMillis()) {
+        val self = getChildSelfHandle(ctx)
+        val onChild = (record.opt("trusted_csv") as? String ?: return).split(",").filter { it.isNotEmpty() && it != self }.toSet()
+        if (onChild == getTrustedHandles(ctx) || now - prefs(ctx).getLong(TRUSTED_SENT_MS, 0L) in 0 until 3_600_000L) return
+        syncTrustedFromParent(ctx)
+    }
+    private const val TRUSTED_SENT_MS = "trusted_sent_ms"
 
     /** Runs [block] while holding the session lock, so a state change cannot interleave with a capture or a relay line. */
     internal fun <T> withSessionLock(block: () -> T): T = synchronized(pollLock) { block() }
@@ -2459,6 +2471,7 @@ object GuardEngine {
                         if(!transferAllowed(app) || captureRelaySession(app)!=session)break@deliveryLoop
                         if(!FamilyEvidence(app).use{it.pendingEvent(next.second,frame.id)} || waitsForPrivateTime(app,next.second,frame))continue
                         val result=CloudRelay.publishBlocking(app,next.first,frame.id,frame.wire,frame.kind)
+                        if(result.waiting)continue // private time began meanwhile: no failure, the others go on
                         if(result.written)lastResetEvent?.takeIf{it==next.second to frame.id.substringBeforeLast(':')}?.let{lastResetWritten=it}
                         synchronized(pollLock) {
                         if(!transferAllowed(app) || captureRelaySession(app)!=session)return@thread
@@ -2740,6 +2753,7 @@ object GuardEngine {
                     if (reason in setOf("heartbeat_ok", "pairing_verified", "tamper_attempt", "test_alert") && verified != null) {
                         recordChildHeartbeatOnParent(ctx, inner.optString("text"), msgTs, report = inner.optString("sender") == HEARTBEAT_SENDER, receipt = DeliveryHealth.receipt(inner))
                     }
+                    if (verified != null) try { repostTrustedIfDifferent(ctx, inner) } catch (_: Exception) {}
                     // The child's own time, but never longer than a private time can be.
                     if (reason == "unlock_used" && verified != null && inner.has(PRIVATE_UNTIL)) prefs(ctx).edit()
                         .putLong(PRIVATE_UNTIL, minOf(inner.optLong(PRIVATE_UNTIL), msgTs + UNLOCK_CODE_MS, wallClock() + UNLOCK_CODE_MS)).apply()

@@ -44,6 +44,11 @@ class CompromiseRecoveryTest {
         assertFalse(LocalVault.preferences(ctx).contains("pending_rotation_json"))
         assertFalse(LocalVault.preferences(ctx).contains("parent_signing_private"))
     }
+    @Test fun roomsOfTheOldSigningKeyAreForgottenWithIt(){
+        GuardEngine.getOrCreateFamilyToken(ctx)
+        val prefs=LocalVault.preferences(ctx);prefs.edit().putStringSet("replaced_family_rooms",setOf("1:${java.util.UUID.randomUUID()}")).commit()
+        recover();assertFalse(prefs.contains("replaced_family_rooms"))
+    }
     @Test fun theRemovedPasswordIsNotAcceptedAsTheNewOne(){
         GuardEngine.getOrCreateFamilyToken(ctx);GuardEngine.setPin(ctx,"FirstPass928!x");recover()
         assertThrows(IllegalArgumentException::class.java){GuardEngine.setPin(ctx,"FirstPass928!x")}
