@@ -137,6 +137,12 @@ class PrivateTimeTest : UploadTestBase() {
         val first = wall; repeat(65) { GuardEngine.grantTemporaryUnlock(ctx, 3 * minute); advance(10 * minute); GuardEngine.isTemporarilyUnlocked(ctx) }
         assertEquals(65, PrivateTime.ranges(ctx).size); assertTrue(PrivateTime.covers(ctx, first + minute))
     }
+    /** Only the last one's end sends what waited; an earlier one leaves no timer behind. */
+    @Test fun aNewOneReplacesTheTimerOfTheEarlierOne() {
+        fun timer() = GuardEngine::class.java.getDeclaredField("privateTimeWake").apply { isAccessible = true }.get(GuardEngine) as java.util.concurrent.ScheduledFuture<*>
+        GuardEngine.setPrivateTime(ctx, 15 * minute); val first = timer(); GuardEngine.setPrivateTime(ctx, 3 * minute)
+        assertTrue(first.isCancelled); assertFalse(timer().isCancelled); assertTrue(timer().getDelay(TimeUnit.MILLISECONDS) in 170_000L..180_500L)
+    }
     @Test fun oneThatStartsWhileTheEndOfAnotherIsNoticedGoesOn() {
         GuardEngine.setPrivateTime(ctx, minute); advance(2 * minute); var once = true
         GuardEngine.monotonicClock = { if (once) { once = false; GuardEngine.grantTemporaryUnlock(ctx, 15 * minute) }; mono }
@@ -199,6 +205,36 @@ class PrivateTimeTest : UploadTestBase() {
         assertEquals(ImportResult.OK, done.result); assertEquals(2, count("risk_store"))
         file.put("messages", org.json.JSONArray().put(message("friend", "written in private", during)).put(message("me", "also in private", during + minute)))
         assertEquals("a chat of private time only is not even counted", 0, InstagramImport.run(ctx, ByteArrayInputStream(file.toString().toByteArray()), now = wall).conversations); assertEquals(2, count("risk_store"))
+    }
+    /** On the page a second private time can start while one runs: the page then shows the end of the second, and so do all readers.
+     *  Starts the 15 minutes with a code and, a minute apart, the 3 with the password, in both orders; [later] runs at minute 18 with what was written after them. */
+    private fun twoOnThePage(later: (String, List<Int>, (Int) -> Long) -> Unit) {
+        for (codeFirst in listOf(true, false)) {
+            resetChild(); more(); val order = "15 minutes first=$codeFirst"; val start = wall
+            prefs.edit().putLong("notif_read_from_ms", wall - 60 * minute).putLong("notif_connected_at_ms", wall - 11 * minute).putString("parent_password_verifier", FamilySecurity.passwordVerifier(QrPairing.PASSWORD)).commit()
+            onThePage(codeFirst); advance(minute); onThePage(!codeFirst)
+            assertEquals(order, if (codeFirst) 3 * 60 else 15 * 60, GuardEngine.getUnlockRemainingSeconds(ctx).toInt())
+            advance(17 * minute); assertFalse(GuardEngine.isTemporarilyUnlocked(ctx)); later(order, if (codeFirst) listOf(8, 18) else listOf(18)) { start + it * minute }
+        }
+    }
+    @Test fun aSecondOneDecidesWhenItEndsForNotifications() = twoOnThePage { order, after, at ->
+        post(1, *listOf(2, 8, 18).map { "minute $it" to at(it) }.toTypedArray()); assertEquals(order, after.map { "minute $it" }, messages())
+    }
+    @Test fun aSecondOneDecidesWhenItEndsForAnImport() = twoOnThePage { order, after, at ->
+        activate(ScoresMethod.UPLOAD)
+        val file = JSONObject().put("participants", org.json.JSONArray().put(JSONObject().put("name", "me")).put(JSONObject().put("name", "friend"))).put("title", "friend").put("thread_path", "inbox/friend_12345")
+            .put("messages", org.json.JSONArray().put(message("friend", "minute 18", at(18))).put(message("me", "minute 8", at(8))).put(message("friend", "minute 2", at(2))))
+        assertEquals(ImportResult.OK, InstagramImport.run(ctx, ByteArrayInputStream(file.toString().toByteArray()), now = wall).result); assertEquals(order, after.size, count("risk_store"))
+    }
+    private fun onThePage(byCode: Boolean) {
+        if (byCode) prefs.edit().putString("synced_15m_code", "234567").putLong("synced_15m_exp", wall + 15 * minute).putLong("synced_15m_rt", mono + 15 * minute).putLong("synced_15m_start_rt", mono).putString("synced_15m_boot", boot).commit()
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup(); val a = c.get(); val before = PrivateTime.count(ctx)
+        try {
+            MainActivity::class.java.getDeclaredMethod("navigateTo", String::class.java).apply { isAccessible = true }.invoke(a, "unlock"); shadowOf(Looper.getMainLooper()).idle()
+            val views = UiSupport.all(a.window.decorView); views.filterIsInstance<EditText>().first().setText(if (byCode) "234567" else QrPairing.PASSWORD)
+            views.filterIsInstance<Button>().first { it.text.toString() == "驗證並開始私人時間" }.performClick()
+            waitFor { PrivateTime.count(ctx) > before && !GuardEngine.passwordCheckRunning.get() }
+        } finally { c.pause().stop().destroy() }
     }
     private fun message(from: String, text: String, at: Long) = JSONObject().put("sender_name", from).put("timestamp_ms", at).put("content", text)
 

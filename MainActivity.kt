@@ -1138,8 +1138,11 @@ object GuardEngine {
         refreshMonitoringDisclosure(ctx)
         // At its end: the notice goes back and what waited is sent. Without this process, the next check does it.
         val app = ctx.applicationContext
-        outboxRetryTimer.schedule({ if (!isTemporarilyUnlocked(app)) retryPendingAlerts(app) }, durationMs + 500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        cancelPrivateTimeWake()
+        privateTimeWake = outboxRetryTimer.schedule({ if (!isTemporarilyUnlocked(app)) retryPendingAlerts(app) }, durationMs + 500L, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
+    @Volatile private var privateTimeWake: java.util.concurrent.ScheduledFuture<*>? = null
+    internal fun cancelPrivateTimeWake() { privateTimeWake?.cancel(false) }
     /** Child: the time of day at which the running private time ends, "" without one. */
     fun privateTimeUntil(ctx: Context): String = unlockRemainingMs(ctx).let { if (it > 0L) clockTime(wallClock() + it) else "" }
     fun clockTime(ms: Long): String = SimpleDateFormat("HH:mm", Locale.US).format(Date(ms))
