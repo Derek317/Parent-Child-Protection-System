@@ -124,8 +124,8 @@ class ChatReaderRegressionTest {
     }
     @Test fun theSameKeywordMessageAlertsAgainOnALaterDay(){
         LocalVault.preferences(ctx).edit().remove("capture_local_ack_id").commit()
-        val clock=GuardEngine.monotonicClock;var now=clock()
-        GuardEngine.monotonicClock={now}
+        val clock=GuardEngine.monotonicClock;var now=clock();val wall=GuardEngine.wallClock;val offset=wall()-now
+        GuardEngine.monotonicClock={now};GuardEngine.wallClock={now+offset}
         val recent=GuardEngine::class.java.getDeclaredField("recentAlerts").apply{isAccessible=true}.get(GuardEngine) as MutableMap<*,*>
         val c=Robolectric.buildService(IgAccessibilityService::class.java).create()
         try{listOf(0L,7*60*60_000L).forEach{later->
@@ -133,7 +133,7 @@ class ChatReaderRegressionTest {
             synchronized(GuardEngine){recent.clear()}
             RootShadow.root=strangerScreen("hi","send nudes")
             c.get().onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED).apply{packageName="com.instagram.android"})
-        }}finally{c.destroy();GuardEngine.monotonicClock=clock}
+        }}finally{c.destroy();GuardEngine.monotonicClock=clock;GuardEngine.wallClock=wall}
         assertEquals(2,rows().count{it.optString("reason")=="sexual_or_grooming_content"})
     }
     @Test fun alertOnlyModeAlertsOnKeywordsWithoutBackOrFlagging(){

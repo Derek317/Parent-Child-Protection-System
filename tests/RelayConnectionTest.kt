@@ -148,7 +148,7 @@ class RelayConnectionTest {
 
     @Config(sdk = [34]) // on 28 SQLite waits longer than this lock
     @Test fun aStoreThatIsLockedForSecondsDoesNotDropTheConnection() {
-        child(); shadowOf(ctx.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true) // a message leaves only while the notice can show
+        child(); shadowOf(ctx).grantPermissions("android.permission.POST_NOTIFICATIONS") // a message leaves only while the notice can show
         val room = startRelay(); val wire = queued("alert")
         CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }; Thread.sleep(500)
         GuardEngine.cancelOutboxRetryWake(); synchronized(relay) { room.published.clear() }

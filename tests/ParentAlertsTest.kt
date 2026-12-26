@@ -106,17 +106,17 @@ class ParentAlertsTest {
     @Test fun everyTextThisVersionSendsIsKnown() {
         val root = java.io.File(java.io.File(System.getProperty("igguard.protocol.vector")!!).parentFile, "../..").canonicalFile
         val source = java.io.File(root, "MainActivity.kt").readText()
-        /** Every text in [code], each branch of it; what stands in ${"$"}{...} becomes 5. */
+        /** Every text in [code], each branch of it, also the branches inside ${"$"}{...}; any other value there becomes 5. */
         fun literals(code: String): List<String> {
             val found = mutableListOf<String>(); var i = 0
             while (i < code.length) {
                 if (code[i++] != '"') continue
-                val s = StringBuilder()
+                var s = listOf("")
                 while (i < code.length && code[i] != '"') {
-                    if (code.startsWith("${"$"}{", i)) { var depth = 0; i++; do { if (code[i] == '{') depth++ else if (code[i] == '}') depth--; i++ } while (depth > 0); s.append('5') }
-                    else if (code[i] == '\\') { s.append(if (code[i + 1] == 'n') '\n' else code[i + 1]); i += 2 } else s.append(code[i++])
+                    if (code.startsWith("${"$"}{", i)) { var depth = 0; val from = ++i; do { if (code[i] == '{') depth++ else if (code[i] == '}') depth--; i++ } while (depth > 0); val inner = literals(code.substring(from, i)).ifEmpty { listOf("5") }; s = s.flatMap { start -> inner.map { start + it } } }
+                    else if (code[i] == '\\') { val c = if (code[i + 1] == 'n') '\n' else code[i + 1]; s = s.map { it + c }; i += 2 } else { val c = code[i++]; s = s.map { it + c } }
                 }
-                i++; found += s.toString()
+                i++; found += s
             }
             return found
         }
