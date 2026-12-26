@@ -15,6 +15,7 @@ object AlertText {
 
     private val known = listOf(
         fixed("子女已在此手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。") { L("子女已在子女手機停止擷取與傳送。之後不會再有新的提醒送到家長手機。", "Your child stopped capture and sending on the child phone. No new alerts will reach the parent phone after this.") },
+        fixed("子女已在此手機停止分析與傳送。之後不會再有新的分數或提醒送到家長手機。") { L("子女已在子女手機停止分析與傳送。之後不會再有新的分數或提醒送到家長手機。", "Your child stopped analysis and sending on the child phone. No new scores or alerts will reach the parent phone after this.") },
         fixed("子女手機連續 5 次輸入錯誤解鎖碼/密碼，已鎖定密碼輸入 10 分鐘！") { L("子女手機連續 5 次輸入錯誤的解鎖碼或密碼，已鎖定密碼輸入 10 分鐘。", "A wrong unlock code or password was entered 5 times in a row on the child phone. Password entry is locked for 10 minutes.") },
         Known("子女手機的系統時間被往回調整約 (\\d+) 分鐘。這可能令此手機拒收家長的已簽署指令，請當面查看。") { (minutes) -> L("子女手機的系統時間被往回調整約 $minutes 分鐘。這可能令子女手機拒收家長的已簽署指令，請當面查看。", "The clock of the child phone was set back by about $minutes minutes. That phone may then refuse signed instructions from the parent phone. Please check it in person.") },
         fixed("有程式在子女手機開啟了家庭配對邀請。更換家庭需要家長主密碼；每小時最多通知一次。") { L("有程式在子女手機開啟了家庭配對邀請。更換家庭需要家長主密碼；每小時最多通知一次。", "An app on the child phone opened a family pairing invitation. Changing the family needs the parent master password. You are told at most once an hour.") },
