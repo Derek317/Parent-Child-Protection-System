@@ -84,10 +84,15 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         LocalVault.requireArchiveKeys(app)
         if(db.rawQuery("SELECT 1 FROM archive_maintenance WHERE pending=1",null).use{it.moveToFirst()}) {
             // The committed marker retries cleanup if migration or compaction is interrupted.
-            checkpoint(db)
-            db.execSQL("VACUUM")
-            checkpoint(db)
-            db.delete("archive_maintenance","pending=1",null)
+            try {
+                checkpoint(db)
+                db.execSQL("VACUUM")
+                checkpoint(db)
+                db.delete("archive_maintenance","pending=1",null)
+            } catch(e:android.database.SQLException) {
+                // Another connection is reading, or the storage is full: the records stay usable and the next open tries again.
+                android.util.Log.w("IGGuard","Archive cleanup waits for the next open: ${e.javaClass.simpleName}")
+            }
         }
     }
     private fun checkpoint(db:SQLiteDatabase) {

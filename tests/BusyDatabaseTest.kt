@@ -69,15 +69,48 @@ class BusyDatabaseTest : UploadTestBase() {
         }
         settle(); assertTrue(rows("stranger_message").isEmpty()); assertTrue(text("late note").isEmpty())
     }
-    @Test fun aPrivateTimeThatBeganMeanwhileEndsTheWaitOfMessagesOnly() {
+    @Test fun aPrivateTimeThatBeganMeanwhileHoldsWhatWaitedAndTakesNothingOfItsOwn() {
         busy {
             GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "waiting words", bypassDedupe = true)
             GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "waiting report", bypassDedupe = true) }
             GuardEngine.captureMessages(ctx, listOf(note("waiting note"))); screen("waiting screen")
             GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Clock Guard", "invented", bypassDedupe = true, eventId = "late-2")
-            GuardEngine.grantTemporaryUnlock(ctx, 900_000L); GuardEngine.grantTemporaryUnlock(ctx, 0L)
+            GuardEngine.grantTemporaryUnlock(ctx, 900_000L)
+            GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "private words", bypassDedupe = true); GuardEngine.captureMessages(ctx, listOf(note("private note"))); screen("waiting screen", "private screen")
+            GuardEngine.reportOnce(ctx, "sig2", Long.MAX_VALUE) { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "private report", bypassDedupe = true) }
         }
-        settle(); assertEquals(emptyList<String>(), outbox().map { it.optString("text") }.filter { it.startsWith("waiting") }); assertEquals(1, rows("tamper_attempt").count { it.getString("event_id") == "late-2" })
+        settle(); val expected = listOf("waiting note", "waiting report", "waiting screen", "waiting words"); fun texts() = outbox().map { it.optString("text") }.filter { it.startsWith("waiting") || it.startsWith("private") }.sorted()
+        assertEquals(expected, texts()); assertEquals(1, rows("tamper_attempt").count { it.getString("event_id") == "late-2" })
+        fun leaves() = FamilyEvidence(ctx).use { db -> db.due(scope, Long.MAX_VALUE / 2, "child", 100, GuardEngine.outboxHold(ctx)) }.size
+        // What a contact wrote stays in the queue until the private time is over.
+        val during = leaves(); GuardEngine.grantTemporaryUnlock(ctx, 0L); assertEquals(expected.size, leaves() - during)
+        screen("waiting screen", "private screen"); assertEquals("not collected afterwards either", expected, texts())
+    }
+    @Test fun nothingWaitingGoesToAnotherFamily() {
+        busy { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "old family", bypassDedupe = true); GuardEngine.captureMessages(ctx, listOf(note("old note")))
+            (GuardEngine::class.java.getDeclaredField("relayGeneration").apply { isAccessible = true }).let { it.setInt(GuardEngine, it.getInt(GuardEngine) + 1) } }
+        settle(); assertTrue(text("old family").isEmpty()); assertTrue(text("old note").isEmpty())
+    }
+    @Test fun collectionDoesNotStartAgainBeforeTheStoredMessagesAreCleared() {
+        val now = System.currentTimeMillis(); fun stored() = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT COUNT(*) FROM risk_store", null).use { it.moveToFirst(); it.getInt(0) } }
+        FamilyEvidence(ctx).use { it.storeRiskMessage(scope, "m1", "k", "invented_friend", "incoming", "x", now, 1, 1, now) }; assertEquals(1, stored())
+        GuardEngine.LOCKED_RETRY_MS = longArrayOf(60_000L)
+        busy {
+            GuardEngine.withdrawCollection(ctx, true); assertTrue(RiskLocal.wipePending(ctx))
+            try { GuardEngine.resumeCollection(ctx); fail("resumed too early") } catch (_: android.database.sqlite.SQLiteDatabaseLockedException) {}
+            assertFalse(GuardEngine.collectionAllowed(ctx))
+        }
+        GuardEngine.resumeCollection(ctx); assertTrue(GuardEngine.collectionAllowed(ctx)); assertFalse(RiskLocal.wipePending(ctx)); assertEquals(0, stored())
+        (GuardEngine::class.java.getDeclaredField("lateWrites").apply { isAccessible = true }.get(GuardEngine) as MutableMap<*, *>).let { synchronized(it) { it.clear() } }
+    }
+    @Test fun theStoreOpensAlthoughItsCleaningCannotRunYet() {
+        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("INSERT INTO archive_maintenance VALUES(1)") }
+        fun marks(db: FamilyEvidence) = db.writableDatabase.rawQuery("SELECT COUNT(*) FROM archive_maintenance", null).use { it.moveToFirst(); it.getInt(0) }
+        SQLiteDatabase.openDatabase(ctx.getDatabasePath("family_evidence.db").path, null, SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING).use { reader ->
+            reader.beginTransactionNonExclusive()
+            try { FamilyEvidence(ctx).use { assertEquals("kept for the next open", 1, marks(it)) } } finally { reader.endTransaction() }
+        }
+        FamilyEvidence(ctx).use { assertEquals(0, marks(it)) }
     }
     @Test fun aStopHoldsWhileTheDatabaseIsBusyAndTheClearingFollows() {
         GuardEngine.captureMessages(ctx, listOf(note("queued before"))); assertEquals(1, text("queued before").size)
