@@ -9,7 +9,7 @@ Signed pairings only, private time, the privacy policy in the app. Full notes: [
 - Privacy: the policy can be read in the app; the 15-minute unlock is private time in which no message is read, stored, analysed or sent.
 - Pairing: neither phone can choose the check digits; the child phone's secure hardware can prove its key; only a verifier of the master password is kept.
 - Analysis: every new message is analysed in blocks of 30; up to 600 messages per chat are kept for at most 14 days.
-- Delivery: unsent records are kept for 7 days; every message with a listed keyword raises one alert.
+- Delivery: unsent records are kept for 7 days; every captured message with a listed keyword raises at least one alert.
 - Screens: one language at a time; the Google Play edition describes only what it does.
 - Relay: limits for every connection and room; deleting a room needs its own signed proof.
 - Build: signed APK, unsigned Google Play bundle and SHA-256 sums, or no release at all.
