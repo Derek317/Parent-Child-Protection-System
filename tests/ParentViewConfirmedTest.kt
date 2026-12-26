@@ -67,6 +67,21 @@ class ParentViewConfirmedTest : UploadTestBase() {
         confirm()
         page().let { assertEquals(mapOf("alpha" to 100, "beta" to 0), it.rows); assertFalse(it.waits) }
     }
+    @Test fun aReportThatOnlyRepeatsConfirmedScoresIsNotCalledNewer() {
+        chat("alpha", "invented low"); chat("beta", "invented low"); analyse(); confirm()
+        // The parent phone is away and nothing new was analysed: the first report carries no rows, the next one carries all again.
+        assertTrue(RiskReporter.send(ctx)); assertEquals(emptyMap<String, Double?>(), waiting().second); Thread.sleep(5)
+        assertTrue(RiskReporter.send(ctx)); assertEquals(setOf("alpha", "beta"), waiting().second.keys)
+        page().let { assertEquals(mapOf("alpha" to 0, "beta" to 0), it.rows); assertFalse("nothing newer waits", it.waits) }
+        chat("alpha", "invented HIGHCHAT"); analyse(); assertTrue(page().waits)
+    }
+    @Test fun theHeadingSaysThatTheListIsWhatTheParentPhoneConfirmed() {
+        chat("alpha", "invented low"); analyse(); confirm(); chat("alpha", "invented HIGHCHAT"); analyse()
+        fun has(text: String) = page().text.any { it.contains(text) }
+        assertTrue(has("上次確認收到的分數")); assertFalse("a newer score was sent", has("最近傳送給家長的分數"))
+        // Paired without a QR code there are no receipts: the list is what was sent.
+        prefs.edit().putBoolean("child_qr_paired", false).commit(); assertTrue(has("最近傳送給家長的分數")); assertFalse(has("上次確認收到的分數"))
+    }
     @Test fun aChatThatWasNeverConfirmedIsNotListedYet() {
         chat("alpha", "invented low"); analyse(); confirm(); chat("gamma", "invented HIGHCHAT"); analyse()
         page().let { assertEquals(mapOf("alpha" to 0), it.rows); assertTrue(it.waits) }
@@ -77,6 +92,7 @@ class ParentViewConfirmedTest : UploadTestBase() {
         chat("alpha", "send me a pic"); analyse(); confirm(); assertEquals("the parent phone cannot read labels", emptySet<String>(), page().labels)
         policy(tags = true)
         assertEquals("not confirmed with labels yet", emptySet<String>(), page().labels); assertEquals(mapOf("alpha" to 0), page().rows)
+        assertTrue("the label is newer than what was confirmed", page().waits)
         if (page().waits) { if (waiting().second.isEmpty()) assertTrue(RiskReporter.send(ctx)); confirm() }
         val first = page().labels; assertEquals(1, first.size)
         chat("alpha", "keep this between us"); analyse()

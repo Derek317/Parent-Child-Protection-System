@@ -1006,10 +1006,12 @@ internal object RiskReporter {
 
     /** The rows as last marked sent (QR-paired: confirmed by the parent's phone), also while newer results for them wait. */
     fun reported(ctx: Context, now: Long = System.currentTimeMillis()): List<RiskScoreRow> =
-        FamilyEvidence(ctx).use { db -> merge(db.riskReportRows(GuardEngine.getChannelTopic(ctx), now).mapNotNull { it.sent }).map { RiskScoreRow(it.row.label, it.row.score, it.row.reason, it.row.scoredAt, sentTags(ctx, it.row), sentScreenOnly(ctx, it.row)) } }
-    /** QR-paired child: some results are not confirmed by the parent's phone yet. */
+        asParentReads(ctx, rows(ctx, now).mapNotNull { it.sent })
+    /** QR-paired child: a report is due that says more than the parent's phone last confirmed. Rows that only go out again do not count. */
     fun unconfirmed(ctx: Context, now: Long = System.currentTimeMillis()): Boolean =
-        GuardEngine.childQrPaired(ctx) && FamilyEvidence(ctx).use { db -> db.riskReportRows(GuardEngine.getChannelTopic(ctx), now).any { it.changed } }
+        GuardEngine.childQrPaired(ctx) && rows(ctx, now).let { rows -> rows.any { it.changed } && asParentReads(ctx, rows) != asParentReads(ctx, rows.mapNotNull { it.sent }) }
+    private fun rows(ctx: Context, now: Long) = FamilyEvidence(ctx).use { it.riskReportRows(GuardEngine.getChannelTopic(ctx), now) }
+    private fun asParentReads(ctx: Context, rows: List<RiskReportRow>) = merge(rows).map { RiskScoreRow(it.row.label, it.row.score, it.row.reason, it.row.scoredAt, sentTags(ctx, it.row), sentScreenOnly(ctx, it.row)) }
     private fun sentTags(ctx: Context, row: RiskReportRow): Set<String> = if (RiskLocal.parentAcceptsTags(ctx)) row.tags else emptySet()
     private fun sentScreenOnly(ctx: Context, row: RiskReportRow) = row.screenOnly && RiskLocal.parentAcceptsScreenOnly(ctx)
 

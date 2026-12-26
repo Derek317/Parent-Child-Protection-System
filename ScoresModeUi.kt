@@ -379,6 +379,8 @@ internal object ScoresChildCopy {
     val PARENT_VIEW_EMPTY get() = L("這個列表現在是空的：還沒有分數確認送達家長，或這部手機上的列表已被刪除。較早前已傳送的分數會留在家長手機，直至過期或由家長刪除。\nThis list is empty: no score is confirmed as received by your parent's phone yet, or the list on this phone was deleted. Scores that were sent earlier stay on your parent's phone until they expire or your parent deletes them.", "This list is empty: no score is confirmed as received by your parent's phone yet, or the list on this phone was deleted. Scores that were sent earlier stay on your parent's phone until they expire or your parent deletes them.")
     val PARENT_VIEW_WAITING get() = L("家長手機尚未確認收到部分較新的結果。在確認之前，這一頁顯示該手機上次確認收到的內容。\nYour parent's phone has not confirmed some newer results yet. Until it does, this page shows what that phone last confirmed.", "Your parent's phone has not confirmed some newer results yet. Until it does, this page shows what that phone last confirmed.")
     val PARENT_VIEW_LIST get() = L("最近傳送給家長的分數\nScores last sent to your parent", "Scores last sent to your parent")
+    /** Paired by QR code: the list holds what the parent's phone confirmed, which can be older than what was sent. */
+    val PARENT_VIEW_CONFIRMED get() = L("家長手機上次確認收到的分數\nScores your parent's phone last confirmed", "Scores your parent's phone last confirmed")
     val TITLE get() = L("AI 風險分析 / AI risk analysis", "AI risk analysis")
     val CONSENT_TITLE get() = both("先了解，再決定\nAI risk analysis: read first, then decide", "AI risk analysis: read first, then decide")
     val CONSENT_POINTS get() = listOf(
