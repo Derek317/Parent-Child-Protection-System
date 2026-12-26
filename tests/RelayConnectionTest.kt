@@ -148,7 +148,7 @@ class RelayConnectionTest {
 
     @Config(sdk = [34]) // on 28 SQLite waits longer than this lock
     @Test fun aStoreThatIsLockedForSecondsDoesNotDropTheConnection() {
-        child(); shadowOf(ctx.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true) // a message leaves only while the notice can show
+        child(); shadowOf(ctx).grantPermissions("android.permission.POST_NOTIFICATIONS") // a message leaves only while the notice can show
         val room = startRelay(); val wire = queued("alert")
         CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }; Thread.sleep(500)
         GuardEngine.cancelOutboxRetryWake(); synchronized(relay) { room.published.clear() }
@@ -158,6 +158,17 @@ class RelayConnectionTest {
         assertTrue(held.await(5, TimeUnit.SECONDS))
         val result = CloudRelay.publishBlocking(ctx, token, "alert:0", wire, "urgent"); release.join()
         assertTrue(result.message, result.accepted); assertEquals("one connection", 1, relay.server.requestCount)
+    }
+
+    @Config(sdk = [34]) // without the permission the monitoring notice cannot show, so messages are held
+    @Test fun aHeldRecordIsReportedAsKeptAndOnlyAMissingOneAsGone() {
+        child(); val room = startRelay(); val wire = queued("alert")
+        CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }
+        val held = CloudRelay.publishBlocking(ctx, token, "alert:0", wire, "urgent")
+        assertFalse(held.accepted); assertTrue(held.message, held.waiting && held.message.contains("記錄保留"))
+        val gone = CloudRelay.publishBlocking(ctx, token, "gone:0", wire, "urgent")
+        assertFalse(gone.accepted || gone.waiting); assertTrue(gone.message, gone.message.contains("已到期或已移除"))
+        assertTrue(synchronized(relay) { room.published.none { it.second == "alert:0" } }); FamilyEvidence(ctx).use { assertTrue(it.hasQueuedEvent(scope, "alert")) }
     }
 
     /** Whether private time is running could not be read when a record's turn came. */

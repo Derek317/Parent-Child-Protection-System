@@ -27,7 +27,7 @@ enum class RelayConsumption { CONSUMED, REJECTED, RETRY, CLOCK_BEHIND, HELD }
 /** One authenticated session; SQLite on the phones owns unconfirmed evidence. */
 object CloudRelay {
     /** [written]: the publish frame was handed to the WebSocket (send returned true) before this failure, so the relay may hold it.
-     *  [waiting]: nothing went wrong, the record waits for the end of private time. */
+     *  [waiting]: nothing went wrong, the record waits for the end of private time or of a hold. */
     data class PublishResult(val accepted:Boolean,val message:String,val contextFull:Boolean=false,val expired:Boolean=false,val written:Boolean=false,val waiting:Boolean=false)
     private val ROOM_RETIRED get() = L("中繼房間已刪除或已停用 · 請兩部手機重新配對", "Relay room was deleted or disabled · Pair the two phones again")
     private const val DAY_MS=24*60*60_000L
@@ -349,18 +349,18 @@ object CloudRelay {
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
                 // Private time may have begun since this record was handed over. Both answers need the store: without them nothing leaves.
-                var waits=false
+                var waits=false;var held=false
                 val eligible=route!=null || try{
                     val scope=GuardEngine.getChannelTopicForToken(token)
                     waits=GuardEngine.waitsForPrivateTime(ctx,scope,PendingEvidence(id,item.json.getString("wire"),false,item.json.getString("kind")))
-                    !waits && FamilyEvidence(ctx).use{it.pendingEvent(scope,id,GuardEngine.outboxHold(ctx))}}
+                    !waits && FamilyEvidence(ctx).use{db->db.pendingEvent(scope,id,GuardEngine.outboxHold(ctx)).also{if(!it)held=db.pendingEvent(scope,id)}}}
                     // Another part of the app holds the store for some seconds: ask again each second instead of dropping the connection. Opening may fail without any wait.
                     catch(error:Exception){if(error is android.database.sqlite.SQLiteDatabaseLockedException && lockedTries++<10){flush?.cancel(false);flush=executor.schedule({sendNext()},1,TimeUnit.SECONDS);return}
                         fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
                 lockedTries=0
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)
-                    item.callback(PublishResult(false,if(waits)L("私人時間 · 記錄保留，結束後傳送", "Private time · The record is kept and sent afterwards") else L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent."),waiting=waits))
+                    item.callback(PublishResult(false,if(waits)L("私人時間 · 記錄保留，結束後傳送", "Private time · The record is kept and sent afterwards") else if(held)L("傳送已暫停 · 記錄保留，尚未傳送", "Sending is paused · The record is kept and not sent yet") else L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent."),waiting=waits || held))
                     if(temporary && pending.isEmpty()){stop();return}
                     continue
                 }
