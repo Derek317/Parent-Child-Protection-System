@@ -5346,15 +5346,7 @@ class MainActivity : Activity() {
                 rootContainer.addView(stateNote(Note.LOADING, L("配對尚未完成 · 等待子女手機首次已核實回報。\nPairing not complete yet · waiting for the child phone's first verified report.", "Pairing not complete yet · waiting for the child phone's first verified report."), t, cardTag = "child_pairing_pending"))
                 rootContainer.addView(textAction(L("立即重試傳送 · Retry now", "Retry now")) { CloudRelay.retryNow(this); GuardEngine.retryPendingAlerts(this, force = true) })
                 // The 10-minute rollback at once (unpin, drop M3, retire the new room), then a new QR.
-                rootContainer.addView(actionButton(L("取消並重新配對 · Cancel and pair again", "Cancel and pair again"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) {
-                    requireFreshParentAuth {
-                        moveArchive({ ok -> if (ok && activityVisible) {
-                            // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
-                            parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
-                        } }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext, force = true) }
-                        renderUi()
-                    }
-                }.apply { tag = "cancel_pairing" })
+                rootContainer.addView(actionButton(L("取消並重新配對 · Cancel and pair again", "Cancel and pair again"), t.btnSecondaryBg, t.btnSecondaryText, critical = true) { cancelAndPairAgain() }.apply { tag = "cancel_pairing" })
             }
             GuardEngine.ChildTrust.PAIRING_FAILED -> {
                 val (cancelled, held) = GuardEngine.childPairingCancelled(this) to GuardEngine.replacedChildNotReleased(this)
@@ -5375,8 +5367,24 @@ class MainActivity : Activity() {
     }
 
     private var parentPairing: ParentPairingLink? = null
+    private fun cancelAndPairAgain() = requireFreshParentAuth {
+        moveArchive({ ok -> if (ok && activityVisible) {
+            // The relay session changed by this authenticated action itself, as in showCompromiseRecovery.
+            parentAccess.authenticated(GuardEngine.captureRelaySession(this)); renderUi(); showParentPairingSheet()
+        } }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext, force = true) }
+        renderUi()
+    }
     /** P1: a fresh device authentication first, then the QR sheet. */
     private fun startParentPairing() {
+        // Its phone may still confirm: undone first, so that it does not stay in a family that no parent phone reads.
+        if (GuardEngine.childPairingPending(this)) {
+            alert(critical = true).setTitle(L("取消等待中的配對？ · Cancel the waiting pairing?", "Cancel the waiting pairing?"))
+                .setMessage(L("已接受的子女手機仍未傳來首次已核實回報。每個家庭只配對一部子女手機；繼續會取消該次配對，即使那部手機已按確認，也要用新的 QR 碼重新配對。\n" +
+                    "The child phone you accepted has not sent its first verified report yet. A family pairs one child phone; if you continue, that pairing is cancelled, and that phone must pair again with a new QR code even if it already confirmed.", "The child phone you accepted has not sent its first verified report yet. A family pairs one child phone; if you continue, that pairing is cancelled, and that phone must pair again with a new QR code even if it already confirmed."))
+                .setNegativeButton(L("保留配對 / Keep the pairing", "Keep the pairing"), null)
+                .setPositiveButton(L("取消並重新配對 / Cancel and pair again", "Cancel and pair again")) { _, _ -> cancelAndPairAgain() }.show()
+            return
+        }
         if (!GuardEngine.pairingReplacesChild(this)) { requireFreshParentAuth { showParentPairingSheet() }; return }
         alert(critical = true).setTitle(L("取代目前的子女手機？ · Replace the current child phone?", "Replace the current child phone?"))
             .setMessage(L("每個家庭只配對一部子女手機。完成新的配對後，目前的子女手機會被解除並停止傳送記錄；它會在下次連線時收到解除指令。\n" +
