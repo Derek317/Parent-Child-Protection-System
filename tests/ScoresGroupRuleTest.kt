@@ -56,7 +56,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
         capture(note("Bea", "group words", "Mallory", "group", 9000)); assertTrue(setAside(start))
         // Each screen read keeps the chat set aside for another 14 days.
         keep(screen("Bea", "on the screen"), start + 13 * day); assertTrue(setAside(start + 26 * day))
-        val later = start + 45 * day; SecurityMaintenance.pruneAll(ctx, later); assertFalse(setAside(later))
+        val later = start + 45 * day; ArchiveMaintenance.pruneAll(ctx, later); assertFalse(setAside(later))
         keep(note("Bea", "private words", "Bea", "direct", 0), later); assertEquals("a notification tells whose words they are", 1, count("risk_store"))
         assertFalse("the private chat itself is not set aside", setAside(later))
         keep(screen("Bea", "group words on the screen"), later); assertEquals(1, count("risk_store")); assertTrue(setAside(later))
@@ -70,10 +70,10 @@ class ScoresGroupRuleTest : UploadTestBase() {
     @Test fun aGroupsTitleIsRememberedPastTheCleanUpAndANewPairing() {
         QrPairing.pairChild(ctx); val old = scope; val far = System.currentTimeMillis() + 400L * 24 * hour
         FamilyEvidence(ctx).use { it.noteGroupTitle("form 3 trip"); it.markCaptured(old, "an ordinary message") }
-        SecurityMaintenance.pruneAll(ctx, far); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "an ordinary message")); it.markCaptured(old, "another message") }
+        ArchiveMaintenance.pruneAll(ctx, far); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "an ordinary message")); it.markCaptured(old, "another message") }
         QrPairing.pairChild(ctx, password = QrPairing.PASSWORD); assertNotEquals(old, scope)
         FamilyEvidence(ctx).use { assertTrue("at once", it.isGroupTitle("form 3 trip")) }
-        SecurityMaintenance.pruneAll(ctx); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "another message")) }
+        ArchiveMaintenance.pruneAll(ctx); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "another message")) }
     }
     @Test fun onlyTheNewestGroupTitlesAreRemembered() = FamilyEvidence(ctx).use { db ->
         val now = System.currentTimeMillis(); db.noteGroupTitle("first"); val sql = db.writableDatabase
