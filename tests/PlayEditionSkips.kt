@@ -45,7 +45,8 @@ internal object PlayEditionSkips {
             OutboxTextFilterTest: acceptingScoresModeDiscardsQueuedTextOnAQrPairedChild changingCaptureOptionsKeepsTamperAndScoreRecordsButDropsText
             RecoveryFlowTest: structuredIncomingSenderCannotBeReplacedByBodyPrefix
             ScoresAlertNameTest: anAlertAboutAGroupNamesTheWriterAndNeverTheGroupsTitle anAlertOnTheChildsOwnWordsSaysThatTheChildWroteThem
-                withoutACurrentAgreementAnAlertCarriesNothingNew
+                withoutACurrentAgreementAnAlertCarriesNothingNew aGroupNoticeWithoutAMessageListNeverSendsItsTitleNorDoesALaterScreenRead
+                aTitleThatWasAGroupsBeforeScoresOnlyModeOrAKeyUpdateIsStillNotSent withoutACurrentAgreementTheWriterInAGroupIsNotNamed
             ScoresGroupRuleTest: aGroupWithTheTitleOfAPrivateChatDoesNotEndThatChatsAnalysis aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle
             ScoresModeChildTest: aLongThreadIsScoredInBlocksOf30WithTheExactPrompt theMessageLimitPerThreadAndFourteenDaysAreEnforced
                 aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes

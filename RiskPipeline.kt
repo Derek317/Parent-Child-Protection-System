@@ -408,7 +408,15 @@ internal object RiskLocal {
 
     // ---------------- capture hooks (called from GuardEngine.captureMessages) ----------------
     /** The thread identity: the conversation label alone (no account, no kind), so every route to one conversation shares it. */
-    fun threadLabel(r: JSONObject): String = r.optString("conversation_label").let { nameKey(it).ifEmpty { it.trim() } }   // a name of only "@" is still a name
+    fun threadLabel(r: JSONObject): String = threadLabel(r.optString("conversation_label"))
+    private fun threadLabel(label: String): String = nameKey(label).ifEmpty { label.trim() }   // a name of only "@" is still a name
+    /** The titles a conversation goes by. A notification without a message list may show "title: writer" as one text, for both the chat and the author. */
+    fun groupTitles(conversation: String, author: String): List<String> = threadLabel(conversation).let { label ->
+        listOf(label, if (label == nameKey(author)) label.lastIndexOfAny(charArrayOf(':', '\uFF1A')).let { if (it > 0) label.take(it).trim() else label } else label).filter { it.isNotEmpty() }.distinct()
+    }
+    private fun groupTitles(r: JSONObject) = groupTitles(r.optString("conversation_label"), r.optString("author"))
+    /** Said to be a group once, by a notification, or set aside as one in the last 14 days. */
+    private fun knownGroup(db: FamilyEvidence, scope: String, r: JSONObject, now: Long) = groupTitles(r).any { db.isGroupTitle(scope, it) || db.riskExcluded(scope, it, now) }
     private fun nameKey(name: String) = name.trim().removePrefix("@").lowercase(Locale.ROOT)
 
     private val background = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "Risk report").apply { isDaemon = true } }
@@ -454,13 +462,13 @@ internal object RiskLocal {
             val kind = r.optString("conversation_kind", "unknown")
             val direction = r.optString("direction")
             if (kind == "group") {
-                // An untitled group is titled by its sender's name; that name must not set a one-to-one chat aside.
-                if (label != nameKey(r.optString("author")) && db.excludeRiskThread(scope, label, now)) afterExclusion(ctx, db)
+                // An untitled group is titled by its sender's name: what a notification calls `direct` under that name is still kept.
+                if (groupTitles(r).count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db)
                 return true
             }
             // Only group and unknown records keep a marker alive; a direct record never does, so a wrong marker can lapse.
             if (kind == "direct") db.noteRiskDirect(scope, label, now)
-            else if (db.riskExcluded(scope, label, now)) { db.noteRiskUnknown(scope, label, now); return true }
+            else if (knownGroup(db, scope, r, now)) { db.noteRiskUnknown(scope, label, now); return true }
             if (kind == "unknown" && direction == "incoming") {
                 val author = nameKey(r.optString("author"))
                 // The child's own handle is not "another person".
@@ -483,12 +491,14 @@ internal object RiskLocal {
      * Whom a content-free alert names: the person who wrote, when known, else the chat. Never the title of a known group: members
      * choose it, it can name other people, and the parent would read it as one account.
      */
-    private fun alertName(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject): String {
-        val author = r.optString("author").trim()
-        if (r.optString("direction") == "incoming" && nameKey(author).isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, nameKey(author))) return author
+    private fun alertName(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject, agreed: Boolean): String {
         val kind = r.optString("conversation_kind", "unknown")
-        if (kind == "group" || kind != "direct" && db.riskExcluded(scope, threadLabel(r), System.currentTimeMillis())) return GROUP_NAME
-        return r.optString("conversation_label").ifBlank { "unknown" }
+        val group = kind == "group" || kind != "direct" && knownGroup(db, scope, r, System.currentTimeMillis())
+        val author = r.optString("author").trim()
+        // The writer's name is part of the current agreement. An author that holds the title came from the notification's own title.
+        if (agreed && r.optString("direction") == "incoming" && nameKey(author).isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, nameKey(author)) &&
+            !(group && groupTitles(r).any { it in nameKey(author) })) return author
+        return if (group) GROUP_NAME else r.optString("conversation_label").ifBlank { "unknown" }
     }
 
     /**
@@ -498,8 +508,8 @@ internal object RiskLocal {
     fun sendContentFreeAlerts(ctx: Context, records: List<JSONObject>, session: Triple<String, String, Int>?) {
         if (records.isEmpty()) return
         val scope = GuardEngine.getChannelTopic(ctx)
-        val names = FamilyEvidence(ctx).use { db -> records.map { alertName(ctx, db, scope, it) } }
         val agreed = consentState(ctx) == "accepted"
+        val names = FamilyEvidence(ctx).use { db -> records.map { alertName(ctx, db, scope, it, agreed) } }
         for ((r, name) in records.zip(names)) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), name, "",
             extra = r.optString("direction").takeIf { agreed && it in setOf("incoming", "outgoing") }?.let { JSONObject().put("direction", it) },
             bypassDedupe = true, fromNotification = r.optString("capture_source") == "notification", expectedSession = session)

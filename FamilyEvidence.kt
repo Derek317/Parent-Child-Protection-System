@@ -635,6 +635,10 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     /** Child: true while [threadKey] is marked as looking like a group chat (excluded, within the 14-day window). */
     fun riskExcluded(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_unknown WHERE scope=? AND thread_index=? AND seen_at>=?",
         arrayOf(scope,index(scope,"conversation",threadKey),(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst()}
+    /** Child: remembers that [title] named a group chat, so it is never sent as an account name. A blind index only, also kept when the scoring store is wiped or the family key changes. */
+    fun noteGroupTitle(scope:String,title:String) { markCaptured(scope,groupTitleId(title)) }
+    fun isGroupTitle(scope:String,title:String):Boolean = captured(scope,groupTitleId(title))
+    private fun groupTitleId(title:String)="group:"+index("group","title",title)   // not bound to the scope, so a key change can copy it
     /** Child: records an incoming author of an unknown-kind thread (blind index only) and returns how many distinct ones it has shown. */
     fun noteRiskAuthor(scope:String,threadKey:String,author:String,now:Long):Int {
         val db=writableDatabase;val thread=index(scope,"conversation",threadKey)

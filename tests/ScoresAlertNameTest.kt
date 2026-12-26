@@ -1,5 +1,6 @@
 package app.family.igguard
 
+import android.app.Notification
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -28,6 +29,38 @@ class ScoresAlertNameTest : UploadTestBase() {
         assertTrue(outbox().none { it.toString().let { t -> t.contains("Form 3") || t.contains("private title") || t.contains("PRIVATE") } })
         // One-to-one: the account, as before.
         capture(note("badguy", "send nudes PRIVATE again", "badguy", "direct")); assertEquals("badguy", alerts().last().getString("sender"))
+    }
+    /** A notification as the listener gets it: flagged as a group, with or without a separate conversation title, and without a message list. */
+    private fun post(title: String, header: String?, body: String, group: Boolean = true) {
+        val n = Notification.Builder(ctx, "test").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle(title).setContentText(body).build()
+        n.extras.putBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, group); if (header != null) n.extras.putString(Notification.EXTRA_CONVERSATION_TITLE, header)
+        val service = Robolectric.buildService(IgNotificationListener::class.java).create()
+        try { service.get().onNotificationPosted(android.service.notification.StatusBarNotification(GuardEngine.INSTAGRAM_PKG, GuardEngine.INSTAGRAM_PKG, body.hashCode(), null, 0, 0, 0, n, android.os.UserHandle.getUserHandleForUid(0), System.currentTimeMillis())) } finally { service.destroy() }
+    }
+    private fun screenRead(title: String, body: String) = capture(CapturedText(title, body, "incoming", "", "", "visible_dm", 0L, "", false, "unknown", true))
+    @Test fun aGroupNoticeWithoutAMessageListNeverSendsItsTitleNorDoesALaterScreenRead() {
+        for ((i, form) in listOf("Form 3 trip" to null, "Form 3 trip: Alice" to null, "Form 3 trip: Alice" to "Form 3 trip").withIndex()) {
+            if (i > 0) resetChild()
+            activate(ScoresMethod.CAPTURE)
+            post(form.first, form.second, "send nudes PRIVATE"); assertEquals("$form", listOf(RiskLocal.GROUP_NAME), alerts().map { it.getString("sender") })
+            assertTrue("$form: set aside", RiskLocal.status(ctx).unknownThreads > 0)
+            // Months later the set-aside mark has lapsed; the title is still known to be a group's.
+            FamilyEvidence(ctx).use { it.writableDatabase.execSQL("DELETE FROM risk_unknown") }
+            screenRead("Form 3 trip", "so naked PRIVATE"); assertEquals("$form", RiskLocal.GROUP_NAME, alerts().last().getString("sender")); assertEquals(0, count("risk_store"))
+            assertTrue("$form", outbox().none { it.toString().contains("Form 3") })
+        }
+    }
+    @Test fun aTitleThatWasAGroupsBeforeScoresOnlyModeOrAKeyUpdateIsStillNotSent() {
+        post("Form 3 trip", null, "hello PRIVATE")
+        activate(ScoresMethod.CAPTURE); screenRead("Form 3 trip", "send nudes PRIVATE"); assertEquals(RiskLocal.GROUP_NAME, alerts().single().getString("sender"))
+        GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true)
+        screenRead("Form 3 trip", "so naked PRIVATE"); assertEquals(RiskLocal.GROUP_NAME, alerts().last().getString("sender"))
+    }
+    @Test fun withoutACurrentAgreementTheWriterInAGroupIsNotNamed() {
+        activate(ScoresMethod.CAPTURE); assertTrue(RiskLocal.withdraw(ctx))
+        capture(note("Form 3 trip", "send nudes PRIVATE", "Mallory", "group")); assertEquals(RiskLocal.GROUP_NAME, alerts().single().getString("sender"))
+        screenRead("Form 3 trip", "so naked PRIVATE"); assertEquals(RiskLocal.GROUP_NAME, alerts().last().getString("sender"))
+        capture(note("badguy", "send nudes PRIVATE too", "badguy", "direct")); assertEquals("badguy", alerts().last().getString("sender"))
     }
     @Test fun anAlertOnTheChildsOwnWordsSaysThatTheChildWroteThem() {
         activate(ScoresMethod.CAPTURE)
