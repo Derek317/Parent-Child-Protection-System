@@ -43,6 +43,7 @@ class RelayConnectionTest {
     @After fun stop() {
         GuardEngine.cancelOutboxRetryWake(); CloudRelay.disconnect(); CloudRelay.EARLY_COMMAND_RETRY_MS = 5_000L; FamilyRelay.clockOffsetMs = 0L
         CloudRelay.endpoint = BuildConfig.RELAY_BASE_URL; try { relay.server.shutdown() } catch (_: Exception) {}
+        waitUntil(60_000L, "the delivery worker ended") { !delivering() }   // it must not reach into the next test
     }
     private fun child() {
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString()); GuardEngine.setRole(ctx, "child")
@@ -146,15 +147,19 @@ class RelayConnectionTest {
         online(); Thread.sleep(600); assertEquals(1, room.published.size)
     }
 
+    private fun delivering() = (GuardEngine::class.java.getDeclaredField("deliveryInFlight").apply { isAccessible = true }.get(GuardEngine) as java.util.concurrent.atomic.AtomicBoolean).get()
+    /** The live connection found the store locked at least once. */
+    private fun metLock(): Boolean { val live = CloudRelay::class.java.getDeclaredField("active").apply { isAccessible = true }.get(CloudRelay) ?: return false
+        return live.javaClass.getDeclaredField("lockedTries").apply { isAccessible = true }.getInt(live) > 0 }
     @Config(sdk = [34]) // on 28 SQLite waits longer than this lock
     @Test fun aStoreThatIsLockedForSecondsDoesNotDropTheConnection() {
         child(); shadowOf(ctx).grantPermissions("android.permission.POST_NOTIFICATIONS") // a message leaves only while the notice can show
         val room = startRelay(); val wire = queued("alert")
-        CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }; Thread.sleep(500)
+        CloudRelay.connect(ctx); waitUntil(60_000L, "the first delivery is over") { synchronized(relay) { room.published.isNotEmpty() } && !delivering() }
         GuardEngine.cancelOutboxRetryWake(); synchronized(relay) { room.published.clear() }
         val held = CountDownLatch(1); val path = ctx.getDatabasePath("family_evidence.db").path
-        // Longer than SQLite's own wait of about 7 s. One thread takes and releases the lock: a transaction belongs to its thread.
-        val release = Thread { SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { it.beginTransaction(); held.countDown(); Thread.sleep(9_000); it.endTransaction() } }.apply { start() }
+        // Until the connection has met the lock, whatever SQLite's own wait is. One thread takes and releases it: a transaction belongs to its thread.
+        val release = Thread { SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READWRITE).use { it.beginTransaction(); held.countDown(); try { waitUntil(60_000L, "the lock was met") { metLock() } } finally { it.endTransaction() } } }.apply { start() }
         assertTrue(held.await(5, TimeUnit.SECONDS))
         val result = CloudRelay.publishBlocking(ctx, token, "alert:0", wire, "urgent"); release.join()
         assertTrue(result.message, result.accepted); assertEquals("one connection", 1, relay.server.requestCount)
