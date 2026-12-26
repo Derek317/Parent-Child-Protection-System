@@ -2960,6 +2960,8 @@ object GuardEngine {
             "import_request" -> if(role=="child")RiskLocal.receiveImportRequest(ctx)
             "scores_mode_report" -> if(role=="parent") {
                 val received=System.currentTimeMillis();val topic=getChannelTopicForToken(token)
+                // The pinned child signed this before a key update of this phone, so its signed text still names the earlier key. Only a key that this phone has replaced counts.
+                if(verified!=null && replacedRooms(ctx).any{getChannelTopicForToken(it.second)==inner.optString("scope")})inner.put("scope",topic)
                 val report=ScoresReportCodec.parse(inner,topic,received)
                 if(report!=null) {
                     val reached=FamilyEvidence(ctx).use{it.storeScoresReport(topic,report,received)}
