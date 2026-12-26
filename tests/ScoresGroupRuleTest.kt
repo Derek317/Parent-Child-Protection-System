@@ -49,6 +49,15 @@ class ScoresGroupRuleTest : UploadTestBase() {
         // On the screen nothing tells the two apart, so what is read there stays out.
         capture(screen("Bea", "seen on the screen")); assertEquals(2, count("risk_store")); assertEquals(0, run().scored)
     }
+    @Test fun aGroupNamedLikeAPersonDoesNotKeepThePrivateChatOutForGood() {
+        activate(ScoresMethod.CAPTURE)
+        capture(note("Bea", "group words", "Bea", "group", 9000)); capture(screen("Bea", "seen too early")); assertEquals(0, count("risk_store"))
+        // Later the set-aside mark has lapsed; only notifications of the private chat tell whose name it is.
+        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("DELETE FROM risk_unknown") }
+        capture(screen("Bea", "still not told apart")); assertEquals(0, count("risk_store"))
+        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("DELETE FROM risk_unknown") }
+        capture(note("Bea", "private words", "Bea", "direct", 8000)); capture(screen("Bea", "seen on the screen")); assertEquals(2, count("risk_store"))
+    }
     @Test fun aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle() {
         activate(ScoresMethod.CAPTURE)
         capture(screen("Club", "read before the group was known")); assertEquals(1, count("risk_store"))
@@ -68,7 +77,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
         assertFalse(outbox().any { it.toString().contains("PRIVATE") })
         // The teen is told as well, and a repeat adds no row.
         val (_, body) = ScoresChildCopy.exportResult(r)
-        assertTrue(body, body.contains("2 more chats were not analysed") && body.contains("needs review"))
+        assertTrue(body, body.contains("另有 2 個對話沒有分析") && body.contains("需要檢視"))
         val before = rows().size; import(zip(normal, second, twin, twinCase)); assertEquals(before, rows().size)
     }
     @Test fun aNameOfOnlyASignIsStillAPersonAndStaysInTheReport() {
@@ -93,7 +102,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
         activate(ScoresMethod.UPLOAD)
         val r = import(zip(normal, second, "quiet_8" to chat(listOf("Bea Friend", "Silent Third", teen), Triple("Bea Friend", "PRIVATE plan", 5), Triple(teen, "ok", 6))))
         assertEquals(1, r.groups); assertEquals(2, r.conversations); assertEquals(1, RiskLocal.status(ctx).unknownThreads)
-        assertTrue(ScoresChildCopy.exportResult(r).second.contains("1 group chats skipped"))
+        assertTrue(ScoresChildCopy.exportResult(r).second.contains("略過群組聊天 1 個"))
         run(); assertEquals(1, lastReport().getJSONObject("state").getInt("unknown_threads")); assertFalse(outbox().any { it.toString().contains("PRIVATE") })
         // The parent page says what the count means.
         val text = ScoresUi.unknownText(1)

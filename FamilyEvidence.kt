@@ -603,7 +603,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         index(scope,"risk_body",text),seal(scope,"risk_store",id,"label",label),seal(scope,"risk_store",id,"body",text))
     fun storeRiskMessage(scope:String,id:String,threadKey:String,label:String,direction:String,text:String,stamp:Long,sortStamp:Long,sortOrder:Long,now:Long,source:String=""):Boolean =
         storeRiskMessage(scope,id,direction,sealRiskMessage(scope,id,threadKey,label,text),stamp,sortStamp,sortOrder,now,source)
-    fun storeRiskMessage(scope:String,id:String,direction:String,sealed:SealedRiskMessage,stamp:Long,sortStamp:Long,sortOrder:Long,now:Long,source:String=""):Boolean {
+    fun storeRiskMessage(scope:String,id:String,direction:String,sealed:SealedRiskMessage,stamp:Long,sortStamp:Long,sortOrder:Long,now:Long,source:String="",tidy:Boolean=true):Boolean {
         require(direction in setOf("incoming","outgoing"))
         val db=writableDatabase;val thread=sealed.thread
         val bodyHash=sealed.bodyHash
@@ -623,18 +623,25 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             put("stamp",stamp);put("sort_stamp",sortStamp);put("sort_order",sortOrder);put("body_hash",bodyHash);put("source",source);put("matched",matched);put("analysed",analysed)
         }
         val inserted=db.insertWithOnConflict("risk_store",null,row,SQLiteDatabase.CONFLICT_IGNORE)!=-1L
-        if(inserted) {
-            expireRiskMessages(db,scope,now)
-            val beyond="scope=? AND thread_index=? AND seq NOT IN (SELECT seq FROM risk_store WHERE scope=? AND thread_index=? ORDER BY sort_stamp DESC,sort_order DESC,id DESC LIMIT ${RiskLimits.MESSAGES})"
-            val args=arrayOf(scope,thread,scope,thread)
-            if(db.rawQuery("SELECT 1 FROM risk_store WHERE $beyond AND analysed=0 LIMIT 1",args).use{it.moveToFirst()})noteRiskPartial(scope,thread,now)
-            db.delete("risk_store",beyond,args)
-        }
+        if(inserted && tidy)tidyRiskThread(scope,thread,now)
         return inserted
+    }
+    /** Child (caller's transaction): the 14 days and [RiskLimits.MESSAGES] per [thread]. An import stores a whole chat with `tidy=false` and calls this once after it. */
+    fun tidyRiskThread(scope:String,thread:String,now:Long) {
+        val db=writableDatabase
+        expireRiskMessages(db,scope,now)
+        val beyond="scope=? AND thread_index=? AND seq NOT IN (SELECT seq FROM risk_store WHERE scope=? AND thread_index=? ORDER BY sort_stamp DESC,sort_order DESC,id DESC LIMIT ${RiskLimits.MESSAGES})"
+        val args=arrayOf(scope,thread,scope,thread)
+        if(db.rawQuery("SELECT 1 FROM risk_store WHERE $beyond AND analysed=0 LIMIT 1",args).use{it.moveToFirst()})noteRiskPartial(scope,thread,now)
+        db.delete("risk_store",beyond,args)
     }
     /** Child: true while [threadKey] is marked as looking like a group chat (excluded, within the 14-day window). */
     fun riskExcluded(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_unknown WHERE scope=? AND thread_index=? AND seen_at>=?",
         arrayOf(scope,index(scope,"conversation",threadKey),(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst()}
+    /** Child: remembers that [title] named a group chat, so it is never sent as an account name. A blind index only, also kept when the scoring store is wiped or the family key changes. */
+    fun noteGroupTitle(scope:String,title:String) { markCaptured(scope,groupTitleId(title)) }
+    fun isGroupTitle(scope:String,title:String):Boolean = captured(scope,groupTitleId(title))
+    private fun groupTitleId(title:String)="group:"+index("group","title",title)   // not bound to the scope, so a key change can copy it
     /** Child: records an incoming author of an unknown-kind thread (blind index only) and returns how many distinct ones it has shown. */
     fun noteRiskAuthor(scope:String,threadKey:String,author:String,now:Long):Int {
         val db=writableDatabase;val thread=index(scope,"conversation",threadKey)
@@ -645,7 +652,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun noteRiskDirect(scope:String,threadKey:String,now:Long) {
         writableDatabase.insertWithOnConflict("risk_authors",null,ContentValues().apply{put("scope",scope);put("thread_index",index(scope,"direct_thread",threadKey));put("author_index","direct");put("seen_at",now)},SQLiteDatabase.CONFLICT_REPLACE)
     }
-    private fun riskDirect(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",
+    fun riskDirect(scope:String,threadKey:String,now:Long):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_authors WHERE scope=? AND thread_index=? AND seen_at>=?",
         arrayOf(scope,index(scope,"direct_thread",threadKey),(now-RiskLimits.DAYS*DAY).toString())).use{it.moveToFirst()}
     /**
      * Child: sets a thread aside as a group chat (a group record, or a second incoming author): marks it first, then deletes

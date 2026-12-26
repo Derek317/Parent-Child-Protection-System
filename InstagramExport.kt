@@ -30,8 +30,8 @@ import java.util.zip.ZipInputStream
 internal enum class ImportResult { OK, NOTHING_FOUND, NOT_ALLOWED, TOO_LARGE, TOO_MANY_ENTRIES, UNSAFE_ENTRY, MALFORMED, HTML_FORMAT, TEEN_UNKNOWN, TOO_OLD, TIMED_OUT, CANCELLED, IO_ERROR }
 
 /** What an import did. [messages] counts rows newly stored (a repeat import stores none); [groups] counts conversations skipped as groups,
- *  [unclear] those skipped because the file does not tell the two people apart. */
-internal data class ImportSummary(val result: ImportResult, val conversations: Int = 0, val groups: Int = 0, val messages: Int = 0, val unclear: Int = 0)
+ *  [unclear] those skipped because the file does not tell the two people apart; [whole]: a .zip, not one message file. */
+internal data class ImportSummary(val result: ImportResult, val conversations: Int = 0, val groups: Int = 0, val messages: Int = 0, val unclear: Int = 0, val whole: Boolean = true)
 
 /** Every cap is checked while reading, so a lying zip header cannot get past it. */
 internal data class ExportLimits(
@@ -55,6 +55,8 @@ internal class UnclearConversation(val label: String, val key: String, val newes
 /** [groupKeys] name each skipped group conversation (stable across imports, so a repeat does not count it twice). */
 internal class ParsedExport(val result: ImportResult, val conversations: List<ExportConversation> = emptyList(), val groupKeys: List<String> = emptyList(), val unclear: List<UnclearConversation> = emptyList()) {
     val groups: Int get() = groupKeys.size
+    /** The file was a .zip, as Instagram sends it, and not one message file taken out of it. */
+    var whole = false
 }
 
 internal object InstagramExport {
@@ -76,14 +78,15 @@ internal object InstagramExport {
         val start = ByteArray(64)
         val got = readFully(head, start)
         if (got > 0) head.unread(start, 0, got)
-        if (got >= 2 && start[0] == 'P'.code.toByte() && start[1] == 'K'.code.toByte()) readZip(head, limits, since, private, files)
+        val zip = got >= 2 && start[0] == 'P'.code.toByte() && start[1] == 'K'.code.toByte()
+        if (zip) readZip(head, limits, since, private, files)
         else {
             // Told from its first characters, so a large HTML file is refused for what it is, and at once.
             if (isHtml(String(start, 0, got, Charsets.UTF_8))) throw Failure(ImportResult.HTML_FORMAT)
             val bytes = readBounded(head, limits.maxEntryBytes)
             files.getOrPut("") { mutableListOf() }.add(parseFile(bytes, 0, limits, since, private))
         }
-        if (files.isEmpty()) ParsedExport(ImportResult.NOTHING_FOUND) else assemble(files, childName, limits)
+        if (files.isEmpty()) ParsedExport(ImportResult.NOTHING_FOUND) else assemble(files, childName, limits).also { it.whole = zip }
     } catch (f: Failure) {
         ParsedExport(f.result)
     } catch (_: ZipException) {
@@ -364,6 +367,8 @@ internal object InstagramImport {
             } catch (_: Throwable) { ImportSummary(ImportResult.IO_ERROR) }   // an Error too: `running` must never stay true (bug-review B-6)
             finish(job, summary)   // says nothing when the import was cancelled meanwhile
         })
+        // A file provider that never answers never reaches the check in [Guarded].
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ stop(job, ImportResult.TIMED_OUT) }, MAX_MS)
         listener?.invoke()
         return true
     }
@@ -405,8 +410,9 @@ internal object InstagramImport {
                         val (c, recent, ids) = conversation
                         for ((i, m) in recent.withIndex()) {
                             val stamp = minOf(m.ts, now)
-                            if (db.storeRiskMessage(scope, ids[i], if (m.outgoing) "outgoing" else "incoming", sealed[i], stamp, stamp, i.toLong(), now)) stored++
+                            if (db.storeRiskMessage(scope, ids[i], if (m.outgoing) "outgoing" else "incoming", sealed[i], stamp, stamp, i.toLong(), now, tidy = false)) stored++
                         }
+                        db.tidyRiskThread(scope, sealed.first().thread, now)
                         if (recent.size < c.messages.size) db.noteRiskCut(scope, c.key, now)
                     }
                     for (c in parsed.conversations) if (c.cut) db.noteRiskCut(scope, c.key, now)
@@ -417,14 +423,14 @@ internal object InstagramImport {
                 } finally { sql.endTransaction() }
             }
             // Under the same lock as the store, so a withdrawal or switch-off cannot leave the time behind its wipe.
-            if (conversations + unclear.size > 0) RiskLocal.recordImport(app, now)
+            if (conversations + unclear.size > 0) RiskLocal.recordImport(app, now, parsed.whole)
             true } }
             if (!stillAllowed) return ImportSummary(ImportResult.NOT_ALLOWED)
             try { RiskScoringSchedule.sync(app) } catch (_: RuntimeException) {}
             // Chats, but none with recent messages: the file is too old, not empty.
             if (conversations + unclear.size == 0 && (parsed.conversations.any { it.old } || parsed.unclear.isNotEmpty())) return ImportSummary(ImportResult.TOO_OLD, 0, parsed.groups, stored)
             if (conversations + unclear.size > 0) try { RiskScoringSchedule.afterImport(app) } catch (_: RuntimeException) {}
-            ImportSummary(ImportResult.OK, conversations, parsed.groups, stored, unclear.size)
+            ImportSummary(ImportResult.OK, conversations, parsed.groups, stored, unclear.size, parsed.whole)
         } catch (_: Exception) {
             ImportSummary(ImportResult.IO_ERROR)
         }

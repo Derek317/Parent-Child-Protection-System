@@ -14,6 +14,9 @@ import java.net.*
 import java.security.MessageDigest
 import java.util.UUID
 
+/** One chat's [json] inside a .zip, as Instagram sends an export. */
+internal fun zipped(json: ByteArray): ByteArray = java.io.ByteArrayOutputStream().also { out -> java.util.zip.ZipOutputStream(out).use { z -> z.putNextEntry(java.util.zip.ZipEntry("messages/inbox/bea_1/message_1.json")); z.write(json); z.closeEntry() } }.toByteArray()
+
 /** Child phone set-up shared by the tests of the held-capture and upload-method fixes. Invented data only. */
 abstract class UploadTestBase {
     protected val ctx: Application get() = RuntimeEnvironment.getApplication()

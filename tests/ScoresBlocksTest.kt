@@ -72,6 +72,60 @@ class ScoresBlocksTest : UploadTestBase() {
         run(); assertEquals("the next run goes on where this one stopped", 0, due())
         assertEquals("nothing is left out any more", 0, partly())
     }
+    @Test fun aRunThatReachedItsLimitIsFollowedByAnotherWhileCharging() {
+        activate(ScoresMethod.UPLOAD); val scheduler = ctx.getSystemService(android.app.job.JobScheduler::class.java)
+        fun followUp() = scheduler.allPendingJobs.singleOrNull { it.id == RiskScoringSchedule.AFTER_IMPORT_ID }
+        /** Runs one job to its end; true when it asks to come back. */
+        fun job(id: Int): Boolean {
+            val c = org.robolectric.Robolectric.buildService(RiskScoringJob::class.java).create()
+            try {
+                val params = org.robolectric.shadow.api.Shadow.newInstanceOf(android.app.job.JobParameters::class.java); org.robolectric.util.ReflectionHelpers.setField(params, "jobId", id)
+                assertTrue(c.get().onStartJob(params))
+                val state = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowJobService>(c.get()); val until = System.nanoTime() + 60_000_000_000L
+                while (!state.isJobFinished && System.nanoTime() < until) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(20) }
+                assertTrue(state.isJobFinished); return state.isRescheduleNeeded
+            } finally { c.destroy() }
+        }
+        RiskScoringJob.scorerFactory = { FakeScorer(logits = { FakeScorer.LOW }) }
+        for (n in 1..3) capture((1..RiskLimits.MESSAGES).map { "chat $n words $it." }, "chat $n")
+        job(RiskScoringSchedule.PRIMARY_ID); assertEquals(3, due())
+        val next = followUp(); assertNotNull(next); assertTrue(next!!.isRequireCharging); assertFalse(next.isRequireDeviceIdle)
+        scheduler.cancel(RiskScoringSchedule.AFTER_IMPORT_ID); assertFalse("nothing is left", job(RiskScoringSchedule.PRIMARY_ID)); assertEquals(0, due()); assertNull(followUp())
+        // The one-shot itself asks to come back.
+        for (n in 4..6) capture((1..RiskLimits.MESSAGES).map { "chat $n words $it." }, "chat $n")
+        assertTrue(job(RiskScoringSchedule.AFTER_IMPORT_ID)); assertFalse(job(RiskScoringSchedule.AFTER_IMPORT_ID)); assertEquals(0, due())
+    }
+    /** The store of an earlier version: the tables without the columns and the table that analysis in blocks added. */
+    @Test fun aStoreFromAnEarlierVersionIsUpgradedAndAnalysedToTheEnd() {
+        for (version in listOf(13, 12, 10, 9, 8)) {
+            resetChild(); activate(ScoresMethod.UPLOAD)
+            capture((1..35).map { "old words $it" })
+            FamilyEvidence(ctx).use { db ->
+                val sql = db.writableDatabase
+                fun rebuild(table: String, gone: Set<String>) {
+                    val create = sql.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", arrayOf(table)).use { it.moveToFirst(); it.getString(0) }
+                    var old = create; for (column in gone) old = Regex(",\\s*$column [A-Z]+( NOT NULL DEFAULT ('[^']*'|\\d+))?").replace(old, "")
+                    val keep = sql.rawQuery("PRAGMA table_info($table)", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } } - gone
+                    val indexes = sql.rawQuery("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL", arrayOf(table)).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+                    sql.execSQL("CREATE TABLE keep_rows AS SELECT ${keep.joinToString(",")} FROM $table"); sql.execSQL("DROP TABLE $table"); sql.execSQL(old)
+                    sql.execSQL("INSERT INTO $table(${keep.joinToString(",")}) SELECT ${keep.joinToString(",")} FROM keep_rows"); sql.execSQL("DROP TABLE keep_rows"); indexes.forEach(sql::execSQL)
+                    assertEquals(keep, sql.rawQuery("PRAGMA table_info($table)", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(1)) } })
+                }
+                rebuild("risk_store", setOf("analysed") + if (version == 8) setOf("body_hash", "source", "matched") else emptySet())
+                rebuild("risk_state", setOf("partly_read")); sql.execSQL("DROP TABLE risk_partial")
+                rebuild("outbox_lifetimes", setOf("queued"))
+                if (version < 13) { rebuild("risk_results", setOf("tags")); rebuild("risk_scores", setOf("tags")) }
+                if (version < 12) sql.execSQL("DROP TABLE sent_log")
+                if (version < 11) rebuild("seen", setOf("stored_at"))
+                if (version < 10) sql.execSQL("DROP INDEX risk_store_stamp")
+                sql.version = version
+            }
+            assertEquals("version $version", if (version == 8) 0 else 35, count("risk_store"))
+            if (version == 8) capture((1..35).map { "new words $it" })   // that store's threads were keyed otherwise, so nothing is carried over
+            assertEquals("version $version", 1, due()); val scorer = FakeScorer(); run(scorer)
+            assertEquals("version $version: two blocks cover them all", 2, scorer.prompts.size); assertEquals(0, due()); assertEquals(0, partly()); assertEquals(1, rows().size)
+        }
+    }
     @Test fun messagesTooLongForOneBlockGetBlocksOfTheirOwn() {
         activate(ScoresMethod.UPLOAD)
         capture((1..12).map { "number $it. " + "填".repeat(300) })
@@ -115,7 +169,7 @@ class ScoresBlocksTest : UploadTestBase() {
         try {
             UiSupport.nav(c.get(), "overview"); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val line = UiSupport.all(c.get().window.decorView).filterIsInstance<android.widget.TextView>().single { it.tag == "scores_partly_read" }.text.toString()
-            assertTrue(line, line.contains("3") && line.contains("messages not analysed"))
+            assertTrue(line, line.contains("部分訊息未分析的聊天：3 個"))
         } finally { c.pause().stop().destroy() }
         assertNull(ScoresUi.partlyReadText(0)); assertNull(ScoresChildCopy.partlyRead(0))
         assertTrue(ScoresUi.partlyReadText(2)!!.let { it.contains("2") && it.contains("部分訊息") })

@@ -1926,6 +1926,7 @@ object GuardEngine {
                             val c=rows[index]
                             if(c.text.isBlank())continue
                             val contact=if(c.conversationKind=="group")c.author else c.conversation
+                            if(c.conversationKind=="group")RiskLocal.groupTitles(c.conversation,c.author).forEach{db.noteGroupTitle(scope,it)}
                             val r=ConversationCapture.record(c,now,contact.isNotBlank() && isTrustedSender(ctx,contact,c.text),contact.isNotBlank() && isFlaggedOffender(ctx,contact))
                                 .put("policy_id",pendingCapturePolicy(ctx)).put("child_self_handle",getChildSelfHandle(ctx)).put("capture_order",orderBase+ordinal+1)
                                 .put("possible_duplicate",c.possibleDuplicate || (windowKey!=null && previous.isNotEmpty() && indices.size==rows.size))
@@ -2703,8 +2704,9 @@ object GuardEngine {
                 val newToken = inner.optString("new_token")
                 val newPin = inner.optString("new_pin")
                 if (newToken.isNotEmpty()) {
+                    val imported = RiskLocal.hasImported(ctx)   // read before the change deletes the store
                     setFamilyToken(ctx, newToken, preserveFamilyHistory = true)
-                    RiskLocal.noteKeyChange(ctx)
+                    RiskLocal.noteKeyChange(ctx, imported)
                     storeChildVerifier(ctx, newPin)
                     // The waiting records moved to the new room (FamilyEvidence.rotate): send them now, not at the next trigger.
                     // Only starts the delivery thread; its relay I/O runs outside pollLock (held here, re-entrant).

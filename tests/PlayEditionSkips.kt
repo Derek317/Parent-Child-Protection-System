@@ -48,8 +48,9 @@ internal object PlayEditionSkips {
                 nothingIsTakenFromNotificationsOrTheScreenAndCheckInsContinue textThatMayBeFromItIsLeftOut theScreenAfterwardsIsOnlyAStartingPoint
             RecoveryFlowTest: structuredIncomingSenderCannotBeReplacedByBodyPrefix
             ScoresAlertNameTest: anAlertAboutAGroupNamesTheWriterAndNeverTheGroupsTitle anAlertOnTheChildsOwnWordsSaysThatTheChildWroteThem
-                withoutACurrentAgreementAnAlertCarriesNothingNew
-            ScoresGroupRuleTest: aGroupWithTheTitleOfAPrivateChatDoesNotEndThatChatsAnalysis aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle
+                withoutACurrentAgreementAnAlertCarriesNothingNew aGroupNoticeWithoutAMessageListNeverSendsItsTitleNorDoesALaterScreenRead
+                aTitleThatWasAGroupsBeforeScoresOnlyModeOrAKeyUpdateIsStillNotSent withoutACurrentAgreementTheWriterInAGroupIsNotNamed
+            ScoresGroupRuleTest: aGroupNamedLikeAPersonDoesNotKeepThePrivateChatOutForGood aGroupWithTheTitleOfAPrivateChatDoesNotEndThatChatsAnalysis aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle
             ScoresModeChildTest: aLongThreadIsScoredInBlocksOf30WithTheExactPrompt theMessageLimitPerThreadAndFourteenDaysAreEnforced
                 aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes
                 aGroupKnownByNotificationIsAlsoSetAsideWhenItsTitleIsReadFromTheScreen
