@@ -20,6 +20,9 @@ class BusyDatabaseTest : UploadTestBase() {
     @After fun less() { settle(); GuardEngine.LOCKED_RETRY_MS = waits; GuardEngine.captureServicesAvailable = BuildConfig.CAPTURE_SERVICES }
     /** [work] runs while another connection holds the database, which is given back afterwards. */
     private fun <T> busy(work: () -> T): T {
+        // A delivery that reads the locked database keeps the session lock while Android tries for two minutes: it ends first.
+        val delivering = GuardEngine::class.java.getDeclaredField("deliveryInFlight").apply { isAccessible = true }.get(GuardEngine) as java.util.concurrent.atomic.AtomicBoolean
+        val until = System.currentTimeMillis() + 60_000; while (delivering.get()) { assertTrue("still delivering", System.currentTimeMillis() < until); Thread.sleep(25) }
         val held = CountDownLatch(1); val free = CountDownLatch(1); FamilyEvidence(ctx).use { it.writableDatabase }
         val t = Thread {
             SQLiteDatabase.openDatabase(ctx.getDatabasePath("family_evidence.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db -> db.beginTransaction(); held.countDown(); free.await(); db.endTransaction() }
