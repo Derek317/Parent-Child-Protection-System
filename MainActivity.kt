@@ -1338,14 +1338,18 @@ object GuardEngine {
         FamilySecurity.deleteParentIdentity(ctx)
         identityCache = null
         if (deleteRecords) FamilyEvidence(ctx).use { it.deleteEverything() }
+        val family = prefs(ctx).getString("family_uuid_token", null)?.let { getChannelTopicForToken(it) + ":" }
         val editor = prefs(ctx).edit().putString("role", "unconfigured")
         for (key in listOf("parent_master_password", "parent_share_verifier", RETIRED_PASSWORD_VERIFIER, NEW_PASSWORD_NEEDED, "parent_signing_public", "parent_signing_private", FAMILY_QR_ONLY, REPLACED_ROOMS,
             "trusted_csv", "flagged_offenders_csv", "child_self_handle", "child_self_handle_ts_ms", "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
-            "parent_hb_missing_alerted", "pending_rotation_json", "capture_policy_id", "capture_child_ack_id") + parentChildKeys) editor.remove(key)
+            "parent_hb_missing_alerted", "pending_rotation_json", "capture_policy_id", "capture_child_ack_id", "synced_15m_code", "synced_15m_exp", "control_state_json", "seen_msg_ids") +
+            parentChildKeys + RiskLocal.PARENT_KEYS) editor.remove(key)
         // Their names contain the family's room.
         for (key in prefs(ctx).all.keys) if (key.startsWith("relay_cooldown_parent_")) editor.remove(key)
         if (deleteRecords) for (key in listOf("family_uuid_token", "weekly_stats_json", "parent_alerts_json", "checkpoint_logs")) editor.remove(key)
         check(editor.commit())
+        // 2: "this phone cannot reach the relay".
+        ctx.getSystemService(NotificationManager::class.java)?.let { m -> m.activeNotifications.filter { family != null && it.tag?.startsWith(family) == true || it.tag == null && it.id == 2 }.forEach { m.cancel(it.tag, it.id) } }
         true
     } catch (_: Exception) { false }
     fun setRole(ctx: Context, role: String) {
@@ -1738,7 +1742,7 @@ object GuardEngine {
 
     /** What this parent knows about its pinned child: kept with a held family so that it can become the paired one again. */
     private val heldChildKeys = listOf(PINNED_CHILD_KEY, PROOF_CHALLENGE, CHILD_PROOF, SCORES_PAIRED_AT_MS, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
-        "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json") + DeliveryHealth.PARENT_KEYS
+        "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json", PRIVATE_UNTIL) + DeliveryHealth.PARENT_KEYS
 
     /** Parent, after a verified record of the paired child: every held child phone gets its signed reset in its own room, signed only
      *  now so its lifetime starts now. An interruption leaves the family held and the next verified record starts over. */
@@ -4752,6 +4756,8 @@ class MainActivity : Activity() {
             tag = "change_parent_password"
             addView(label(L("新密碼會隨加密的金鑰更新傳到子女手機。請在子女手機開啟並連線時更改；在子女手機以新金鑰回報之前，它可能仍要求舊密碼，請保留舊密碼。如子女手機仍使用舊版 Convoy，它必須在 24 小時內連線。",
                 "The new password reaches the child phone with an encrypted key update. Change it while the child phone is on and connected. Until the child phone reports with the new key it may still ask for the old password, so keep that one. If the child phone still has an older version of Convoy, it must be online within 24 hours."), 14f, t.textSecondary, bottomPad = 14))
+            // The same key update as the routine one: the child's phone deletes what it keeps for analysis with the old key.
+            if (RiskLocal.parentPolicy(this@MainActivity)?.enabled == true) addView(label(ScoresUi.KEY_UPDATE_BODY, 14f, t.warmCoral, bottomPad = 14).apply { tag = "password_change_deletes" })
             newPasswordForm(this, t, L("儲存新密碼 · Save new password", "Save new password"), L("未能更改；舊密碼保持不變。請重試。", "Could not change it; the old password is unchanged. Please try again."), {
                 when (GuardEngine.changeMasterPassword(this@MainActivity, it)) {
                     GuardEngine.PasswordChange.DONE, GuardEngine.PasswordChange.SENT -> null

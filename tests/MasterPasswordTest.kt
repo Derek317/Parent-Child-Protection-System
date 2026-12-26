@@ -119,6 +119,17 @@ class MasterPasswordTest {
             assertTrue(views().any { it.tag == "password_change_pending" })
         }
     }
+    @Test fun whileMessagesAreStoredForAnalysisTheChangeSaysThatTheyAreDeleted() {
+        PairedChild.pin(ctx); GuardEngine.relayPublicKey(ctx)
+        withApp { a ->
+            for (on in listOf(true, false)) {
+                assertTrue(RiskLocal.saveParentPolicy(ctx, UUID.randomUUID().toString(), on, System.currentTimeMillis()))
+                keySheet(a); views().first { it.tag == "change_password" }.performClick(); answer(a)
+                val said = views().filterIsInstance<TextView>().any { it.text.toString() == ScoresUi.KEY_UPDATE_BODY }
+                assertTrue(views().any { it.tag == "change_parent_password" }); assertEquals("mode on=$on", on, said); ShadowDialog.getLatestDialog().dismiss(); idle()
+            }
+        }
+    }
     @Test fun aGeneratedPasswordCanBeReadAndWrittenDownButNotCopied() {
         prefs.edit().clear().commit()
         withApp { a ->
