@@ -363,7 +363,7 @@ object GuardEngine {
     fun resumeCollection(ctx: Context) = synchronized(pollLock) {
         check(isChildMode(ctx))
         // What an earlier stop could not clear yet must be gone before anything is read again.
-        if (RiskLocal.wipePending(ctx)) RiskLocal.wipeData(ctx)
+        if (RiskLocal.wipePending(ctx)) RiskLocal.wipeData(ctx, tries = 1)   // on the main thread: the child can press again
         if (RiskLocal.wipePending(ctx)) throw android.database.sqlite.SQLiteDatabaseLockedException("stored messages are not cleared yet")
         discardAllPending(ctx)
         skipMissedNotifications(ctx)
