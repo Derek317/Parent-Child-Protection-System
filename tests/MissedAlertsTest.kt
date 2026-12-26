@@ -116,6 +116,15 @@ class MissedAlertsTest : UploadTestBase() {
             notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle"); notification.extras.putBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, true) })
         assertTrue(sent().isEmpty()); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle(RiskLocal.groupTitles("Invented Club 7", "").single())); assertFalse(it.isGroupTitle("invented_friend")) }; l.destroy()
     }
+    @Test fun whatWasKeptOfAGroupGoesWhenSuchANotificationNamesIt() {
+        activate(ScoresMethod.CAPTURE); val l = listener(); l.get().onListenerConnected(); advance(minute)
+        fun read(chat: String) = GuardEngine.captureMessages(ctx, listOf(CapturedText(chat, "seen on the screen", "incoming", "", "", "visible_dm", 0L, "", false, "unknown", true)))
+        read("Invented Club 7"); read("invented_friend"); assertEquals(2, count("risk_store"))
+        l.get().onNotificationPosted(plain(1, "own.handle", "hello there").apply {
+            notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle"); notification.extras.putCharSequence(Notification.EXTRA_CONVERSATION_TITLE, "Invented Club 7")
+            notification.extras.putBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, true) })
+        assertEquals("the other chat stays", 1, count("risk_store")); read("Invented Club 7"); assertEquals(1, count("risk_store")); l.destroy()
+    }
     @Test fun theSameHoldsWhenTheChatHasATitleOfItsOwn() {
         val l = listener(); l.get().onListenerConnected()
         for ((n, outgoing) in listOf(true, false).withIndex()) {

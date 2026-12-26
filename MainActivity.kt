@@ -228,9 +228,16 @@ object GuardEngine {
             }
         }, waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
-    /** Child: a notification without a record of its own showed this title as a group's. */
+    /** Child: a notification without a record of its own showed this title as a group's. What scores-only mode kept under it goes, as with any group. */
     fun noteGroupTitles(ctx: Context, titles: List<String>) {
-        fun note() = FamilyEvidence(ctx).use { db -> titles.forEach(db::noteGroupTitle) }
+        fun note() = synchronized(pollLock) { FamilyEvidence(ctx).use { db ->
+            val sql = db.writableDatabase; sql.beginTransaction()
+            try {
+                titles.forEach(db::noteGroupTitle)
+                if (collectionAllowed(ctx) && RiskLocal.contentFree(ctx) && RiskLocal.consentState(ctx) == "accepted") RiskLocal.setGroupAside(ctx, db, getChannelTopic(ctx), titles, System.currentTimeMillis())
+                sql.setTransactionSuccessful()
+            } finally { sql.endTransaction() }
+        } }
         try { note() } catch (e: Exception) { if (locked(e)) writeLater("group:$titles") { note() } }
     }
     /** Tests only: runs on a delivery worker as it ends, before it gives the delivery slot back. */

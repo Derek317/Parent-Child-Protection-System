@@ -455,6 +455,11 @@ internal object RiskLocal {
         if (!deferFollowUp) background.execute { sendIfDue(app) }
     }
 
+    /** Under the child's agreement, in the caller's transaction. An untitled group is titled by its sender's name: what a notification calls `direct` under that name is still kept. */
+    fun setGroupAside(ctx: Context, db: FamilyEvidence, scope: String, titles: List<String>, now: Long) {
+        if (titles.count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db)
+    }
+
     /** Sends the report that an exclusion or upgrade made due (the flag clears when it was queued). */
     fun sendIfDue(ctx: Context) {
         if (!prefs(ctx).getBoolean(REPORT_DUE, false)) return
@@ -478,8 +483,7 @@ internal object RiskLocal {
             val kind = r.optString("conversation_kind", "unknown")
             val direction = r.optString("direction")
             if (kind == "group") {
-                // An untitled group is titled by its sender's name: what a notification calls `direct` under that name is still kept.
-                if (groupTitles(r).count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db)
+                setGroupAside(ctx, db, scope, groupTitles(r), now)
                 return true
             }
             // Only group and unknown records keep a marker alive; a direct record never does, so a wrong marker can lapse.
