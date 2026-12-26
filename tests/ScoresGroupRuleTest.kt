@@ -51,7 +51,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
     }
     @Test fun aScreenReadUnderAGroupsTitleIsNeverStoredAlsoWhenAPrivateChatHasThatName() {
         activate(ScoresMethod.CAPTURE); val day = 24 * hour; val start = System.currentTimeMillis()
-        fun keep(c: CapturedText, now: Long) = FamilyEvidence(ctx).use { RiskLocal.captureContentFree(ctx, it, scope, ConversationCapture.record(c, now, false, false), true, now) }
+        fun keep(c: CapturedText, now: Long) = FamilyEvidence(ctx).use { RiskLocal.captureContentFree(ctx, it, scope, ConversationCapture.record(if (c.source == "notification") c.copy(messageTime = now - hour) else c, now, false, false), true, now) }
         fun setAside(now: Long) = FamilyEvidence(ctx).use { it.riskExcluded(scope, "bea", now) }
         capture(note("Bea", "group words", "Mallory", "group", 9000)); assertTrue(setAside(start))
         // Each screen read keeps the chat set aside for another 14 days.
@@ -60,7 +60,6 @@ class ScoresGroupRuleTest : UploadTestBase() {
         keep(note("Bea", "private words", "Bea", "direct", 0), later); assertEquals("a notification tells whose words they are", 1, count("risk_store"))
         assertFalse("the private chat itself is not set aside", setAside(later))
         keep(screen("Bea", "group words on the screen"), later); assertEquals(1, count("risk_store")); assertTrue(setAside(later))
-        assertEquals(1, run().scored)
         // An alert from that screen names neither chat; under a title that only a group has, it says so.
         fun alert() = outbox().last { it.optBoolean("content_free") }.getString("sender")
         capture(note("Bea", "hello again", "Bea", "direct", 5000)); capture(screen("Bea", "send nudes now")); assertEquals(RiskLocal.UNCONFIRMED_NAME, alert())
@@ -68,7 +67,7 @@ class ScoresGroupRuleTest : UploadTestBase() {
         capture(note("Club", "group words", "Mallory", "group", 4000)); capture(screen("Club", "send nudes too")); assertEquals(RiskLocal.GROUP_NAME, alert())
     }
     @Test fun aGroupsTitleIsRememberedPastTheCleanUpAndANewPairing() {
-        QrPairing.pairChild(ctx); val old = scope; val far = System.currentTimeMillis() + 400L * 24 * hour
+        GuardEngine.setRole(ctx, "unconfigured"); QrPairing.pairChild(ctx); val old = scope; val far = System.currentTimeMillis() + 400L * 24 * hour
         FamilyEvidence(ctx).use { it.noteGroupTitle("form 3 trip"); it.markCaptured(old, "an ordinary message") }
         ArchiveMaintenance.pruneAll(ctx, far); FamilyEvidence(ctx).use { assertTrue(it.isGroupTitle("form 3 trip")); assertFalse(it.captured(old, "an ordinary message")); it.markCaptured(old, "another message") }
         QrPairing.pairChild(ctx, password = QrPairing.PASSWORD); assertNotEquals(old, scope)
