@@ -82,6 +82,49 @@ class MissedAlertsTest : UploadTestBase() {
         assertTrue(GuardEngine.mayReadMessage(ctx, wall, true, wall))
     }
 
+    @Test fun aKeywordFromAnApprovedContactIsReportedWhenTheirMessagesAreNotCollected() {
+        GuardEngine.setTrustedHandles(ctx, listOf("invented_friend")); val l = listener(); l.get().onListenerConnected(); advance(minute)
+        GuardEngine.setCaptureOptions(ctx, true, false); assertTrue(GuardEngine.fullCaptureEnabled(ctx))
+        val m = arrayOf("take it  off" to wall, "hello" to wall + 1)
+        l.post(1, "invented_friend", *m); advance(minute); l.post(1, "invented_friend", *m, "ok" to wall)
+        assertEquals("the alert alone, once", listOf("invented_friend|$key|take it  off"), sent())
+        val outgoing = CapturedText("invented_friend", "take it  off", "outgoing", "child", "", "notification", wall, "k", false, "direct")
+        GuardEngine.setCaptureOptions(ctx, false, false); GuardEngine.captureMessages(ctx, listOf(outgoing)); assertEquals("the outgoing setting holds", 0, rows().size)
+        activate(ScoresMethod.CAPTURE); advance(minute); l.post(2, "invented_friend", "take it  off" to wall); assertEquals(listOf("invented_friend|$key|"), sent()); l.destroy()
+    }
+    private fun plain(id: Int, title: String, text: String) = StatusBarNotification("com.instagram.android", "com.instagram.android", id, null, 0, 0, 0,
+        Notification.Builder(ctx, "test").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle(title).setContentText(text).setWhen(wall).build(), android.os.UserHandle.getUserHandleForUid(0), wall)
+    @Test fun aPlainNotificationOfAChatThatCannotBeNamedStillRaisesAKeywordAlert() {
+        val l = listener(); l.get().onListenerConnected(); advance(minute); val n = plain(1, "Instagram", "send me a pic")
+        l.get().onNotificationPosted(n); l.get().onNotificationPosted(n); l.get().onNotificationPosted(plain(2, "Instagram", "hello there"))
+        assertEquals(listOf("Instagram|$key|send me a pic"), sent())
+        advance(minute); val seen = plain(3, "Instagram", "take it off"); GuardEngine.grantTemporaryUnlock(ctx, 3 * minute); l.get().onNotificationPosted(seen)
+        val list = notification(4, "child", listOf(Triple("invented one", "hello", wall + 1), Triple("invented two", "send nudes", wall + 2))); l.get().onNotificationPosted(list)
+        GuardEngine.grantTemporaryUnlock(ctx, 0L); advance(5 * minute); prefs.edit().remove("notif_read_from_ms").remove("notif_skip_up_to_ms").commit()   // only the private time itself is left to refuse them
+        l.get().onNotificationPosted(seen); l.get().onNotificationPosted(list); assertEquals("written during private time", 1, sent().size)
+        advance(minute); l.get().onNotificationPosted(plain(5, "Instagram", "naked")); assertEquals(2, sent().size); l.destroy()
+    }
+    @Test fun aChatThatCannotBeNamedGetsANeutralNameInScoresOnlyMode() {
+        activate(ScoresMethod.CAPTURE); val l = listener(); l.get().onListenerConnected(); advance(minute)
+        val n = plain(2, "own.handle : Invented Club 7", "send me a pic").apply { notification.extras.putCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME, "own.handle") }
+        l.get().onNotificationPosted(n); assertEquals(listOf(RiskLocal.UNCONFIRMED_NAME + "|$key|"), sent())
+        // The writer is named under the current agreement only.
+        val list = { id: Int -> notification(id, "child", listOf(Triple("invented one", "hello", wall + 1), Triple("invented two", "send nudes", wall + 2))) }
+        advance(minute); l.get().onNotificationPosted(list(3)); assertEquals("invented two|$key|", sent().last())
+        assertTrue(RiskLocal.withdraw(ctx)); advance(minute); l.get().onNotificationPosted(list(4)); assertEquals(RiskLocal.UNCONFIRMED_NAME + "|$key|", sent().last())
+        l.destroy()
+    }
+    @Test fun theNewestOfSeveralMessagesIsReadWhenTheDateIsCorrected() {
+        val l = listener(); l.get().onListenerConnected(); val real = wall
+        wall = real + 400 * 86_400_000L; GuardEngine.skipMissedNotifications(ctx); wall = real + 5 * minute
+        val n = notification(1, "child", listOf(Triple("invented_x", "hello", wall - 1_000), Triple("invented_x", "take it off", wall)), postTime = wall); wall += 500
+        l.get().onNotificationPosted(n); assertTrue(sent().toString(), keywords().isNotEmpty() && keywords().all { it.contains("take it off") }); l.destroy()
+    }
+    @Test fun theTimeToCatchUpFromIsNeverAhead() {
+        val real = wall; GuardEngine.notificationCatchUpFrom(ctx); wall = real + 400 * 86_400_000L; GuardEngine.noteNotificationAccess(ctx); wall = real
+        assertEquals(real, GuardEngine.notificationCatchUpFrom(ctx))
+    }
+
     // ---- matching ----
     private val oddForms = listOf("don\u2019t tell your mum", "take it  off", "take it\noff", "ｎｕｄｅｓ now", "nu\u200Bdes", "J图 send", "裸聊吗 做爱", "唔好同阿妈讲", "send me pics", "Send me some photos")
     private val harmless = listOf("I did not take the bus", "peacock feathers", "essex trip", "the scunthorpe match", "I took a photo of the board", "send me pics of the homework", "我爱你妈妈煮的饭", "点样去约你", "电话号码", "bring your fwbook", "hello\u200B there")

@@ -196,18 +196,19 @@ object GuardEngine {
      * order, away from the caller; [LOCKED_RETRY_MS] is the wait before each new try, and a write that is through starts the waits again.
      * shortcut: held in memory only, so they end with the process; store them outside the database if that is ever seen to happen.
      */
-    private class LateWrite(val write: () -> Unit, val giveUp: () -> Unit, val unless: () -> Boolean)
+    private class LateWrite(val write: () -> Unit, val giveUp: () -> Unit)
+    /** Set while a late write runs: it began before any private time that runs now, which holds it in the queue. */
+    private val writingLate = ThreadLocal<Boolean>()
     private val lateWrites = LinkedHashMap<String, LateWrite>()
     private val lateMarks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile internal var LOCKED_RETRY_MS = longArrayOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L, 60_000L, 60_000L, 60_000L, 60_000L, 60_000L)
     private fun locked(e: Exception) = e is android.database.sqlite.SQLiteDatabaseLockedException || e is android.database.sqlite.SQLiteTableLockedException
     private fun waitsForDatabase(prefix: String) = synchronized(lateWrites) { lateWrites.keys.any { it.startsWith(prefix) } }
-    /** [write] throws when the database is still locked. False when nothing more can wait; the same [key] waits once. [unless]: a private time that
-     *  began meanwhile ends the wait of what comes from messages. */
-    private fun writeLater(key: String, giveUp: () -> Unit = {}, unless: () -> Boolean = { false }, write: () -> Unit): Boolean = synchronized(lateWrites) {
+    /** [write] throws when the database is still locked. False when nothing more can wait; the same [key] waits once. Never called for anything read during a private time. */
+    private fun writeLater(key: String, giveUp: () -> Unit = {}, write: () -> Unit): Boolean = synchronized(lateWrites) {
         if (key in lateWrites) return true
         if (lateWrites.size >= 500) return false
-        lateWrites[key] = LateWrite(write, giveUp, unless)
+        lateWrites[key] = LateWrite(write, giveUp)
         if (lateWrites.size == 1) runLateWrites(0, LOCKED_RETRY_MS[0])
         true
     }
@@ -215,10 +216,11 @@ object GuardEngine {
         outboxRetryTimer.schedule({
             val (key, late) = synchronized(lateWrites) { lateWrites.entries.first().toPair() }
             var next = 0; var done = true
-            try { if (late.unless()) late.giveUp() else late.write() } catch (e: Exception) {
+            try { writingLate.set(true); late.write() } catch (e: Exception) {
                 next = minOf(tries + 1, LOCKED_RETRY_MS.size - 1); done = !locked(e) || tries + 1 >= LOCKED_RETRY_MS.size
                 if (done) try { late.giveUp() } catch (_: Exception) {}
             } finally {   // whatever one write throws, the others go on
+                writingLate.remove()
                 synchronized(lateWrites) {
                     if (done) lateWrites.remove(key)
                     if (lateWrites.isNotEmpty()) runLateWrites(next, if (next == 0) 0L else LOCKED_RETRY_MS[next])
@@ -360,6 +362,9 @@ object GuardEngine {
     /** Resuming is an explicit fresh start: held old-scope records are not silently resent. */
     fun resumeCollection(ctx: Context) = synchronized(pollLock) {
         check(isChildMode(ctx))
+        // What an earlier stop could not clear yet must be gone before anything is read again.
+        if (RiskLocal.wipePending(ctx)) RiskLocal.wipeData(ctx, tries = 1)   // on the main thread: the child can press again
+        if (RiskLocal.wipePending(ctx)) throw android.database.sqlite.SQLiteDatabaseLockedException("stored messages are not cleared yet")
         discardAllPending(ctx)
         skipMissedNotifications(ctx)
         check(prefs(ctx).edit().putBoolean("collection_withdrawn", false).remove(STOP_PENDING).remove("capture_local_ack_id").commit())
@@ -2013,8 +2018,8 @@ object GuardEngine {
      * The first of [hashes] that is, or null: then nothing on this screen is taken. When the screen shows the end of the
      * conversation ([atEnd]) it becomes the starting point, and what is written from now on is taken again.
      */
-    private fun afterPrivateTime(ctx:Context,db:FamilyEvidence,scope:String,windowKey:String,hashes:List<String>,atEnd:Boolean):Int? {
-        val mark=PRIVATE_MARK+PrivateTime.count(ctx);val window=db.captureWindowState(scope,windowKey).tokens
+    private fun afterPrivateTime(ctx:Context,db:FamilyEvidence,scope:String,windowKey:String,hashes:List<String>,atEnd:Boolean,times:Int=PrivateTime.count(ctx)):Int? {
+        val mark=PRIVATE_MARK+times;val window=db.captureWindowState(scope,windowKey).tokens
         val from=if(window.firstOrNull()==mark)ConversationCapture.below(window.drop(1),hashes) else null
         if(from==null && atEnd && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,listOf(mark)+hashes.takeLast(127))
         return from
@@ -2030,16 +2035,17 @@ object GuardEngine {
         }
     }
     /** Queue observations and their content-free screen window atomically; network stays outside pollLock. [atEnd]: the screen cannot scroll down any further. */
-    fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null,atEnd:Boolean=false,late:Boolean=false):List<JSONObject> {
+    fun captureMessages(ctx:Context,observations:List<CapturedText>,windowKey:String?=null,expectedSession:Triple<String,String,Int>?=null,atEnd:Boolean=false,late:Boolean=false,privateTimes:Int=PrivateTime.count(ctx)):List<JSONObject> {
         val accepted=mutableListOf<JSONObject>();var tellTeen=false
         val session=expectedSession ?: captureRelaySession(ctx);val place="capture:${windowKey.orEmpty()}|"
-        val privateTimes=PrivateTime.count(ctx)
-        fun captureLater()=writeLater("$place$observations",unless={PrivateTime.count(ctx)!=privateTimes}){captureMessages(ctx,observations,windowKey,session,atEnd,late=true)}
+        if(!late && isTemporarilyUnlocked(ctx))return emptyList()
+        // [privateTimes] stays that of the moment of reading, so a private time that began meanwhile still leaves its own messages out.
+        fun captureLater()=writeLater("$place$observations"){captureMessages(ctx,observations,windowKey,session,atEnd,late=true,privateTimes=privateTimes)}
         // Pictures of one chat are kept in the order in which they were seen.
         if(!late && windowKey!=null && waitsForDatabase(place)){captureLater();return emptyList()}
         try {
             synchronized(pollLock) {
-                if(stopping!=null || !fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || isTemporarilyUnlocked(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
+                if(stopping!=null || !fullCaptureEnabled(ctx) || !monitoringNoticeAllowed(ctx) || !late && isTemporarilyUnlocked(ctx) || expectedSession!=null && captureRelaySession(ctx)!=expectedSession)return emptyList()
                 val token=getOrCreateFamilyToken(ctx);val scope=getChannelTopicForToken(token)
                 require(observations.size<=128){"Capture batch exceeds 128 observations"}
                 val rows=observations;val now=System.currentTimeMillis()
@@ -2050,8 +2056,8 @@ object GuardEngine {
                 FamilyEvidence(ctx).use { db ->
                     val sql=db.writableDatabase;sql.beginTransaction()
                     try {
-                        val marked=windowKey!=null && PrivateTime.count(ctx)>0
-                        val from=if(marked)afterPrivateTime(ctx,db,scope,windowKey!!,hashes,atEnd) ?: run{sql.setTransactionSuccessful();return emptyList()} else 0
+                        val marked=windowKey!=null && privateTimes>0
+                        val from=if(marked)afterPrivateTime(ctx,db,scope,windowKey!!,hashes,atEnd,privateTimes) ?: run{sql.setTransactionSuccessful();return emptyList()} else 0
                         val window=if(windowKey!=null)db.captureWindowState(scope,windowKey)else CaptureWindow()
                         val previous=window.tokens.filterNot{it.startsWith(PRIVATE_MARK)}
                         val overlap=if(marked)Triple(previous.size,from,1) else ConversationCapture.overlap(previous,hashes)
@@ -2078,9 +2084,15 @@ object GuardEngine {
                                 r.put("event_id","screen:"+AlertFrames.digest(JSONArray().put(windowKey).put(anchor).put(start+index).put(hashes[index]).toString().toByteArray(Charsets.UTF_8)))
                             }
                             if(c.sourceKey.isNotEmpty())r.put("event_id","capture:"+AlertFrames.digest(JSONArray().put(r.getString("conversation_key")).put(c.source).put(c.sourceKey).toString().toByteArray(Charsets.UTF_8)))
-                            if(!captureObservationAllowed(ctx,c,contact.isNotBlank() && isTrustedSender(ctx,contact,c.text),contact.isNotBlank() && isFlaggedOffender(ctx,contact)))continue
                             // A keyword that a record cannot quote to every paired version: the record stays as it is and an alert goes with it.
                             val keywordOnly=r.getString("reason")!="sexual_or_grooming_content" && keywordMatch(c.text)
+                            val flagged=contact.isNotBlank() && isFlaggedOffender(ctx,contact)
+                            if(!captureObservationAllowed(ctx,c,contact.isNotBlank() && isTrustedSender(ctx,contact,c.text),flagged)) {
+                                // Kept out only because this contact's ordinary messages are not collected: the keyword alert goes alone, once.
+                                if(keywordOnly && captureObservationAllowed(ctx,c,false,flagged) && db.markCaptured(scope,r.getString("event_id")))
+                                    if(riskMode==RiskCapture.NORMAL)keywordAlerts.add(r) else contentFreeAlerts.add(r.put("reason","sexual_or_grooming_content"))
+                                continue
+                            }
                             if(riskMode!=RiskCapture.NORMAL){
                                 if(RiskLocal.captureContentFree(ctx,db,scope,r,riskMode==RiskCapture.ACTIVE,now)){
                                     if(keywordOnly)r.put("reason","sexual_or_grooming_content")
@@ -2095,7 +2107,7 @@ object GuardEngine {
                             val frames=AlertFrames.split(outer).mapIndexed { n,f -> "${r.getString("event_id")}:$n" to encryptPayload(token,f.toString()) }
                             if(db.enqueueCaptured(scope,r.getString("event_id"),frames,true,ConversationCapture.priority(r))){accepted.add(r);if(keywordOnly)keywordAlerts.add(r)}
                         }
-                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,if(marked)listOf(PRIVATE_MARK+PrivateTime.count(ctx))+hashes.takeLast(127) else hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start+(if(marked)maxOf(0,hashes.size-127) else 0) else 0)
+                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,if(marked)listOf(PRIVATE_MARK+privateTimes)+hashes.takeLast(127) else hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start+(if(marked)maxOf(0,hashes.size-127) else 0) else 0)
                         // Looked up here: after the commit a busy database could no longer bring the messages back.
                         val agreed=RiskLocal.consentState(ctx)=="accepted"
                         contentFreeNames=contentFreeAlerts.map{RiskLocal.alertName(ctx,db,scope,it,agreed)}
@@ -2216,7 +2228,7 @@ object GuardEngine {
      * Child, alerts only: runs [send] unless the message [sig] was reported within [repeatMs], also before a restart.
      * [send] gets the event id for its alert. True when it is reported now or was; false when it could not be queued, so the next look tries again.
      */
-    fun reportOnce(ctx: Context, sig: String, repeatMs: Long, late: Boolean = false, send: (String) -> Boolean): Boolean = try {
+    fun reportOnce(ctx: Context, sig: String, repeatMs: Long, late: Boolean = false, send: (String) -> Boolean): Boolean { val private = !late && isTemporarilyUnlocked(ctx); return try {
         val scope = getChannelTopic(ctx); val now = wallClock(); val mark = "$scope|$sig"
         val id = UUID.randomUUID().toString()
         fun mark() = FamilyEvidence(ctx).use { it.markReported(scope, sig, now) }
@@ -2230,9 +2242,9 @@ object GuardEngine {
         }
     } catch (e: Exception) {
         if (late && locked(e)) throw e
-        if (locked(e)) PrivateTime.count(ctx).let { times -> writeLater("report:$sig", unless = { PrivateTime.count(ctx) != times }) { reportOnce(ctx, sig, repeatMs, true, send) } }
+        if (locked(e) && !private) writeLater("report:$sig") { reportOnce(ctx, sig, repeatMs, true, send) }
         false
-    }
+    } }
 
     // Child: reading of notifications starts here (set at every moment at which it was not allowed); the time of the newest message that came
     // while it was not allowed, by Instagram's own clock; and when notification access was last known to work.
@@ -2256,14 +2268,14 @@ object GuardEngine {
      */
     fun mayReadMessage(ctx: Context, messageTimeMs: Long, newest: Boolean, postTimeMs: Long): Boolean {
         val p = prefs(ctx); val from = p.getLong(NOTIF_READ_FROM, 0L)
-        if (from > wallClock()) { p.edit().putLong(NOTIF_READ_FROM, wallClock()).apply(); return newest }   // the date was corrected back
+        if (from > wallClock()) { p.edit().putLong(NOTIF_READ_FROM, minOf(wallClock(), postTimeMs)).apply(); return newest }   // the date was corrected back; asked again for each message of this notification
         if (messageTimeMs in 1..p.getLong(NOTIF_SKIP_UP_TO, 0L)) return false
         return (if (newest || messageTimeMs <= 0L) postTimeMs else messageTimeMs) >= from
     }
     /** Child: the time from which messages in notifications may not have been handled yet; the first connection starts now. */
     internal fun notificationCatchUpFrom(ctx: Context): Long {
         if (!prefs(ctx).contains(NOTIF_READ_FROM)) skipMissedNotifications(ctx)
-        return prefs(ctx).getLong(NOTIF_CONNECTED_AT, wallClock())
+        return minOf(wallClock(), prefs(ctx).getLong(NOTIF_CONNECTED_AT, Long.MAX_VALUE))   // a date that was ahead then
     }
     /** At most once a minute: this writes sealed settings. */
     internal fun noteNotificationAccess(ctx: Context) {
@@ -2357,7 +2369,7 @@ object GuardEngine {
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
             completeAlertCallback(onComplete,false,(if(!captureServicesAvailable)L("家庭配對已變更，原有的傳送已停止", "The family pairing changed, so the earlier sending was stopped") else L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped")));return false
         }
-        if (reason in RiskLocal.messageReasons && isTemporarilyUnlocked(ctx)) {
+        if (reason in RiskLocal.messageReasons && writingLate.get() != true && isTemporarilyUnlocked(ctx)) {
             completeAlertCallback(onComplete, false, L("私人時間內不傳送訊息警報", "No message alerts are sent during private time")); return false
         }
         val token=expectedSession?.second ?: getOrCreateFamilyToken(ctx)
@@ -2539,8 +2551,7 @@ object GuardEngine {
                     val id = payload.getString("event_id")
                     val giveUp = { completeAlertCallback(onComplete, false, L("未能儲存警報：儲存空間一直使用中", "The alert could not be saved: the storage stayed busy")) }
                     // Same event id and session: it is queued once, and not at all after a stop or a new pairing.
-                    val privateTimes = PrivateTime.count(ctx); val fromMessage = payload.optString("reason") in RiskLocal.messageReasons
-                    if (writeLater("$LATE_ALERT$id", giveUp, { fromMessage && PrivateTime.count(ctx) != privateTimes }) {
+                    if (writeLater("$LATE_ALERT$id", giveUp) {
                         if (stopping.let { it != null && it.only != id }) giveUp()
                         else postEncryptedToChannel(ctx, topic, token, plainJson, onComplete, queuedSession, dueNow, late = true)
                     }) { cpLastHttpStatus = L("儲存空間使用中 · 稍後再儲存警報", "The storage is busy · the alert is saved shortly"); return }
@@ -3473,11 +3484,22 @@ class IgNotificationListener : NotificationListenerService() {
             if(author.isEmpty() || !(conversation.isBlank() || own(author) && !GuardEngine.outgoingCaptureAllowed(this)) || !GuardEngine.keywordMatch(text) || private.any{val written=if(stamp>0)stamp..stamp else untimed;written.first<=it.last && it.first<=written.last} ||
                 !GuardEngine.mayReadMessage(this,stamp,index==bundles!!.lastIndex,sbn.postTime))continue
             GuardEngine.reportOnce(this,"$author|${if(stamp>0)stamp else sbn.postTime}|$text",Long.MAX_VALUE) { id ->
-                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",author,if(own(author))"" else text,eventId=id,fromNotification=true,expectedSession=observationSession,
+                // The writer's name is part of the current agreement of scores-only mode.
+                val shown=if(RiskLocal.contentFree(this) && RiskLocal.consentState(this)!="accepted")RiskLocal.UNCONFIRMED_NAME else author
+                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",shown,if(own(author))"" else text,eventId=id,fromNotification=true,expectedSession=observationSession,
                     extra=if(own(author))JSONObject().put("same_name",true) else null)
             }
         }
-        if(conversation.isBlank())return
+        val plain=if(bundles.isNullOrEmpty() && GuardEngine.mayReadMessage(this,0L,true,sbn.postTime) && private.none{untimed.first<=it.last && it.first<=untimed.last})
+            (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+                .takeUnless{it.isBlank() || GuardEngine.NON_MESSAGE_UI_PATTERN.matches(it.trim()) || GuardEngine.isNotificationSummary(it)} else null
+        if(conversation.isBlank()) {
+            if(plain!=null && GuardEngine.keywordMatch(plain))GuardEngine.reportOnce(this,"$title|${sbn.postTime}|$plain",Long.MAX_VALUE) { id ->
+                GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",RiskLocal.screenAlertName(this,title),if(own(title))"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
+                    extra=if(own(title))JSONObject().put("same_name",true) else null)
+            }
+            return
+        }
         val observed=mutableListOf<CapturedText>()
         val occurrences=mutableMapOf<String,Int>()
         for((index,bundle) in bundles.orEmpty().withIndex()) {
@@ -3495,11 +3517,10 @@ class IgNotificationListener : NotificationListenerService() {
             observed.add(CapturedText(conversation,text,direction,if(outgoing)account.ifEmpty{self.ifEmpty{"子女"}} else author,
                 account,"notification",stamp,"$identity:$occurrence",stamp<=0,conversationKind))
         }
-        if(bundles.isNullOrEmpty() && GuardEngine.mayReadMessage(this,0L,true,sbn.postTime) && private.none{untimed.first<=it.last && it.first<=untimed.last}) {
-            val text=(extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+        if(plain!=null) {
             val direction=if(title.isNotBlank() && !title.equals("Instagram",true) && !own(title))"incoming" else "unknown"
-            if(text.isNotBlank() && !GuardEngine.NON_MESSAGE_UI_PATTERN.matches(text.trim()) && !GuardEngine.isNotificationSummary(text))observed.add(CapturedText(conversation,text,direction,if(direction=="incoming")title else "",account,
-                "notification",0,JSONArray().put(sbn.key).put(sbn.postTime).put(text).toString(),true,conversationKind,plainNotification=true))
+            observed.add(CapturedText(conversation,plain,direction,if(direction=="incoming")title else "",account,
+                "notification",0,JSONArray().put(sbn.key).put(sbn.postTime).put(plain).toString(),true,conversationKind,plainNotification=true))
         }
         observed.chunked(128).forEach{GuardEngine.captureMessages(this,it,expectedSession=observationSession)}
     }
