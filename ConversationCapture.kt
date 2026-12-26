@@ -112,11 +112,11 @@ object ConversationCapture {
     }
     /**
      * Where the messages below the last known ones ([previous]) start on this screen, or null when the screen does not join up with
-     * them. Used after a private time, when a message that may be from it must not be taken for a new one: up to three messages have
-     * to match, and of several matches the lowest counts.
+     * them. Used after a private time, when a message that may be from it must not be taken for a new one: three messages have to
+     * match, or two when no more are known (one alone may be a repeated "ok"), and of several matches the lowest counts.
      */
     fun below(previous:List<String>,current:List<String>):Int? {
-        for(n in minOf(previous.size,current.size) downTo maxOf(1,minOf(3,previous.size))) {
+        for(n in minOf(previous.size,current.size) downTo maxOf(2,minOf(3,previous.size))) {
             val tail=previous.takeLast(n)
             for(i in current.size-n downTo 0)if(current.subList(i,i+n)==tail)return i+n
         }

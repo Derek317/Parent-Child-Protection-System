@@ -115,4 +115,8 @@ class ConversationCaptureTest {
         val group=ConversationCapture.record(CapturedText("Study Group","send nudes","incoming",author="actual_sender"),1000,false,false)
         assertEquals("actual_sender",group.getString("author"));assertFalse(group.getBoolean("flag_partner"))
     }
+    @Test fun oneMatchingMessageDoesNotShowWhereNewMessagesStart(){
+        assertNull(ConversationCapture.below(listOf("ok"),listOf("private","ok","more")));assertNull(ConversationCapture.below(emptyList(),listOf("a")))
+        assertEquals(2,ConversationCapture.below(listOf("a","ok"),listOf("a","ok","new")));assertNull(ConversationCapture.below(listOf("x","a","ok"),listOf("a","ok","new")))
+    }
 }

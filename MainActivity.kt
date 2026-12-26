@@ -530,7 +530,7 @@ object GuardEngine {
 
     fun checkAndSendChildHeartbeatIfDue(ctx: Context, force: Boolean = false) {
         if (!isChildMode(ctx)) return
-        noteClockIntegrity(ctx)
+        noteClockIntegrity(ctx); PrivateTime.followClock(ctx)
         val now = System.currentTimeMillis()
         var nextAt = prefs(ctx).getLong("next_heartbeat_at_ms", 0L)
         if (nextAt == 0L) {
@@ -1002,13 +1002,16 @@ object GuardEngine {
      * and additionally only before its absolute wall-clock expiry. Moving the wall clock back cannot extend it.
      * While it is valid nothing from messages is read, stored, analysed or sent ([PrivateTime]). */
     fun isTemporarilyUnlocked(ctx: Context): Boolean = unlockRemainingMs(ctx) > 0L
-    private fun unlockRemainingMs(ctx: Context): Long {
+    // The end is written under pollLock and checked again there: another unlock may have been granted meanwhile.
+    private fun unlockRemainingMs(ctx: Context): Long = unlockLeftMs(ctx) ?: synchronized(pollLock) { unlockLeftMs(ctx) ?: run { clearTemporaryUnlock(ctx); 0L } }
+    /** 0 without an unlock, null when one has ended and is still stored. */
+    private fun unlockLeftMs(ctx: Context): Long? {
         val p = prefs(ctx)
         val until = p.getLong("unlock_until_rt", 0L)
         if (until == 0L) { pauseTamperUntilMs = 0L; return 0L }
         val now = monotonicClock(); val wallUntil = p.getLong("unlock_until_ms", 0L)
         val valid = p.getString("unlock_boot", "") == bootMarker(ctx) && now >= p.getLong("unlock_start_rt", 0L) && now < until && wallClock() < wallUntil
-        if (!valid) { clearTemporaryUnlock(ctx); return 0L }
+        if (!valid) return null
         pauseTamperUntilMs = wallUntil
         return minOf(until - now, wallUntil - wallClock())
     }
@@ -1355,14 +1358,18 @@ object GuardEngine {
         FamilySecurity.deleteParentIdentity(ctx)
         identityCache = null
         if (deleteRecords) FamilyEvidence(ctx).use { it.deleteEverything() }
+        val family = prefs(ctx).getString("family_uuid_token", null)?.let { getChannelTopicForToken(it) + ":" }
         val editor = prefs(ctx).edit().putString("role", "unconfigured")
         for (key in listOf("parent_master_password", "parent_share_verifier", RETIRED_PASSWORD_VERIFIER, NEW_PASSWORD_NEEDED, "parent_signing_public", "parent_signing_private", FAMILY_QR_ONLY, REPLACED_ROOMS,
             "trusted_csv", "flagged_offenders_csv", "child_self_handle", "child_self_handle_ts_ms", "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
-            "parent_hb_missing_alerted", "pending_rotation_json", "capture_policy_id", "capture_child_ack_id") + parentChildKeys) editor.remove(key)
+            "parent_hb_missing_alerted", "pending_rotation_json", "capture_policy_id", "capture_child_ack_id", "synced_15m_code", "synced_15m_exp", "control_state_json", "seen_msg_ids") +
+            parentChildKeys + RiskLocal.PARENT_KEYS) editor.remove(key)
         // Their names contain the family's room.
         for (key in prefs(ctx).all.keys) if (key.startsWith("relay_cooldown_parent_")) editor.remove(key)
         if (deleteRecords) for (key in listOf("family_uuid_token", "weekly_stats_json", "parent_alerts_json", "checkpoint_logs")) editor.remove(key)
         check(editor.commit())
+        // 2: "this phone cannot reach the relay".
+        ctx.getSystemService(NotificationManager::class.java)?.let { m -> m.activeNotifications.filter { family != null && it.tag?.startsWith(family) == true || it.tag == null && it.id == 2 }.forEach { m.cancel(it.tag, it.id) } }
         true
     } catch (_: Exception) { false }
     fun setRole(ctx: Context, role: String) {
@@ -1756,7 +1763,7 @@ object GuardEngine {
 
     /** What this parent knows about its pinned child: kept with a held family so that it can become the paired one again. */
     private val heldChildKeys = listOf(PINNED_CHILD_KEY, PROOF_CHALLENGE, CHILD_PROOF, SCORES_PAIRED_AT_MS, CHILD_RECORD_STATE, TAMPER_NOTICE_MS, "parent_last_child_hb_ms", "parent_last_child_hb_text", CHILD_REPORT_MS, CHILD_REPORT_TEXT,
-        "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json") + DeliveryHealth.PARENT_KEYS
+        "parent_hb_missing_alerted", "capture_child_ack_id", "pending_rotation_json", PRIVATE_UNTIL) + DeliveryHealth.PARENT_KEYS
 
     /** Parent, after a verified record of the paired child: every held child phone gets its signed reset in its own room, signed only
      *  now so its lifetime starts now. An interruption leaves the family held and the next verified record starts over. */
@@ -1962,7 +1969,7 @@ object GuardEngine {
                             val frames=AlertFrames.split(outer).mapIndexed { n,f -> "${r.getString("event_id")}:$n" to encryptPayload(token,f.toString()) }
                             if(db.enqueueCaptured(scope,r.getString("event_id"),frames,true,ConversationCapture.priority(r)))accepted.add(r)
                         }
-                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,if(marked)listOf(PRIVATE_MARK+PrivateTime.count(ctx))+hashes.take(127) else hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start else 0)
+                        if(windowKey!=null && hashes.isNotEmpty())db.setCaptureWindow(scope,windowKey,if(marked)listOf(PRIVATE_MARK+PrivateTime.count(ctx))+hashes.takeLast(127) else hashes,if(orderedScreen)anchor else 0,if(orderedScreen)start+(if(marked)maxOf(0,hashes.size-127) else 0) else 0)
                         sql.setTransactionSuccessful()
                     } finally {sql.endTransaction()}
                 }
@@ -3105,8 +3112,8 @@ class IgNotificationListener : NotificationListenerService() {
         val private = PrivateTime.ranges(this); val untimed = untimed(sbn)
         val bundles = getParcelableArrayCompat(extras, Notification.EXTRA_MESSAGES)?.map { it as? Bundle }.orEmpty()
         for ((index, bundle) in bundles.ifEmpty { listOf(null) }.withIndex()) {
-            val written = bundle?.getLong("time", 0L)?.takeIf { it > 0L } ?: untimed
-            if (private.any { written in it }) continue
+            val written = bundle?.getLong("time", 0L)?.takeIf { it > 0L }?.let { it..it } ?: untimed
+            if (private.any { written.first <= it.last && it.first <= written.last }) continue
             if (index < bundles.lastIndex && bundle != null && bundle.containsKey("time") && bundle.getLong("time") < connectedAtMs - STALE_MESSAGE_MS) continue
             var resolvedSender = ""
             var resolvedMessage = ""
@@ -3131,7 +3138,8 @@ class IgNotificationListener : NotificationListenerService() {
                 }
             }
 
-            if (resolvedMessage.isEmpty()) {
+            // The text beside an entry without words (a photo, say) belongs to another message, whose time is unknown here.
+            if (bundle == null) {
                 resolvedMessage = fallbackBody
             }
 
@@ -3168,8 +3176,8 @@ class IgNotificationListener : NotificationListenerService() {
         }
     }
 
-    /** For a message without a time of its own: when its notification was first made, never later than it was posted. */
-    private fun untimed(sbn: StatusBarNotification): Long = sbn.notification.`when`.takeIf { it > 0L }?.let { minOf(it, sbn.postTime) } ?: sbn.postTime
+    /** A message without a time of its own was written at any time from when its notification was first made until it was posted. */
+    private fun untimed(sbn: StatusBarNotification): LongRange = (sbn.notification.`when`.takeIf { it > 0L }?.let { minOf(it, sbn.postTime) } ?: sbn.postTime)..sbn.postTime
 
     private fun captureFullNotification(sbn:StatusBarNotification,extras:Bundle,observationSession:Triple<String,String,Int>) {
         @Suppress("DEPRECATION")
@@ -3211,11 +3219,12 @@ class IgNotificationListener : NotificationListenerService() {
             val stamp=b.getLong("time",0)
             val identity=JSONArray().put(sbn.key).put(if(stamp>0)stamp else sbn.postTime).put(author).put(text).toString()
             val occurrence=occurrences.getOrDefault(identity,0);occurrences[identity]=occurrence+1
-            if(private.any{(if(stamp>0)stamp else untimed) in it})continue
+            val written=if(stamp>0)stamp..stamp else untimed
+            if(private.any{written.first<=it.last && it.first<=written.last})continue
             observed.add(CapturedText(conversation,text,direction,if(outgoing)account.ifEmpty{self.ifEmpty{"子女"}} else author,
                 account,"notification",stamp,"$identity:$occurrence",stamp<=0,conversationKind))
         }
-        if(bundles.isNullOrEmpty() && private.none{untimed in it}) {
+        if(bundles.isNullOrEmpty() && private.none{untimed.first<=it.last && it.first<=untimed.last}) {
             val text=(extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
             val direction=if(title.isNotBlank() && !title.equals("Instagram",true) && !own(title))"incoming" else "unknown"
             if(text.isNotBlank() && !GuardEngine.NON_MESSAGE_UI_PATTERN.matches(text.trim()) && !GuardEngine.isNotificationSummary(text))observed.add(CapturedText(conversation,text,direction,if(direction=="incoming")title else "",account,
@@ -4786,6 +4795,8 @@ class MainActivity : Activity() {
             tag = "change_parent_password"
             addView(label(L("新密碼會隨加密的金鑰更新傳到子女手機。請在子女手機開啟並連線時更改；在子女手機以新金鑰回報之前，它可能仍要求舊密碼，請保留舊密碼。如子女手機仍使用舊版 Convoy，它必須在 24 小時內連線。",
                 "The new password reaches the child phone with an encrypted key update. Change it while the child phone is on and connected. Until the child phone reports with the new key it may still ask for the old password, so keep that one. If the child phone still has an older version of Convoy, it must be online within 24 hours."), 14f, t.textSecondary, bottomPad = 14))
+            // The same key update as the routine one: the child's phone deletes what it keeps for analysis with the old key.
+            if (RiskLocal.parentPolicy(this@MainActivity)?.enabled == true) addView(label(ScoresUi.KEY_UPDATE_BODY, 14f, t.warmCoral, bottomPad = 14).apply { tag = "password_change_deletes" })
             newPasswordForm(this, t, L("儲存新密碼 · Save new password", "Save new password"), L("未能更改；舊密碼保持不變。請重試。", "Could not change it; the old password is unchanged. Please try again."), {
                 when (GuardEngine.changeMasterPassword(this@MainActivity, it)) {
                     GuardEngine.PasswordChange.DONE, GuardEngine.PasswordChange.SENT -> null

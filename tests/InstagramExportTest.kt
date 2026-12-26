@@ -192,4 +192,18 @@ class InstagramExportTest {
         assertEquals("general-purpose flag bit 11 (UTF-8 names) is clear", 0, bytes[7].toInt() and 0x08)
         assertEquals(ImportResult.MALFORMED, parse(bytes).result)
     }
+
+    private fun parsePrivate(file: String, vararg hoursAgo: Int) = InstagramExport.parse(ByteArrayInputStream(file.toByteArray()), null, private = hoursAgo.map { now - it * hour - 1_000L..now - it * hour + 1_000L })
+    @Test fun aGroupWithOnlyPrivateMessagesIsNotMentioned() {
+        val people = listOf("Cy Pal", friend, teen); val club = jsonOf(listOf(M("Cy Pal", "one", 1), M(friend, "two", 2), M(teen, "three", 3)), people)
+        val all = parsePrivate(club, 1, 2, 3); assertEquals(ImportResult.OK, all.result); assertEquals(0, all.groups); assertEquals(0, all.conversations.size + all.unclear.size)
+        assertEquals("one message is left", 1, parsePrivate(club, 1, 2).groups)
+        val unlisted = jsonOf(listOf(M("Cy Pal", "one", 1), M(friend, "two", 2), M(teen, "three", 3)))
+        assertEquals("a private message still shows that it is a group", 1, parsePrivate(unlisted, 1).groups); assertEquals(0, parsePrivate(unlisted, 1, 2, 3).groups)
+        assertEquals("nor is a chat that nobody can assign", 0, parsePrivate(jsonOf(listOf(M(friend, "one", 1)), listOf(friend, friend)), 1).unclear.size)
+    }
+    @Test fun aPrivateMessageWithoutAWriterDoesNotCountAsMissing() {
+        val file = jsonOf(chat + M("", "no name", 9))
+        assertTrue(parsePrivate(file, 8).conversations.single().cut); assertFalse(parsePrivate(file, 9).conversations.single().cut)
+    }
 }

@@ -307,6 +307,8 @@ internal object RiskLocal {
     private const val PARENT_RECONSENT_TOLD = "scores_parent_reconsent_told"
     /** Parent: when this phone last sent such a request. */
     private const val PARENT_IMPORT_REQUEST = "scores_parent_import_request_ms"
+    /** Everything the parent's side of the mode keeps in the settings; removed when the phone stops being a parent phone. */
+    val PARENT_KEYS = listOf(PARENT_POLICY_ID, PARENT_POLICY_ENABLED, PARENT_POLICY_METHOD, PARENT_POLICY_AT, POLICY_REPOST, PARENT_FLAGS_SENT, PARENT_RECONSENT_TOLD, PARENT_IMPORT_REQUEST)
     const val REQUEST_PARENT_GAP_MS = 24L * 3_600_000L
     /** The child's own limit, so a modified parent build cannot nag. */
     const val REQUEST_CHILD_GAP_MS = 20L * 3_600_000L

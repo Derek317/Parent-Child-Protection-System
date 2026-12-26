@@ -146,6 +146,9 @@ class PhoneProofTest {
         val stored = pair { asked -> text(*chain(childPair, statement(asked))) }
         assertFalse(stored.has(PhoneProof.FIELD)); assertFalse(GuardEngine.childPhoneNotProven(ctx)); assertFalse(note())
     }
+    @Test fun aNewPhoneDoesNotTakeOverThePrivateTimeOfTheEarlierOne() {
+        prefs.edit().putLong("private_until_ms", System.currentTimeMillis() + 600_000L).commit(); pair { null }; assertEquals(0L, GuardEngine.childPrivateUntil(ctx))
+    }
     @Test fun aPhoneWithoutAProofIsPairedAndTheParentIsTold() {
         pair { null }; assertTrue(GuardEngine.childPhoneNotProven(ctx)); assertTrue(note(tap = true)); assertFalse("read", note())
     }

@@ -87,7 +87,8 @@ class PairingCommitTest {
             .put("child_sig", Base64.getUrlEncoder().encodeToString(FamilySecurity.signBytes(FamilySecurity.childRecordSignedBytes(m1, key, k), child.privateKey)))
         assertNull(p.onHello(hello, now + 1_000)); assertEquals(PS.Cancelled(CancelReason.UPDATE_NEEDED), p.state)
         val c = Robolectric.buildActivity(MainActivity::class.java).setup()
-        try { assertTrue((call(c.get(), "parentCancelText", CancelReason.UPDATE_NEEDED) as String).contains("子女手機更新 Convoy") && UiSupport.english { call(c.get(), "parentCancelText", CancelReason.UPDATE_NEEDED) as String }.contains("Update Convoy on the child phone")) }
+        fun said() = call(c.get(), "parentCancelText", CancelReason.UPDATE_NEEDED) as String
+        try { assertTrue(said().contains("子女手機更新 Convoy")); assertTrue(UiSupport.english { said() }.contains("Update Convoy on the child phone")) }
         finally { c.pause().stop().destroy() }
     }
 
@@ -120,9 +121,9 @@ class PairingCommitTest {
         try {
             val key = FamilySecurity.canonicalKeyText(identity.publicKey)!!
             fun scanned(): String { call(a, "onQrScanned", PairingCrypto.buildPairingQr(PairingCrypto.newPairingSecret(), key, now - 1_000)); return field(a, "scanProblem").get(a) as String }
-            fun cancelled() = call(a, "parentCancelText", CancelReason.BAD_MESSAGE) as String
-            assertTrue(scanned().contains("日期和時間")); assertTrue(UiSupport.english { scanned() }.contains("date and time on this phone"))
-            assertTrue(cancelled().contains("兩部手機的日期和時間")); assertTrue(UiSupport.english { cancelled() }.contains("date and time on both phones"))
+            fun refused() = call(a, "parentCancelText", CancelReason.BAD_MESSAGE) as String
+            assertTrue(scanned().contains("檢查此手機的日期和時間")); assertTrue(refused().contains("兩部手機的日期和時間"))
+            UiSupport.english { assertTrue(scanned().contains("date and time on this phone")); assertTrue(refused().contains("date and time on both phones")) }
         } finally { c.pause().stop().destroy() }
     }
 

@@ -95,6 +95,18 @@ class LeftoverParentDataTest {
         assertFalse(prefs.contains("weekly_stats_json"));assertFalse(prefs.contains("family_uuid_token"))
         assertEquals("marks against old records stay",seen,rows("seen"))
     }
+    @Test fun leavingRemovesTheModeTheCodeTheMarksAndThisFamilysNotices() {
+        val settings=listOf("scores_parent_policy_id","scores_parent_policy_enabled","scores_parent_policy_method","scores_parent_policy_at_ms","scores_policy_repost_ms","scores_parent_flags_sent",
+            "scores_parent_reconsent_told","scores_parent_import_request_ms","synced_15m_code","synced_15m_exp","control_state_json","seen_msg_ids")
+        val manager=ctx.getSystemService(android.app.NotificationManager::class.java)
+        val notice=android.app.Notification.Builder(ctx,"ig_guard_alerts").setSmallIcon(android.R.drawable.ic_dialog_info).build()
+        for(delete in listOf(false,true)) {
+            usedParent();prefs.edit().apply{for(key in settings)putString(key,"x")}.commit()
+            manager.notify(GuardEngine.getChannelTopic(ctx)+":event",100,notice);manager.notify("another_family:event",100,notice);manager.notify(2,notice)
+            assertTrue(GuardEngine.leaveParentRole(ctx,delete));assertEquals(emptyList<String>(),settings.filter{prefs.contains(it)})
+            assertEquals(listOf("another_family:event"),manager.activeNotifications.map{it.tag});assertEquals("names the kept records",!delete,prefs.contains("family_uuid_token"))
+        }
+    }
     @Test fun removingLeftoverDataOffersToDeleteTheRecordsAndIsOffByDefault() {
         usedParent();GuardEngine.setRole(ctx,"unconfigured")
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
