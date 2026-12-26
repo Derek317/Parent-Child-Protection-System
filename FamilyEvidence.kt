@@ -809,11 +809,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     internal fun riskReportRows(scope:String,now:Long):List<RiskReportRow> {
         val cutoff=(now-RiskLimits.DAYS*DAY).toString()
         val byThread=linkedMapOf<String,MutableList<Triple<Double?,String?,Long>>>()
-        val tagsByThread=mutableMapOf<String,MutableSet<String>>()
+        val tagsByThread=mutableMapOf<String,MutableList<Pair<Long,String>>>()
         readableDatabase.rawQuery("SELECT thread_index,score,reason,scored_at,tags FROM risk_results WHERE scope=? AND scored_at>=? ORDER BY thread_index,scored_at,seq",arrayOf(scope,cutoff)).use { c ->
             while(c.moveToNext()) {
                 byThread.getOrPut(c.getString(0)){mutableListOf()}.add(Triple(if(c.isNull(1))null else c.getDouble(1),c.getString(2),c.getLong(3)))
-                if(!c.isNull(4))JSONArray(open(scope,"risk_results",c.getString(0),"tags",c.getString(4))).let{t->tagsByThread.getOrPut(c.getString(0)){mutableSetOf()}.addAll((0 until t.length()).map{t.getString(it)})}
+                if(!c.isNull(4))JSONArray(open(scope,"risk_results",c.getString(0),"tags",c.getString(4))).let{t->tagsByThread.getOrPut(c.getString(0)){mutableListOf()}.addAll((0 until t.length()).map{c.getLong(3) to t.getString(it)})}
             }
         }
         val named=readableDatabase.rawQuery("SELECT DISTINCT thread_index FROM risk_store WHERE scope=? AND (source<>'visible_dm' OR matched=1)",arrayOf(scope)).use{c->buildSet{while(c.moveToNext())add(c.getString(0))}}
@@ -823,14 +823,15 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val results=byThread[c.getString(0)]?:continue
                     val best=results.mapNotNull{it.first}.maxOrNull();val latest=results.last()
                     val reason=if(best!=null)null else latest.second
-                    val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third)
-                    add(row.copy(changed=row.signature()!=c.getString(2),sentSignature=c.getString(2),tags=tagsByThread[c.getString(0)].orEmpty(),screenOnly=c.getString(0) !in named))
+                    val tags=tagsByThread[c.getString(0)].orEmpty()
+                    val row=RiskReportRow(c.getString(0),open(scope,"risk_threads",c.getString(0),"label",c.getString(1)),best,reason,latest.third,tags=tags.map{it.second}.toSet(),screenOnly=c.getString(0) !in named)
+                    add(row.copy(changed=!row.isSent(c.getString(2)),sent=row.asSent(c.getString(2),tags)))
                 }
             }
         }.sortedBy{it.scoredAt}
     }
-    /** Child: forgets what was sent, so the next report carries every row again. */
-    internal fun resetRiskSent(scope:String) { writableDatabase.execSQL("UPDATE risk_threads SET sent_sig='' WHERE scope=?",arrayOf(scope)) }
+    /** Child: the next report carries every row again. What was sent stays readable behind a "!" ([RiskReportRow.asSent]): the parent still has it. */
+    internal fun resetRiskSent(scope:String) { writableDatabase.execSQL("UPDATE risk_threads SET sent_sig='!'||sent_sig WHERE scope=? AND sent_sig<>'' AND sent_sig NOT LIKE '!%'",arrayOf(scope)) }
     /** Child: [rows] are (thread, signature as sent); a row changed since keeps a different signature, so it stays due. */
     internal fun markRiskSent(scope:String,rows:List<Pair<String,String>>) {
         val db=writableDatabase;db.beginTransaction()
@@ -863,10 +864,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 if(old!=null && row.scoredAt<old.first)continue
                 val tomb=db.rawQuery("SELECT deleted_at,notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
+                // Compared as the child dated it, stored no later than it arrived: a clock that is wrong on either phone hides no later score.
+                val at=minOf(row.scoredAt,receivedAt)
                 var first=old?.second ?: tomb?.second
-                if(row.score!=null && row.score>=50.0 && (first==null || first<row.scoredAt-RiskLimits.DAYS*DAY)){first=row.scoredAt;reached++}
+                if(row.score!=null && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
                 val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).toString()
-                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",row.scoredAt);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
+                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",at);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
                     if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -990,6 +993,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         "SELECT COUNT(*) FROM outbox WHERE scope=? AND event_id=? AND accepted=0",arrayOf(scope,id)).use{it.moveToFirst();it.getInt(0)}
     fun eventAccepted(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT COUNT(*),SUM(CASE WHEN accepted=0 THEN 1 ELSE 0 END) FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst();it.getInt(0)>0 && it.getInt(1)==0}
+    fun eventWires(scope:String,id:String):List<String> = readableDatabase.rawQuery("SELECT wire FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
     fun hasQueuedEvent(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst()}
     /** The scope is the child's own; [hold] is null when nothing is held. */
@@ -1175,4 +1179,12 @@ object AlertFrames {
             .put("part",index).put("parts",count).put("digest",digest).put("receipt_requested",alert.optBoolean("receipt_requested"))
             .put("data",Base64.encodeToString(raw.copyOfRange(index*1024,minOf(raw.size,(index+1)*1024)),Base64.NO_WRAP)) }
     }
+    /** The record that [split] cut into [parts], in any order; null when one is missing or does not fit. */
+    fun join(parts: List<JSONObject>): JSONObject? = try {
+        val sorted=parts.sortedBy{it.getInt("part")};val raw=ByteArrayOutputStream()
+        require(sorted.isNotEmpty() && sorted.map{it.getInt("part")}==(0 until sorted[0].getInt("parts")).toList())
+        for(part in sorted)raw.write(Base64.decode(part.getString("data"),Base64.NO_WRAP))
+        require(digest(raw.toByteArray())==sorted[0].getString("digest"))
+        JSONObject(raw.toString("UTF-8"))
+    } catch(_:Exception){null}
 }

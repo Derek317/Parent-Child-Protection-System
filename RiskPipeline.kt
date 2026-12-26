@@ -75,8 +75,17 @@ internal object ScoresMethod {
 /** What the parent last asked for. [method] is `capture` when the command carried none. */
 data class ScoresModePolicy(val policyId: String, val enabled: Boolean, val sentAt: Long, val method: String = ScoresMethod.CAPTURE)
 
-internal data class RiskReportRow(val thread: String, val label: String, val score: Double?, val reason: String?, val scoredAt: Long, val changed: Boolean = false, val sentSignature: String = "", val tags: Set<String> = emptySet(), val screenOnly: Boolean = false) {
+internal data class RiskReportRow(val thread: String, val label: String, val score: Double?, val reason: String?, val scoredAt: Long, val changed: Boolean = false, val tags: Set<String> = emptySet(), val screenOnly: Boolean = false, val sent: RiskReportRow? = null) {
     fun signature() = "$score|$reason|$scoredAt"
+    /** [signature], and which marks went with the row: t its labels, s that it was read from the screen only. */
+    fun signature(withTags: Boolean, asScreenOnly: Boolean) = signature() + "|" + (if (withTags) "t" else "") + (if (asScreenOnly) "s" else "")
+    fun isSent(stored: String) = stored.split('|').take(3).joinToString("|") == signature()
+    /** The row as it was last marked sent, read from the [stored] signature; null if it never was. Rows sent by earlier versions carry no marks: this row's own count. */
+    fun asSent(stored: String, tags: List<Pair<Long, String>>): RiskReportRow? {
+        val part = stored.removePrefix("!").split('|'); val at = part.getOrNull(2)?.toLongOrNull() ?: return null; val marks = part.getOrNull(3)
+        return copy(score = part[0].toDoubleOrNull(), reason = part[1].takeIf { it != "null" }, scoredAt = at,
+            tags = if (marks?.contains('t') == false) emptySet() else tags.filter { it.first <= at }.map { it.second }.toSet(), screenOnly = marks?.contains('s') ?: screenOnly)
+    }
 }
 
 /** Child-side snapshot for the settings and status screens. */
@@ -995,8 +1004,14 @@ internal object RiskReporter {
         prefs(ctx).edit().putString(AWAITING, all.toString()).commit()
     }
 
+    /** The rows as last marked sent (QR-paired: confirmed by the parent's phone), also while newer results for them wait. */
     fun reported(ctx: Context, now: Long = System.currentTimeMillis()): List<RiskScoreRow> =
-        FamilyEvidence(ctx).use { db -> merge(db.riskReportRows(GuardEngine.getChannelTopic(ctx), now)).filter { !it.changed }.map { RiskScoreRow(it.row.label, it.row.score, it.row.reason, it.row.scoredAt, sentTags(ctx, it.row), sentScreenOnly(ctx, it.row)) } }
+        asParentReads(ctx, rows(ctx, now).mapNotNull { it.sent })
+    /** QR-paired child: a report is due that says more than the parent's phone last confirmed. Rows that only go out again do not count. */
+    fun unconfirmed(ctx: Context, now: Long = System.currentTimeMillis()): Boolean =
+        GuardEngine.childQrPaired(ctx) && rows(ctx, now).let { rows -> rows.any { it.changed } && asParentReads(ctx, rows) != asParentReads(ctx, rows.mapNotNull { it.sent }) }
+    private fun rows(ctx: Context, now: Long) = FamilyEvidence(ctx).use { it.riskReportRows(GuardEngine.getChannelTopic(ctx), now) }
+    private fun asParentReads(ctx: Context, rows: List<RiskReportRow>) = merge(rows).map { RiskScoreRow(it.row.label, it.row.score, it.row.reason, it.row.scoredAt, sentTags(ctx, it.row), sentScreenOnly(ctx, it.row)) }
     private fun sentTags(ctx: Context, row: RiskReportRow): Set<String> = if (RiskLocal.parentAcceptsTags(ctx)) row.tags else emptySet()
     private fun sentScreenOnly(ctx: Context, row: RiskReportRow) = row.screenOnly && RiskLocal.parentAcceptsScreenOnly(ctx)
 
@@ -1063,7 +1078,7 @@ internal object RiskReporter {
                 val payload = JSONObject().put("type", "scores_mode_report").put("sent_at_ms", now).put("state", stateJson(app, unknown, partly)).put("conversations", conversations)
                 val id = GuardEngine.queueScoresReport(app, payload) ?: return@withSessionLock false
                 track(app, scope, id)
-                val sent = chunk.flatMap { it.members }.map { it.thread to it.signature() }
+                val sent = chunk.flatMap { m -> m.members.map { it.thread to it.signature(RiskLocal.parentAcceptsTags(app), sentScreenOnly(app, m.row)) } }
                 if (!GuardEngine.childQrPaired(app)) db.markRiskSent(scope, sent)
                 else if (sent.isNotEmpty()) prefs(app).edit().putString(AWAITING, awaiting(app).put(id, JSONArray(sent.map { JSONArray(listOf(it.first, it.second)) })).toString()).commit()
             }

@@ -211,7 +211,7 @@ class ScoresTruthTest : UploadTestBase() {
     }
     @Test fun anEmptyListOnTheTeensPageNeverSaysThatNothingWasEverSent() {
         val text = ScoresChildCopy.PARENT_VIEW_EMPTY
-        assertTrue(text.contains("還沒有分數送達家長，或")); assertTrue(text.contains("分數會留在家長手機"))
+        assertTrue(text.contains("還沒有分數確認送達家長，或")); assertTrue(text.contains("分數會留在家長手機"))
         assertTrue("the notice comes when the report is queued", TeenNotice.TITLE.contains("正通知家長"))
     }
     @Test fun whileARequestWaitsTheTeenSeesOneCard() {

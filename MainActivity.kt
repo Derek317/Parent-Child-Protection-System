@@ -2673,7 +2673,9 @@ object GuardEngine {
     }
     private fun queuedRecord(ctx:Context,scope:String,frame:PendingEvidence):JSONObject? {
         val token=relayRouteTokens(ctx).firstOrNull{getChannelTopicForToken(it)==scope} ?: return null
-        val outer=decryptPayload(token,frame.wire) ?: return null
+        var outer=decryptPayload(token,frame.wire) ?: return null
+        // A long record travels in parts, whose own type says nothing.
+        if(outer.optString("type")=="alert_fragment")outer=AlertFrames.join(FamilyEvidence(ctx).use{it.eventWires(scope,frame.id.substringBeforeLast(':'))}.mapNotNull{decryptPayload(token,it)}) ?: return null
         return outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
     }
     /** What carries or comes from messages waits while the child has private time; check-ins, notices and settings do not. */
@@ -2706,8 +2708,12 @@ object GuardEngine {
             frame.id.substringBeforeLast(':')==rotationEvent(pending)
         FamilyEvidence(ctx).use{db->
             val firstTime=db.frameWaiting(scope,frame.id)
-            if(frame.waitForReceipt || rotation)db.relayAccepted(scope,frame.id,System.currentTimeMillis()) else db.acknowledge(scope,frame.id)
-            if(firstTime && isChildMode(ctx) && db.unacceptedEventCount(scope,frame.id.substringBeforeLast(':'))==0)sentKind(ctx,scope,frame)?.let{db.logSent(scope,it)}
+            // A child's parts stay until the relay has all of them: only together do they say what was sent.
+            if(frame.waitForReceipt || rotation || isChildMode(ctx))db.relayAccepted(scope,frame.id,System.currentTimeMillis()) else db.acknowledge(scope,frame.id)
+            if(isChildMode(ctx) && db.unacceptedEventCount(scope,frame.id.substringBeforeLast(':'))==0) {
+                if(firstTime)sentKind(ctx,scope,frame)?.let{db.logSent(scope,it)}
+                if(!frame.waitForReceipt)db.acknowledgeEvent(scope,frame.id.substringBeforeLast(':'))
+            }
         }
         if(rotation)completePendingRotation(ctx)
         val event=frame.id.substringBeforeLast(':')
@@ -2960,6 +2966,8 @@ object GuardEngine {
             "import_request" -> if(role=="child")RiskLocal.receiveImportRequest(ctx)
             "scores_mode_report" -> if(role=="parent") {
                 val received=System.currentTimeMillis();val topic=getChannelTopicForToken(token)
+                // The pinned child signed this before a key update of this phone, so its signed text still names the earlier key. Only a key that this phone has replaced counts.
+                if(verified!=null && replacedRooms(ctx).any{getChannelTopicForToken(it.second)==inner.optString("scope")})inner.put("scope",topic)
                 val report=ScoresReportCodec.parse(inner,topic,received)
                 if(report!=null) {
                     val reached=FamilyEvidence(ctx).use{it.storeScoresReport(topic,report,received)}
@@ -3970,7 +3978,7 @@ class ParentAlertService : Service() {
             return true
         }
         private const val MOST_SHOWN = 30
-        /** The parent is reading this part of the list ("message" or "device"). What came in the last seconds stays, so its sound is not cut off. */
+        /** The parent is reading this part of the alerts ("message" or "device") or the scores ("scores"). What came in the last seconds stays, so its sound is not cut off. */
         internal fun Context.clearShownAlerts(list: String) {
             val nm = getSystemService(NotificationManager::class.java) ?: return
             nm.activeNotifications.filter { it.tag?.startsWith(GuardEngine.getChannelTopic(this) + ":") == true && it.notification.extras.getString("ig_list") == list && System.currentTimeMillis() - it.postTime > 10_000L }
@@ -3989,8 +3997,9 @@ class ParentAlertService : Service() {
             val shown=nm.activeNotifications.filter{it.tag?.startsWith("$scope:")==true}
             val previous=shown.firstOrNull{it.tag==tag}?.notification
             val priority=ConversationCapture.priority(alert)
-            // An update is silent only where the repeat says nothing new: the scores, an ordinary follow-up, a check-in that reports the same state again.
-            val quiet=reason=="scores_threshold" || captured && reason!="sexual_or_grooming_content" || reason=="tamper_attempt" && alert.optString("sender").endsWith(GuardEngine.HEARTBEAT_SENDER)
+            // An update is silent only where the repeat says nothing new: an ordinary follow-up, a check-in that reports the same state again.
+            // A score alert always names something new: it comes when another chat reaches 50.
+            val quiet=captured && reason!="sexual_or_grooming_content" || reason=="tamper_attempt" && alert.optString("sender").endsWith(GuardEngine.HEARTBEAT_SENDER)
             val elevate=previous==null || !quiet || priority>previous.extras.getInt("ig_review_priority",0)
             val count=(previous?.extras?.getInt("ig_count",1) ?: 0)+1
             // Android shows only a limited number for one app (50 on current versions) and drops later ones: the oldest of the least urgent make room.
@@ -6440,9 +6449,10 @@ class MainActivity : Activity() {
         heading(ScoresChildCopy.PARENT_VIEW_OPEN, "", t)
         rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_NOTE, 15f, t.textSecondary, bottomPad = 18).apply { tag = "parent_view_note" })
         val rows = ScoresUi.sort(RiskReporter.reported(this))
+        if (RiskReporter.unconfirmed(this)) rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_WAITING, 14f, t.textSecondary, bottomPad = 18).apply { tag = "parent_view_waiting" })
         if (rows.isEmpty()) rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_EMPTY, 14f, t.textSecondary).apply { tag = "parent_view_empty" })
         else {
-            rootContainer.addView(label(ScoresChildCopy.PARENT_VIEW_LIST, 16f, t.textPrimary, true, bottomPad = 10))
+            rootContainer.addView(label(if (GuardEngine.childQrPaired(this)) ScoresChildCopy.PARENT_VIEW_CONFIRMED else ScoresChildCopy.PARENT_VIEW_LIST, 16f, t.textPrimary, true, bottomPad = 10))
             for (row in rows) rootContainer.addView(scoreRow(row, t))
         }
     }
@@ -6570,6 +6580,7 @@ class MainActivity : Activity() {
                 if (isDestroyed || rootContainer !== container || GuardEngine.captureRelaySession(this) != session) return@post
                 results.removeAllViews()
                 showScoresModel(results, model ?: ScoresPageModel(ScoresPage.ERROR, emptyList(), 0, 0, null), t)
+                if (activityVisible && model != null && model.page != ScoresPage.ERROR) with(ParentAlertService) { clearShownAlerts("scores") }
                 restoreScroll()
             }
         }
