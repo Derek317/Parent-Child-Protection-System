@@ -86,7 +86,7 @@ class ScoresMethodChildUiTest {
             assertTrue(UiSupport.all(c.get().window.decorView).any { it.tag == "scores_hold_card" }); assertTrue(text.contains(ScoresChildCopy.HOLD_TITLE.lineSequence().first()))
             UiSupport.nav(c.get(), "scores_change")
             val change = screen(c)
-            assertFalse("the earlier behaviour is not promised", change.contains(ScoresChildCopy.CHANGE_OFF_BODY.lineSequence().first())); assertTrue(change.contains(ScoresChildCopy.CHANGE_OFF_HELD_BODY.lineSequence().first()))
+            assertFalse("the earlier behaviour is not promised", change.contains(ScoresChildCopy.changeOffBody().lineSequence().first())); assertTrue(change.contains(ScoresChildCopy.changeOffHeld().lineSequence().first()))
             assertTrue("looking at it changes nothing", RiskLocal.captureHeld(ctx))
         } finally { c.pause().stop().destroy() }
         c = launch("overview")

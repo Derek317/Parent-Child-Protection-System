@@ -59,7 +59,14 @@ object AlertText {
     /** Also inside a longer line: the overview puts the time in front of the check-in. */
     fun status(stored: String): String = known.fold(stored) { s, k -> k.regex.replace(s) { k.text(it.groupValues.drop(1)) } }
 
-    fun sender(alert: JSONObject): String = alert.optString("sender").let { if (own(alert)) senders[it.substringAfter("💓 ").substringAfter("🚨 ")]?.invoke() ?: it else it }
+    fun sender(alert: JSONObject): String = alert.optString("sender").let { if (own(alert)) senders[it.substringAfter("💓 ").substringAfter("🚨 ")]?.invoke() ?: it else name(it) }
+    /** The names the child phone gives a chat that it does not name, in the language of this phone. Any other name is a contact's own. */
+    fun name(stored: String): String = when (stored) {
+        "群組聊天", "group chat" -> RiskLocal.GROUP_NAME
+        "未能確認的聊天", "unconfirmed chat" -> RiskLocal.UNCONFIRMED_NAME
+        RiskReporter.NO_NAME -> L("（沒有名稱）", "(no name)")
+        else -> stored
+    }
     private val senders = mapOf<String, () -> String>(
         "Capture Control" to { L("擷取控制", "Capture control") },
         "Brute-Force Protection" to { L("密碼保護", "Password protection") },

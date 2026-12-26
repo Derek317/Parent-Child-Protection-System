@@ -379,6 +379,7 @@ internal object RiskLocal {
      * Wipes the store once, at the first chance, not at daily maintenance. The flag is cleared by the next agreement.
      */
     fun enforceWording(ctx: Context) {
+        if (wipePending(ctx)) wipeData(ctx, tries = 1)   // an earlier deletion that failed, whatever the state is now
         val state = consentState(ctx)
         if ((state != "reconsent" && state != "withdrawn") || prefs(ctx).getBoolean(RECONSENT_WIPED, false)) return
         if (state == "withdrawn" && receipt(ctx) != null) return   // a readable withdrawal wiped the store itself
@@ -430,8 +431,8 @@ internal object RiskLocal {
         listOf(label, if (label == nameKey(author)) label.lastIndexOfAny(charArrayOf(':', '\uFF1A')).let { if (it > 0) label.take(it).trim() else label } else label).filter { it.isNotEmpty() }.distinct()
     }
     private fun groupTitles(r: JSONObject) = groupTitles(r.optString("conversation_label"), r.optString("author"))
-    /** Set aside as a group in the last 14 days, or said to be one at any time, unless notifications now call that name one-to-one: a group named like a person must not end the analysis of the private chat for good. */
-    private fun knownGroup(db: FamilyEvidence, scope: String, r: JSONObject, now: Long) = groupTitles(r).any { db.riskExcluded(scope, it, now) || db.isGroupTitle(scope, it) && !db.riskDirect(scope, it, now) }
+    /** Set aside as a group in the last 14 days, or said to be one at any time. Also when notifications call that name one-to-one: a screen does not tell the two chats apart, and the group's messages must not count in the private chat's score. */
+    private fun knownGroup(db: FamilyEvidence, scope: String, r: JSONObject, now: Long) = groupTitles(r).any { db.isGroupTitle(it) || db.riskExcluded(scope, it, now) }
     private fun nameKey(name: String) = name.trim().removePrefix("@").lowercase(Locale.ROOT)
 
     private val background = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "Risk report").apply { isDaemon = true } }
@@ -506,7 +507,7 @@ internal object RiskLocal {
     fun screenAlertName(ctx: Context, header: String): String {
         if (!contentFree(ctx)) return header
         val scope = GuardEngine.getChannelTopic(ctx); val now = System.currentTimeMillis()
-        return FamilyEvidence(ctx).use { if (it.riskDirect(scope, nameKey(header), now) && !it.riskExcluded(scope, nameKey(header), now)) header else UNCONFIRMED_NAME }
+        return FamilyEvidence(ctx).use { if (it.riskDirect(scope, nameKey(header), now) && !it.riskExcluded(scope, nameKey(header), now) && !it.isGroupTitle(nameKey(header))) header else UNCONFIRMED_NAME }
     }
     val UNCONFIRMED_NAME get() = L("未能確認的聊天 · unconfirmed chat", "unconfirmed chat")
 
@@ -515,13 +516,14 @@ internal object RiskLocal {
      * choose it, it can name other people, and the parent would read it as one account.
      */
     internal fun alertName(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject, agreed: Boolean): String {
-        val kind = r.optString("conversation_kind", "unknown")
-        val group = kind == "group" || kind != "direct" && knownGroup(db, scope, r, System.currentTimeMillis())
+        val kind = r.optString("conversation_kind", "unknown"); val now = System.currentTimeMillis()
+        val group = kind == "group" || kind != "direct" && knownGroup(db, scope, r, now)
         val author = r.optString("author").trim()
         // The writer's name is part of the current agreement. An author that holds the title came from the notification's own title.
         if (agreed && r.optString("direction") == "incoming" && nameKey(author).isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, nameKey(author)) &&
             !(group && groupTitles(r).any { it in nameKey(author) })) return author
-        return if (group) GROUP_NAME else r.optString("conversation_label").ifBlank { "unknown" }
+        // A private chat goes by the same name: which of the two is open on the screen is not known.
+        return if (group && kind != "group" && db.riskDirect(scope, threadLabel(r), now)) UNCONFIRMED_NAME else if (group) GROUP_NAME else r.optString("conversation_label").ifBlank { "unknown" }
     }
 
     /**
@@ -676,7 +678,7 @@ internal object RiskLocal {
             manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), android.app.NotificationManager.IMPORTANCE_LOW))
             if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return
             val open = android.app.PendingIntent.getActivity(ctx, 7002, Intent(ctx, MainActivity::class.java), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-            val text = if (!GuardEngine.captureServicesAvailable) ScoresChildCopy.CHANGE_OFF_PLAY else if (held) L("你之前選擇手動上載，Convoy 不會讀取 Instagram 的通知或對話畫面，除非你在 App 內同意。\nYou chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.", "You chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.")
+            val text = if (!GuardEngine.captureServicesAvailable) ScoresChildCopy.changeOffPlay(wipePending(ctx)) else if (held) L("你之前選擇手動上載，Convoy 不會讀取 Instagram 的通知或對話畫面，除非你在 App 內同意。\nYou chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.", "You chose manual upload, so Convoy reads no Instagram notifications or conversation screens unless you agree in the app.")
                 else L("先前的模式再次適用：如已啟用完整擷取，訊息會再傳送給家長。\nThe earlier mode applies again: if full capture is on, messages are sent to your parent again.", "The earlier mode applies again: if full capture is on, messages are sent to your parent again.")
             val notice = android.app.Notification.Builder(ctx, "child_disclosure").setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
                 .setContentTitle(if (newPairing) L("Convoy · 重新配對後，「只傳分數」模式已結束", "Convoy · Scores-only mode ended with the new pairing") else L("Convoy · 家長已關閉「只傳分數」模式", "Convoy · Your parent turned off scores-only mode"))
@@ -937,7 +939,7 @@ internal object RiskReporter {
     /** Child: blind indexes of the chats at 50 or above that the child was already told about. */
     internal const val TOLD = "scores_told_threads"
     /** A chat whose other person has no usable name still gets its row. */
-    private const val NO_NAME = "（沒有名稱 · no name）"
+    internal const val NO_NAME = "（沒有名稱 · no name）"
     /** QR-paired child: report id -> the (thread, signature) rows it carried, until the parent's receipt for it (or a purge). */
     private const val AWAITING = "scores_report_awaiting"
     /** QR-paired child: when the first scores report went out after a send that found none still waiting. */

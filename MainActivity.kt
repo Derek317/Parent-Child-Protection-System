@@ -2064,7 +2064,7 @@ object GuardEngine {
                             val c=rows[index]
                             if(c.text.isBlank())continue
                             val contact=if(c.conversationKind=="group")c.author else c.conversation
-                            if(c.conversationKind=="group")RiskLocal.groupTitles(c.conversation,c.author).forEach{db.noteGroupTitle(scope,it)}
+                            if(c.conversationKind=="group")RiskLocal.groupTitles(c.conversation,c.author).forEach(db::noteGroupTitle)
                             val r=ConversationCapture.record(c,now,contact.isNotBlank() && isTrustedSender(ctx,contact,c.text),contact.isNotBlank() && isFlaggedOffender(ctx,contact))
                                 .put("policy_id",pendingCapturePolicy(ctx)).put("child_self_handle",getChildSelfHandle(ctx)).put("capture_order",orderBase+ordinal+1)
                                 .put("possible_duplicate",c.possibleDuplicate || (windowKey!=null && previous.isNotEmpty() && indices.size==rows.size))
@@ -6266,7 +6266,7 @@ class MainActivity : Activity() {
         card.addView(label(ScoresChildCopy.TITLE, 16f, t.textPrimary, true, bottomPad = 4))
         card.addView(iconLine(st.icon, if (st == ScoresChildCopy.StatusState.ON) t.accentSeafoam else if (st == ScoresChildCopy.StatusState.PAUSED || st == ScoresChildCopy.StatusState.WAITING || st == ScoresChildCopy.StatusState.RECONSENT) t.warmHoney else t.warmCoral, st.label, t, 15f, "scores_state_label"))
         // Each state says only what is true in that state; the "parent does not see your messages" line is for ON alone.
-        for ((i, line) in ScoresChildCopy.statusLines(st, s.consent, RiskLocal.captureHeld(this), s.agreedMethod == ScoresMethod.UPLOAD, noticeOffCause()).withIndex()) card.addView(label(line, 13f, if (i == 0 && st != ScoresChildCopy.StatusState.ON) t.textPrimary else t.textSecondary, i == 0 && st != ScoresChildCopy.StatusState.ON, bottomPad = 8).apply { tag = "scores_status_line" })
+        for ((i, line) in ScoresChildCopy.statusLines(st, s.consent, RiskLocal.captureHeld(this), s.agreedMethod == ScoresMethod.UPLOAD, noticeOffCause(), RiskLocal.wipePending(this)).withIndex()) card.addView(label(line, 13f, if (i == 0 && st != ScoresChildCopy.StatusState.ON) t.textPrimary else t.textSecondary, i == 0 && st != ScoresChildCopy.StatusState.ON, bottomPad = 8).apply { tag = "scores_status_line" })
         if (s.consent == "accepted" && s.agreedMethod == ScoresMethod.UPLOAD) {
             card.addView(label(ScoresChildCopy.UPLOAD_ON_TITLE, 14f, t.textPrimary, true, bottomPad = 4))
             card.addView(label(ScoresChildCopy.UPLOAD_ON_NOTE, 13f, t.textSecondary, bottomPad = 8).apply { tag = "scores_upload_note" })
@@ -6389,7 +6389,7 @@ class MainActivity : Activity() {
         val kind = ScoresEngineBridge.pendingNotice(this)
         backLink(L("返回 / Back", "Back"))   // like system Back: leaves without acknowledging, so the notice stays on the overview
         heading(if (kind == "off") ScoresChildCopy.CHANGE_OFF_TITLE else ScoresChildCopy.CHANGE_ON_TITLE, "", t)
-        rootContainer.addView(label(if (kind == "off") (if (RiskLocal.captureHeld(this)) ScoresChildCopy.CHANGE_OFF_HELD_BODY else ScoresChildCopy.CHANGE_OFF_BODY) else if (kind == "on") ScoresChildCopy.CHANGE_ON_BODY else L("目前沒有新的改變。\nNothing has changed.", "Nothing has changed."), 15f, t.textSecondary, bottomPad = 18))
+        rootContainer.addView(label(if (kind == "off") ScoresChildCopy.changeOffBody(RiskLocal.captureHeld(this), RiskLocal.wipePending(this)) else if (kind == "on") ScoresChildCopy.CHANGE_ON_BODY else L("目前沒有新的改變。\nNothing has changed.", "Nothing has changed."), 15f, t.textSecondary, bottomPad = 18))
         // Only this button acknowledges the notice; leaving with Back keeps it on the overview.
         rootContainer.addView(actionButton(ScoresChildCopy.CHANGE_DONE, t.btnPrimaryBg, t.btnPrimaryText) {
             if (kind != null) ScoresEngineBridge.acknowledgeNotice(this, kind)
