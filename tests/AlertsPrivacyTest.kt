@@ -52,7 +52,7 @@ class AlertsPrivacyTest : UploadTestBase() {
         relay = FakeRelay().also { it.server.start() }; CloudRelay.disconnect(); CloudRelay.endpoint = relay!!.url; room().registered = true
         ctx.getSharedPreferences("ig_guard_prefs", Context.MODE_PRIVATE).let { p -> p.edit().apply { p.all.keys.filter { it.startsWith("relay_cooldown_") }.forEach { remove(it) } }.commit() }
     }
-    private fun retryTimeReached() = FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE outbox SET retry_at=0") }
+    private fun retryTimeReached() = waitUntil("the database is free") { FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE outbox SET retry_at=0") }; true }
     private fun stop(discard: Boolean): Boolean { var told = false; val t = Thread { told = GuardEngine.withdrawCollection(ctx, discard, 6_000L) }; t.start(); waitUntil("stopped") { !t.isAlive }; settle(400); assertFalse(GuardEngine.collectionAllowed(ctx)); return told }
     private fun backlog(size: Int = 5) { for (i in 1..size) capture("invented backlog $i"); idleWorker(); online(); retryTimeReached() }
 
