@@ -169,11 +169,11 @@ class ScoresTruthTest : UploadTestBase() {
         assertTrue(ScoresUi.copy(capture).title.contains("分析進行中")); assertNull(ScoresUi.oldAnalysisHint(capture, now))
         assertTrue(ScoresUi.UPLOAD_COVERAGE.contains("無法知道檔案是否完整"))
         val done = ScoresChildCopy.exportResult(ImportSummary(ImportResult.OK, 2, 0, 9)).second
-        assertTrue(done, done.contains("delete the downloaded file")); assertTrue(ScoresChildCopy.EXPORT_GUIDE_STEPS.last().contains("delete the downloaded file"))
+        assertTrue(done, done.contains("從手機刪除下載的檔案")); assertTrue(ScoresChildCopy.EXPORT_GUIDE_STEPS.last().contains("從手機刪除下載的檔案"))
     }
     @Test fun anEmptyListOnTheTeensPageNeverSaysThatNothingWasEverSent() {
         val text = ScoresChildCopy.PARENT_VIEW_EMPTY
-        assertFalse(text.contains("No scores have been sent")); assertTrue(text.contains("stay on your parent's phone")); assertTrue(text.contains("no score has reached your parent yet"))
+        assertFalse(text.contains("沒有傳送過")); assertTrue(text.contains("較早前已傳送的分數會留在家長手機")); assertTrue(text.contains("還沒有分數送達家長"))
         assertTrue("the notice comes when the report is queued", TeenNotice.TITLE.contains("is telling your parent"))
     }
     @Test fun whileARequestWaitsTheTeenSeesOneCard() {

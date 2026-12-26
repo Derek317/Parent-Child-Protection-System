@@ -99,6 +99,23 @@ class ListPlaceTest {
             assertSame(field, box()); assertEquals(listOf("evidence_contact_test_user_12"), rows())
         }
     }
+    @Test fun aSearchStillWaitingWhenThePageChangesDoesNothingToTheNewPage() {
+        messages(3)
+        on("alerts") { a ->
+            (UiSupport.all(UiSupport.current(a)).single { it.tag == "evidence_search" } as EditText).setText("user_1")
+            render(a); MainActivity::class.java.getDeclaredField("evidencePage").apply { isAccessible = true }.setInt(a, 1)
+            idle(400); assertEquals("the page the parent is on now", 1, field(a, "evidencePage"))
+        }
+    }
+    @Test fun aListThatCouldNotBeReadForgetsThePlace() {
+        messages(25)
+        on("alerts") { a ->
+            place(a) { render(it) }
+            FamilyEvidence(ctx).use { it.writableDatabase.execSQL("ALTER TABLE evidence RENAME COLUMN conversation_label TO moved_away") }
+            render(a); settle(a)
+            assertTrue(UiSupport.texts(UiSupport.current(a)).any { it.contains("未能讀取本機記錄") }); assertNull(field(a, "pendingScroll"))
+        }
+    }
     @Test fun theScoresListShowsTheFiftyHighestAndSaysHowManyFollow() {
         scores(120)
         on("scores") { a ->

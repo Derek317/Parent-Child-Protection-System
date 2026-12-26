@@ -33,7 +33,7 @@ class ObscuredTouchTest {
         AppConsent.accept(ctx,AppConsent.acknowledgments)
     }
     private fun all(v:View):List<View> = listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap{all(v.getChildAt(it))}else emptyList()
-    private fun button(root:View,text:String):Button = all(root).filterIsInstance<Button>().first{it.text.toString()==text}
+    private fun button(root:View,text:String):Button = all(root).filterIsInstance<Button>().first{it.text.lineSequence().first()==text}
     private fun assertGuarded(view:View,what:String)=assertTrue("$what must set filterTouchesWhenObscured",view.filterTouchesWhenObscured)
     private fun idle()=shadowOf(android.os.Looper.getMainLooper()).idle()
     private fun call(a:MainActivity,name:String,vararg args:Any?){MainActivity::class.java.declaredMethods.first{it.name==name && it.parameterCount==args.size}.apply{isAccessible=true}.invoke(a,*args)}

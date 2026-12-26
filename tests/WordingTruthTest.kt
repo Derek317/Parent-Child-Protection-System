@@ -103,7 +103,7 @@ class WordingTruthTest : UploadTestBase() {
     }
     @Test fun screenProtectionIsDescribedAsReadingOpenConversationsOnly() = inBoth { english ->
         val page = shown("overview")
-        assertTrue(page, page.contains(if (english) "only reads conversations that are open on the screen" else "只讀取已在畫面打開的對話"))
+        assertTrue(page, page.contains(if (english) "reads conversations that are open on the screen, and your account name on your own profile page, which it sends to your parent" else "在你自己的個人檔案頁上讀取你的帳戶名稱並傳給家長"))
         for (word in listOf("mute", "comment", "靜音", "留言")) assertFalse(word, page.contains(word, ignoreCase = true))
     }
     @Test fun manualUploadAsksForNoInstagramPermission() {
@@ -118,6 +118,20 @@ class WordingTruthTest : UploadTestBase() {
         on("permissions") { a ->   // the way to Android's own settings stays, to switch them off
             for (row in listOf("Instagram notifications", "Advanced screen protection")) assertTrue(row, UiSupport.all(UiSupport.current(a)).any { it.isClickable && it.contentDescription?.startsWith(row) == true })
         }
+    }
+    @Test fun whileReadingIsOnlyHeldTheTeenIsNotToldToSwitchAccessOff() {
+        activate(ScoresMethod.UPLOAD); RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), false, ScoresMethod.UPLOAD)
+        assertTrue(RiskLocal.captureHeld(ctx))
+        inBoth { english ->
+            for (page in listOf("permissions", "overview")) shown(page).let { for (word in listOf("不需要", "你可以關閉", "Not needed in manual upload", "does not need notification access")) assertFalse("$page $word", it.contains(word)) }
+            assertTrue(shown("overview").contains(if (english) "leave notification access as it is" else "請保留通知存取權限"))
+        }
+    }
+    @Test fun aLanguageChangeAlsoChangesTheMonitoringNotice() {
+        fun title() = shadowOf(ctx.getSystemService(android.app.NotificationManager::class.java)).getNotification(7001).extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString()
+        Lang.choose(ctx, "zh"); GuardEngine.refreshMonitoringDisclosure(ctx); assertTrue(title(), title().contains("子女"))
+        on("settings") { a -> UiSupport.all(a.window.decorView).last { it.tag == "language_en" }.performClick(); idle() }
+        assertTrue(title(), title().none { it in '\u4E00'..'\u9FFF' })
     }
     @Test fun withNotificationsOffEveryPageNamesThatCause() {
         activate(ScoresMethod.UPLOAD); assertTrue(InstagramImport.allowed(ctx))

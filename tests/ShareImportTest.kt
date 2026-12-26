@@ -100,7 +100,7 @@ class ShareImportTest {
         try {
             deliver(c.get(), share())
             assertTrue(sheetTexts().any { it.contains("匯入這個檔案？") })
-            assertTrue("the sheet says whose file it is", sheetTexts().any { it.contains("shared by another app") })
+            assertTrue("the sheet says whose file it is", sheetTexts().any { it.contains("另一個 App 分享的檔案") })
             assertNull("nothing is read before the tap", InstagramImport.last); assertTrue(started.isEmpty())
             tapped("share_import_confirm")
             assertEquals(1, started.size); started.single().run()
@@ -194,7 +194,7 @@ class ShareImportTest {
             deliver(c.get(), delivered(share(Uri.parse("content://other.test/x"))))
             assertTrue(OtherApp.asked.await(20, TimeUnit.SECONDS))
             fun name() = UiSupport.all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<TextView>().single { it.tag == "share_import_name" }
-            val own = name().text.toString(); assertTrue("the sheet is usable while the other app is silent", own.contains("shared by another app")); assertEquals(false, OtherApp.onMain)
+            val own = name().text.toString(); assertTrue("the sheet is usable while the other app is silent", own.contains("另一個 App 分享的檔案")); assertEquals(false, OtherApp.onMain)
             OtherApp.answer.countDown()
             for (i in 1..200) { shadowOf(Looper.getMainLooper()).idle(); if (name().text.toString() != own) break; Thread.sleep(10) }
             val shown = name().text.toString(); val theirs = shown.removePrefix("$own\n")

@@ -25,6 +25,9 @@ fun L(zh: String, en: String): String = if (Lang.english) en else chineseOnly(zh
 /** Chinese and English together in Chinese mode, where the reader agrees to something or needs help fast. [zh] holds both. */
 fun both(zh: String, en: String): String = if (Lang.english) en else zh
 
+/** The same for texts written apart: the Chinese, then the English. */
+fun bothOf(zh: String, en: String): String = if (Lang.english) en else "$zh\n$en"
+
 private val JOINER = Regex("\\s*[/·] *$|\\n+$")
 internal fun chineseOnly(zh: String, en: String): String {
     if (en.isEmpty() || !zh.endsWith(en)) return zh

@@ -83,7 +83,7 @@ class ConversationUiTest {
         views(a).single{it.tag=="full_capture_setup"}.performClick()
         val d=ShadowDialog.getLatestDialog();val text=all(d.window!!.decorView).filterIsInstance<TextView>().joinToString(" "){it.text}
         assertTrue(text.contains("傳出"));assertTrue(text.contains("信任"));assertFalse(GuardEngine.fullCaptureEnabled(ctx))
-        all(d.window!!.decorView).filterIsInstance<Button>().single{it.text.toString()=="我已了解，啟用雙向擷取"}.performClick()
+        all(d.window!!.decorView).filterIsInstance<Button>().single{it.text.startsWith("我已了解，啟用雙向擷取")}.performClick()
         assertTrue(GuardEngine.fullCaptureEnabled(ctx));c.destroy()
     }
     @Test fun childWithoutParentPolicySeesIncomingOnlyModeAndExactNextSteps(){
