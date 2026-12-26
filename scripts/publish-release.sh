@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Run inside the tag workflow. Signing keys remain exclusively in the build job.
+# Run inside the tag workflow, after the signed APK and the Play bundle were built. Signing keys remain exclusively in the sign job.
+# A new release becomes public only with both files and one SHA256SUMS. A release that already exists is updated in place: if that
+# upload breaks off, its files can be a mix until the job is run again, and its notes say so meanwhile.
 set -euo pipefail
 source_tag="${GITHUB_REF_NAME:?}"
 release_tag="$source_tag"
@@ -25,54 +27,62 @@ if [ "$hotfix" = true ]; then
 fi
 source_notes="docs/releases/$release_tag.md"
 test -s "$source_notes"
+if [[ "${APK_VERIFIED:-}" != true || "${MODEL_PACKAGED:-}" != true ]]; then
+  echo "::error::There is no verified signed APK with the analysis model. Nothing was published."
+  exit 1
+fi
+shopt -s nullglob
+apks=(release-artifacts/*.apk)
+bundles=(release-artifacts/*.aab)
+if [[ "${#apks[@]}" != 1 || ! -s "${apks[0]:-}" || "${#bundles[@]}" != 1 || ! -s "${bundles[0]:-}" ]]; then
+  echo "::error::A release needs exactly one signed APK and one Play bundle. Nothing was published."
+  exit 1
+fi
+# Both files must be the ones their own jobs built: those jobs report the checksums, not the download.
+for pair in "${APK_SHA256:-}|${apks[0]}" "${BUNDLE_SHA256:-}|${bundles[0]}"; do
+  want="${pair%%|*}"
+  if [[ ! "$want" =~ ^[0-9a-f]{64}$ || "$(sha256sum < "${pair#*|}" | cut -d' ' -f1)" != "$want" ]]; then
+    echo "::error::${pair##*/} is not the file its build job reported. Nothing was published."
+    exit 1
+  fi
+done
 release_temp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/ig-guard-release.XXXXXX")"
 trap 'rm -rf "$release_temp"' EXIT
+apk_name="Convoy-$release_tag.apk"
+bundle_name="Convoy-$release_tag-play-unsigned.aab"
+mv "${apks[0]}" "$release_temp/$apk_name"
+mv "${bundles[0]}" "$release_temp/$bundle_name"
+(cd "$release_temp" && sha256sum "$apk_name" "$bundle_name" > SHA256SUMS)
+release_assets=("$release_temp/$apk_name" "$release_temp/$bundle_name" "$release_temp/SHA256SUMS")
 release_notes="$release_temp/notes.md"
 cp "$source_notes" "$release_notes"
 if [ "$hotfix" = true ]; then
   printf '\nHotfix source: `%s` (tag `%s`). The original `%s` source tag is unchanged.\n' "$release_commit" "$source_tag" "$release_tag" >> "$release_notes"
 fi
 run_url="${GITHUB_SERVER_URL:-https://github.com}/$release_repo/actions/runs/${GITHUB_RUN_ID:?}"
-release_assets=()
-shopt -s nullglob
-if [[ "${BUILD_RESULT:-}" = success && "${ARTIFACT_NAME:-}" = ig-guard-signed-apk &&
-      "${APK_VERIFIED:-}" = true && "${MODEL_PACKAGED:-}" != true ]]; then
-  # A signed build must have packaged the model; never publish a model-free APK or quietly fall back to notes.
-  echo "::error::The build produced a verified signed APK but no APK with the analysis model. Nothing was published."
-  exit 1
-fi
-if [[ "${BUILD_RESULT:-}" = success && "${ARTIFACT_NAME:-}" = ig-guard-signed-apk &&
-      "${APK_VERIFIED:-}" = true && "${MODEL_PACKAGED:-}" = true && "${DOWNLOAD_RESULT:-}" = success ]]; then
-  candidates=(release-artifacts/*.apk)
-  if [[ "${#candidates[@]}" = 1 && -s "${candidates[0]}" ]]; then
-    apk_name="Convoy-$release_tag.apk"
-    cp "${candidates[0]}" "$release_temp/$apk_name"
-    (cd "$release_temp" && sha256sum "$apk_name" > SHA256SUMS)
-    release_assets=("$release_temp/$apk_name" "$release_temp/SHA256SUMS")
-  fi
-fi
-if [ "$hotfix" = true ] && [ "${#release_assets[@]}" = 0 ]; then
-  echo "::error::A hotfix requires a verified signed APK. Existing release notes and assets are unchanged."
-  exit 1
-fi
-if [[ "${#release_assets[@]}" -gt 0 ]]; then
-  printf '\n## Build artifact\nSigned APK verified by the build job; SHA256SUMS accompanies the download.\n\nThe APK includes the analysis model (about 1.1 GB). The source repository does not contain the model file.\n\nWorkflow: %s\n' "$run_url" >> "$release_notes"
-else
-  printf '\n## Build artifact\nSigned APK unavailable for this run. This publication contains the update log; existing release assets, if any, are unchanged.\n\nBuild result: %s. Workflow: %s\n' "${BUILD_RESULT:-unknown}" "$run_url" >> "$release_notes"
-fi
+{
+  printf '\n## Files\n'
+  printf -- '- `%s`: the app for both phones. Signed, and verified by the sign job. It includes the analysis model (about 1.1 GB). The source repository does not contain the model file.\n' "$apk_name"
+  printf -- '- `%s`: for the developer only. The Google Play edition as an app bundle. It is unsigned and cannot be installed; it must be signed with the upload key before it goes to Google Play.\n' "$bundle_name"
+  printf -- '- `SHA256SUMS`: the checksums of both files.\n\nWorkflow: %s\n' "$run_url"
+} >> "$release_notes"
+existing=false
 if gh release view "$release_tag" --repo "$release_repo" >/dev/null 2>&1; then
-  gh release edit "$release_tag" --repo "$release_repo" --title "Convoy $release_tag" --notes-file "$release_notes" "${release_flags[@]}"
+  existing=true
+elif [ "$hotfix" = true ]; then
+  echo "::error::The original release must exist before publishing its hotfix."
+  exit 1
 else
-  if [ "$hotfix" = true ]; then
-    echo "::error::The original release must exist before publishing its hotfix."
-    exit 1
-  fi
-  gh release create "$release_tag" --repo "$release_repo" --verify-tag --title "Convoy $release_tag" --notes-file "$release_notes" "${release_flags[@]}"
+  # A draft is visible to maintainers only. It becomes public below, once every file is in it.
+  gh release create "$release_tag" --repo "$release_repo" --verify-tag --draft --title "Convoy $release_tag" --notes-file "$release_notes"
 fi
-if [[ "${#release_assets[@]}" -gt 0 ]]; then
-  if ! gh release upload "$release_tag" "${release_assets[@]}" --repo "$release_repo" --clobber; then
+if ! gh release upload "$release_tag" "${release_assets[@]}" --repo "$release_repo" --clobber; then
+  if [ "$existing" = true ]; then
     cp "$source_notes" "$release_notes"
-    printf '\n## Build artifact\nSigned APK asset upload was incomplete. The update log is published; inspect existing assets and the workflow before downloading.\n\nWorkflow: %s\n' "$run_url" >> "$release_notes"
+    printf '\n## Files\nThe last upload of the files was incomplete. Do not download them until this note is gone.\n\nWorkflow: %s\n' "$run_url" >> "$release_notes"
     gh release edit "$release_tag" --repo "$release_repo" --notes-file "$release_notes"
   fi
+  echo "::error::The upload was incomplete. Run this job again; a new release stays an unpublished draft until then."
+  exit 1
 fi
+gh release edit "$release_tag" --repo "$release_repo" --title "Convoy $release_tag" --notes-file "$release_notes" --draft=false "${release_flags[@]}"

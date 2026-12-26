@@ -34,7 +34,8 @@ class ChildReleaseTest {
         ParentUiAuthFixture.autoApprove=true
         prefs.edit().clear().commit();ctx.deleteDatabase("family_evidence.db")
         shadowOf(ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).setIsDeviceSecure(true)
-        GuardEngine.setRole(ctx,"parent");GuardEngine.setPin(ctx,secret)
+        // A phone updated from a version that kept the password readable: until the parent wrote it down it can still be shown.
+        GuardEngine.setRole(ctx,"parent");GuardEngine.setPin(ctx,secret);prefs.edit().putString("parent_master_password",secret).commit()
     }
     private fun all(v:View):List<View> = listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap{all(v.getChildAt(it))}else emptyList()
     private fun call(a:MainActivity,name:String,vararg args:Any?){MainActivity::class.java.declaredMethods.first{it.name==name && it.parameterCount==args.size}.apply{isAccessible=true}.invoke(a,*args)}
@@ -125,12 +126,12 @@ class ChildReleaseTest {
             assertFalse(prefs.contains("parent_master_password"));assertFalse(prefs.contains("parent_share_verifier"))
             fun pairing()=MainActivity::class.java.getDeclaredField("parentPairing").apply{isAccessible=true}.get(a)
             assertNull("no pairing starts before a new password",pairing())
-            assertTrue(texts().any{it.contains("不能再用於新的配對")&&it.contains("no longer works for the new pairing")})
+            assertTrue(texts().any{it.contains("不能再用於新的配對")})
             val next="ChosenAfter417!"
             all(latest().window!!.decorView).filterIsInstance<android.widget.EditText>().single().setText(next)
-            button("儲存新密碼 · Save new password")!!.performClick()
+            button("儲存新密碼")!!.performClick()
             waitFor("the pairing sheet"){pairing()!=null}
-            assertEquals(next,GuardEngine.getPin(ctx))
+            assertTrue(GuardEngine.verifyParentPassword(ctx,next));assertNull("no readable copy",GuardEngine.readableMasterPassword(ctx))
             // simulate the child that still holds the old family
             GuardEngine.setRole(ctx,"unconfigured")
             prefs.edit().remove("parent_signing_public").remove("parent_master_password").remove("parent_share_verifier").commit()
@@ -145,8 +146,8 @@ class ChildReleaseTest {
     // ---- second review: what the parent is told once the reset has gone out ----
     private fun openLeaveSheetWith(outcome:GuardEngine.ReleaseOutcome,a:MainActivity){
         GuardEngine.releaseOverride={_,_->outcome}
-        confirmLeave(a);button("繼續")!!.performClick()
-        waitFor("release result"){button("我已記下，繼續")!=null}
+        confirmLeave(a);button(L("繼續","Continue"))!!.performClick()
+        waitFor("release result"){button(L("我已記下，繼續","I have written it down, continue"))!=null}
     }
     @org.junit.After fun clearOverride(){GuardEngine.releaseOverride=null;TestKeyStore.failEcGeneration=false}
     @Test fun onceTheResetIsAcceptedCancelIsReplacedByAClearChoice() {
@@ -222,27 +223,25 @@ class ChildReleaseTest {
             assertTrue("the reset stays queued, so \"sent, not confirmed\" stays true",FamilyEvidence(ctx).use{it.pendingCount(topic)}>0)
         } finally {publishing.countDown();GuardEngine.beforeDeliveryWorkerEndsForTest=null}
     }
-    @Test fun anUnconfirmedResetSaysTheChildMayBeReleasedInBothLanguages() {
+    @Test fun anUnconfirmedResetSaysTheChildMayBeReleased() {
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
             openLeaveSheetWith(GuardEngine.ReleaseOutcome.valueOf("SENT_UNCONFIRMED"),a)
-            assertTrue(texts().any{it.contains("可能已送出")&&it.contains("may have been sent")})
+            assertTrue(texts().any{it.contains("可能已送出")})
             assertFalse(texts().any{it.contains("未能送出")})
             assertNull("no plain Cancel: the child may already be released",button("取消"))
         } finally {c.pause().stop().destroy()}
     }
     /** A sent or possibly sent release says it acts when the child next connects, up to 10 days, and the child still shows as monitored. */
     @Test fun aSentReleaseSaysItCanTakeUpToTenDaysInBothLanguages() {
-        for (outcome in listOf(GuardEngine.ReleaseOutcome.SENT,GuardEngine.ReleaseOutcome.valueOf("SENT_UNCONFIRMED"))) {
-            prefs.edit().clear().commit();ctx.deleteDatabase("family_evidence.db");GuardEngine.setRole(ctx,"parent");GuardEngine.setPin(ctx,secret)
+        for (outcome in listOf(GuardEngine.ReleaseOutcome.SENT,GuardEngine.ReleaseOutcome.valueOf("SENT_UNCONFIRMED"))) for (language in listOf("zh","en")) {
+            prefs.edit().clear().commit();ctx.deleteDatabase("family_evidence.db");GuardEngine.setRole(ctx,"parent");GuardEngine.setPin(ctx,secret);Lang.choose(ctx,language)
             val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
             try {
                 openLeaveSheetWith(outcome,a)
-                val text=texts().first{it.contains("解除指令")&&it.contains("中繼")&&it.contains("未設定")}
-                assertTrue(text,text.contains("下次連線")&&text.contains("10 天")&&text.contains("受監察"))
-                assertTrue(text,text.contains("next comes online")&&text.contains("up to 10 days")&&text.contains("monitored"))
-                assertTrue("the Chinese text comes first",text.indexOf("10 天")<text.indexOf("up to 10 days"))
-            } finally {c.pause().stop().destroy()}
+                val text=texts().first{it.contains(L("10 天","up to 10 days"))}
+                assertTrue(text,if(language=="zh")text.contains("解除指令")&&text.contains("下次連線")&&text.contains("受監察") else text.contains("release")&&text.contains("next comes online")&&text.contains("monitored"))
+            } finally {c.pause().stop().destroy();Lang.choose(ctx,"auto")}
         }
     }
 
@@ -303,16 +302,17 @@ class ChildReleaseTest {
         }
     }
 
-    // ---- the remote reset toast and the pairing wording ----
-    @Test fun theRemoteResetToastSaysItCanTakeUpToTenDaysInBothLanguages() {
+    // ---- the remote reset message and the pairing wording ----
+    private fun message()=(ShadowDialog.getLatestDialog() as? android.app.AlertDialog)?.takeIf{it.isShowing}?.findViewById<TextView>(android.R.id.message)?.text?.toString()
+    @Test fun theRemoteResetMessageSaysItCanTakeUpToTenDaysAndStaysUntilItIsRead() {
         withRelay("accept"){_->
             val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
             try {
                 call(a,"sendParentCommand",true);idle();answer(a)
-                waitFor("the sent toast"){org.robolectric.shadows.ShadowToast.getTextOfLatestToast()?.contains("指令已發送")==true}
-                val text=org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
-                assertTrue(text,text.contains("10 天")&&text.contains("受監察")&&text.contains("up to 10 days")&&text.contains("monitored"))
-                assertTrue("Chinese first",text.indexOf("10 天")<text.indexOf("up to 10 days"))
+                waitFor("the sent message"){message()?.contains("指令已發送")==true}
+                val text=message()!!
+                assertTrue(text,text.contains("10 天")&&text.contains("受監察"))
+                val (_,english)=GuardEngine.releaseDelayNotice();assertTrue(english,english.contains("up to 10 days")&&english.contains("monitored"))
             } finally {c.pause().stop().destroy()}
         }
     }
@@ -323,21 +323,20 @@ class ChildReleaseTest {
             try {
                 openLeaveSheetWith(outcome,a)
                 val text=texts().first{it.startsWith("解除指令")}
-                assertTrue(text,text.contains("QR 碼重新配對"));assertFalse(text,text.contains("用邀請"))
-                if(outcome==GuardEngine.ReleaseOutcome.SENT){assertTrue(text,text.contains("with the QR code"));assertFalse(text,text.contains("invite"))}
+                assertTrue(text,text.contains("QR 碼重新配對"));assertFalse(text,text.contains("邀請"))
             } finally {c.pause().stop().destroy()}
         }
     }
 
-    // ---- recovery texts: what 6.0 really offers (QR pairing under "加入子女 · Add a child"), in both languages ----
-    @Test fun theUncertainReleaseHasItsEnglishHalf() {
+    // ---- recovery texts: what 6.0 really offers (QR pairing under 「加入子女」) ----
+    @Test fun theUncertainReleaseHasItsEnglishText() {
+        Lang.choose(ctx,"en")
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
             openLeaveSheetWith(GuardEngine.ReleaseOutcome.SENT_UNSURE,a)
-            val text=texts().first{it.startsWith("解除指令")}
-            assertTrue(text,text.contains(" / The release was sent")&&text.contains("may not have received it")&&text.contains("paired again by QR code"))
-            assertTrue("Chinese first",text.indexOf("可能沒有收到")<text.indexOf("may not have received"))
-        } finally {c.pause().stop().destroy()}
+            val text=texts().first{it.startsWith("The release was sent")}
+            assertTrue(text,text.contains("may not have received it")&&text.contains("paired again by QR code"))
+        } finally {c.pause().stop().destroy();Lang.choose(ctx,"auto")}
     }
     private fun openRecovery(a:MainActivity) {
         call(a,"navigateTo","settings")
@@ -358,7 +357,7 @@ class ChildReleaseTest {
             waitFor("result"){button("我已記下，繼續")!=null}
             button("我已記下，繼續")!!.performClick();idle()
             val text=shownTexts().first{it.contains("可能已收到解除指令")}
-            assertTrue(text,text.contains("「加入子女」以 QR 碼重新配對")&&text.contains("by QR code under “Add a child”"))
+            assertTrue(text,text.contains("「加入子女」以 QR 碼重新配對"))
             assertFalse(text,text.contains("邀請"))
         } finally {c.pause().stop().destroy()}
     }
@@ -376,9 +375,9 @@ class ChildReleaseTest {
             button("繼續")!!.performClick()
             waitFor("result"){button("我已記下，繼續")!=null}
             button("我已記下，繼續")!!.performClick()
-            waitFor("the deletion toast"){org.robolectric.shadows.ShadowToast.getTextOfLatestToast()?.contains("子女手機如已解除")==true}
-            val text=org.robolectric.shadows.ShadowToast.getTextOfLatestToast()
-            assertTrue(text,text.contains("「加入子女」以 QR 碼重新配對")&&text.contains("by QR code under “Add a child”"))
+            waitFor("the deletion message"){message()?.contains("子女手機如已解除")==true}
+            val text=message()!!
+            assertTrue(text,text.contains("「加入子女」以 QR 碼重新配對"))
             assertFalse(text,text.contains("邀請"))
         } finally {c.pause().stop().destroy();CloudRelay.endpoint=BuildConfig.RELAY_BASE_URL;server.shutdown()}
     }
@@ -397,11 +396,10 @@ class ChildReleaseTest {
             button("繼續")!!.performClick()
             waitFor("result"){button("我已記下，繼續")!=null}
             button("我已記下，繼續")!!.performClick()
-            waitFor("the kept-room toast"){org.robolectric.shadows.ShadowToast.getTextOfLatestToast()?.contains("舊中繼房間未刪除")==true}
+            waitFor("the kept-room message"){message()?.contains("舊中繼房間未刪除")==true}
             Thread.sleep(500);idle()
             assertEquals("no DELETE may overtake the unconfirmed release",0,server.requestCount)
             assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))
-            assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("was not deleted"))
         } finally {c.pause().stop().destroy();CloudRelay.endpoint=BuildConfig.RELAY_BASE_URL;server.shutdown()}
     }
 }

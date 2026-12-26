@@ -17,7 +17,7 @@ import org.robolectric.shadows.ShadowToast
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class CollectionGuideTest : UploadTestBase() {
-    @Before fun clearImport() { InstagramImport.dismiss(); InstagramImport.running = false }
+    @Before fun clearImport() { InstagramImport.cancel(); InstagramImport.dismiss() }
     @After fun clearAfter() { InstagramImport.dismiss(); shadowOf(ctx).checkActivities(false) }
 
     private fun launch(): ActivityController<MainActivity> = Robolectric.buildActivity(MainActivity::class.java).setup().also { UiSupport.nav(it.get(), "overview") }
@@ -42,7 +42,7 @@ class CollectionGuideTest : UploadTestBase() {
             assertTrue("$order", order.all { it >= 0 } && order == order.sorted())
             assertEquals(ScoresChildCopy.EXPORT_GUIDE_TITLE, (tagged(c, "scores_export_guide_link") as android.widget.TextView).text.toString())
             val text = UiSupport.texts(c.get().window.decorView).joinToString("\n")
-            for (needle in listOf("Messages only", "four days", "Meta's", ScoresChildCopy.CLOUD_TITLE)) assertFalse("$needle is in the sheet, not on the card", text.contains(needle))
+            for (needle in listOf("只選「訊息」", "四天", "Instagram（Meta）", ScoresChildCopy.CLOUD_TITLE)) assertFalse("$needle is in the sheet, not on the card", text.contains(needle))
             for (tag in listOf("scores_export_guide", "scores_cloud_title", "scores_cloud_drive", "scores_cloud_dropbox")) assertTrue(tag, views.none { it.tag == tag })
         } finally { c.pause().stop().destroy() }
     }
@@ -52,7 +52,7 @@ class CollectionGuideTest : UploadTestBase() {
         try {
             val sheet = openGuide(c)
             val text = UiSupport.texts(sheet.window!!.decorView).joinToString("\n")
-            for (needle in listOf(ScoresChildCopy.EXPORT_GUIDE_TITLE, "Messages only", "JSON", "four days", ScoresChildCopy.EXPORT_GUIDE_NOTE, ScoresChildCopy.CLOUD_TITLE, ScoresChildCopy.CLOUD_NOTICE)) assertTrue(needle, text.contains(needle))
+            for (needle in listOf(ScoresChildCopy.EXPORT_GUIDE_TITLE, "只選「訊息」", "JSON", "四天", ScoresChildCopy.EXPORT_GUIDE_NOTE, ScoresChildCopy.CLOUD_TITLE, ScoresChildCopy.CLOUD_NOTICE)) assertTrue(needle, text.contains(needle))
             for (tag in listOf("scores_export_guide", "scores_cloud_title", "scores_cloud_drive", "scores_cloud_dropbox")) inSheet(sheet, tag)
             UiSupport.all(sheet.window!!.decorView).filterIsInstance<android.widget.Button>().single { it.text.toString() == "關閉" }.performClick(); idle()
             assertFalse(sheet.isShowing)
@@ -91,7 +91,7 @@ class CollectionGuideTest : UploadTestBase() {
             assertEquals(ScoresChildCopy.DOWNLOADS_URI, sent.getParcelableExtra<android.net.Uri>(android.provider.DocumentsContract.EXTRA_INITIAL_URI))
         } finally { c.pause().stop().destroy() }
         // The type filter is a convenience: a file that is not an Instagram export is refused by its content, whatever its name.
-        assertNotEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream("not an export".toByteArray()), "message_1.json").result)
+        assertNotEquals(ImportResult.OK, InstagramImport.run(ctx, java.io.ByteArrayInputStream("not an export".toByteArray())).result)
         assertEquals(0, count("risk_store"))
     }
     @Test fun theOptionalCloudExportOpensOnlyAfterTheNoticeIsConfirmed() {
@@ -100,7 +100,7 @@ class CollectionGuideTest : UploadTestBase() {
         try {
             val sheet = openGuide(c)
             val text = UiSupport.texts(sheet.window!!.decorView).joinToString("\n")
-            for (needle in listOf("Meta's", "never sees it", "under that provider's terms")) assertTrue(needle, text.contains(needle))
+            for (needle in listOf("Instagram（Meta）", "Convoy 不會看到你的密碼", "受該服務的條款約束")) assertTrue(needle, text.contains(needle))
             inSheet(sheet, "scores_cloud_drive").performClick(); shadowOf(android.os.Looper.getMainLooper()).idle()
             assertNull("one tap only shows the notice", shadowOf(c.get()).nextStartedActivity)
             val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog
@@ -127,7 +127,7 @@ class CollectionGuideTest : UploadTestBase() {
             .put("messages", org.json.JSONArray().put(org.json.JSONObject().put("sender_name", "Bea Friend").put("timestamp_ms", at).put("content", "invented test words")))
             .toString().toByteArray()
     }
-    private fun import(bytes: ByteArray) = InstagramImport.run(ctx, java.io.ByteArrayInputStream(bytes), "message_1.json")
+    private fun import(bytes: ByteArray) = InstagramImport.run(ctx, java.io.ByteArrayInputStream(bytes))
 
     @Test fun aSuccessfulImportSchedulesAOneShotRunThatNeedsChargingButNotIdle() {
         activate(ScoresMethod.UPLOAD)
@@ -162,7 +162,7 @@ class CollectionGuideTest : UploadTestBase() {
         activate(ScoresMethod.UPLOAD)
         InstagramImport.last = import(export())
         val c = launch()
-        try { assertEquals(1, UiSupport.texts(c.get().window.decorView).count { it.contains("Analysis runs while the phone is charging.") && it.contains("分析會在手機充電時進行。") }) } finally { c.pause().stop().destroy() }
+        try { assertEquals(1, UiSupport.texts(c.get().window.decorView).count { it.contains("分析會在手機充電時進行。") }) } finally { c.pause().stop().destroy() }
     }
     // ---------- C4: weekly reminder ----------
     private val day = 86_400_000L

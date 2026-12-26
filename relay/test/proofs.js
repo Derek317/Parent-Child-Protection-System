@@ -12,18 +12,21 @@ export function family(token = vector.token, identity = vector) {
   return { token, scope, room, capability, capability_hash: sha(capability), publicKey: identity.publicKey, privateKey: identity.privateKey };
 }
 
-export function header(f, role = 'parent', nonce = randomUUID()) {
+export function header(f, role = 'parent', nonce = randomUUID(), purpose = 'igguard-relay-auth-v1') {
   let auth;
   if (role === 'child') auth = { v: 1, role, room: f.room, scope: f.scope, capability: f.capability };
   else {
     auth = { v: 1, role, room: f.room, scope: f.scope, public_key: f.publicKey,
       capability_hash: f.capability_hash, ts_ms: Date.now(), nonce };
-    const text = ['igguard-relay-auth-v1','parent',f.room,f.scope,auth.ts_ms,nonce,f.capability_hash].join('\n');
+    const text = [purpose,'parent',f.room,f.scope,auth.ts_ms,nonce,f.capability_hash].join('\n');
     const key = createPrivateKey({ key: Buffer.from(f.privateKey, 'base64url'), type: 'pkcs8', format: 'der' });
     auth.signature = sign('sha256', Buffer.from(text), key).toString('base64url');
   }
   return 'IGGuard ' + Buffer.from(JSON.stringify(auth)).toString('base64url');
 }
+
+/** The proof that deletes a room. */
+export const removal = f => header(f, 'parent', randomUUID(), 'igguard-relay-delete-v1');
 
 export function childIdentity() {
   const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });

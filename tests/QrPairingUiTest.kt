@@ -120,7 +120,7 @@ class QrPairingUiTest {
                 save(dialog, "qr-parent-ready-${suffix(bright)}")
                 // The accept step is confirmed with the device's own lock, never a typed parent password.
                 val acceptTexts = all(dialog.window!!.decorView).filterIsInstance<TextView>().map { it.text.toString() }
-                assertTrue(acceptTexts.any { it.contains("用此手機的螢幕鎖或生物辨識確認") && it.contains("this phone's screen lock or biometric") })
+                assertTrue(acceptTexts.any { it.contains("用此手機的螢幕鎖或生物辨識確認") })
                 assertTrue(acceptTexts.none { it.contains("密碼") || it.contains("password", ignoreCase = true) })
                 assertTrue(link.accept())
                 fun texts() = all(dialog.window!!.decorView).filterIsInstance<TextView>().map { it.text.toString() }
@@ -193,7 +193,7 @@ class QrPairingUiTest {
                 val waiting = all(dialog.window!!.decorView)
                 assertTrue((waiting.single { it.tag == "child_wait_time" } as TextView).text.toString().let { it.startsWith("已等候 0:0") && (it.contains("尚餘 10:00") || it.contains("尚餘 9:5")) })
                 assertTrue((waiting.single { it.tag == "child_wait_hint" } as TextView).text.contains("家長手機可能已停止這次配對"))
-                assertTrue(waiting.filterIsInstance<Button>().any { it.text == "取消 · Cancel" && it.isShown })
+                assertTrue(waiting.filterIsInstance<Button>().any { it.text == "取消" && it.isShown })
                 rooms.rooms[1].deliver(bare.accept(FamilySecurity.passwordVerifier(QrPairing.PASSWORD), System.currentTimeMillis())!!.complete)
                 assertNotNull(done)
                 field(a, "childPairingStored").set(a, true); call(a, "fillChildPairing")
@@ -229,7 +229,7 @@ class QrPairingUiTest {
         try {
             call(a, "navigateTo", "child_setup"); call(a, "showChildPairingSheet"); val dialog = sheet(a)
             // A refused QR makes startChildPairing's link without a key or a relay room: it gives us the production result handler.
-            call(a, "startChildPairing", "not-a-qr")
+            call(a, "startChildPairing", "not-a-qr", false)
             val onResult = ChildPairingLink::class.java.getDeclaredField("onResult").apply { isAccessible = true }.get(field(a, "childPairing").get(a)) as (ChildPairing.Result) -> Unit
             val parent = FamilySecurity.newSigningIdentity(); val bare = QrPairing.bareParent(parent)
             val start = bare.start(parent.publicKey, System.currentTimeMillis())
@@ -253,7 +253,7 @@ class QrPairingUiTest {
             assertEquals("the bottom navigation is shown", View.VISIBLE, (field(a, "bottomNav").get(a) as View).visibility)
             assertNotNull("the status line is shown", (field(a, "statusText").get(a) as View).parent)
             assertTrue("no way back to the role choice", all(a.window.decorView).none { it.contentDescription == "返回身份選擇" })
-            assertEquals("role services synced", PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            assertEquals("role services synced", if (BuildConfig.CAPTURE_SERVICES) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
                 a.packageManager.getComponentEnabledSetting(android.content.ComponentName(a, IgNotificationListener::class.java)))
             assertEquals("the child is told", "已完成家庭配對。", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         } finally { c.pause().stop().destroy() }
@@ -319,7 +319,7 @@ class QrPairingUiTest {
         val qr = QrPairing.bareParent(parent).start(parent.publicKey, System.currentTimeMillis() + 3 * 60_000L).qrText
         call(a, "onQrScanned", qr)
         assertTrue(views().none { it.tag == "join_family" })
-        assertTrue(views().filterIsInstance<TextView>().any { it.text.contains("日期和時間") && it.text.contains("date and time") })
+        assertTrue(views().filterIsInstance<TextView>().any { it.text.contains("日期和時間") })
     }
     @Test fun twoBadQrCodesInARowLeaveAScanner() = withChildSheet(true) { a, views ->
         repeat(2) { call(a, "onQrScanned", "not a convoy code"); assertNotNull(field(a, "pairingScanner").get(a)); assertTrue(views().any { it.tag == "qr_scanner" }) }
@@ -355,7 +355,7 @@ class QrPairingUiTest {
                 assertTrue("font scale $scale: button bottom ${at.bottom} inside ${visible.bottom}", at.bottom in 1..visible.bottom)
                 val parent = button.parent as ViewGroup
                 val warning = parent.getChildAt(parent.indexOfChild(button) + 1)
-                assertTrue(all(warning).filterIsInstance<TextView>().any { it.text.toString() == "只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。\nScan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person." })
+                assertTrue(all(warning).filterIsInstance<TextView>().any { it.text.toString() == "只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。" })
                 val bitmap = Bitmap.createBitmap(360, 640, Bitmap.Config.ARGB_8888); shell.draw(Canvas(bitmap))
                 File("build/test-screenshots/child-setup-font-$scale.png").apply { parentFile?.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             } finally { c.pause().stop().destroy(); RuntimeEnvironment.setFontScale(1f) }
@@ -391,7 +391,7 @@ class QrPairingUiTest {
                 call(a, "navigateTo", "overview")
                 val shell = field(a, "screenShell").get(a) as View
                 assertNotNull(shell.findViewWithTag<View>("child_not_verified"))
-                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對以核實") })
+                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對 · Pair again") })
                 shell.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY)); shell.layout(0, 0, 390, 844)
                 val bitmap = Bitmap.createBitmap(390, 844, Bitmap.Config.ARGB_8888); shell.draw(Canvas(bitmap))
                 File("build/test-screenshots/qr-parent-banner-not-verified-${suffix(bright)}.png").apply { parentFile?.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -417,7 +417,7 @@ class QrPairingUiTest {
                 assertTrue(texts.contains(card))
                 assertTrue(texts.none { it.contains("等待子女手機") || it.contains("已收到子女回報") || it.contains("子女回報逾時") })
                 assertNull(shell.findViewWithTag<View>("child_not_verified"))
-                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對 · Pair again") })
+                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對") })
                 shell.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY)); shell.layout(0, 0, 390, 844)
                 val bitmap = Bitmap.createBitmap(390, 844, Bitmap.Config.ARGB_8888); shell.draw(Canvas(bitmap))
                 File("build/test-screenshots/qr-parent-banner-$tag-${suffix(bright)}.png").apply { parentFile?.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -451,7 +451,7 @@ class QrPairingUiTest {
             accept().performClick(); idle(); complete(false)
             assertNull(GuardEngine.pinnedChildKey(ctx)); assertEquals(before, GuardEngine.captureRelaySession(ctx))
             // (a) Accept with a successful fresh authentication: the session changes and the parent stays unlocked.
-            accept().performClick(); idle(); complete(true)
+            accept().performClick(); idle(); complete(true); awaitArchiveMove()
             assertNotNull(GuardEngine.pinnedChildKey(ctx)); assertNotEquals(before, GuardEngine.captureRelaySession(ctx))
             assertTrue("unlocked after Accept", unlocked())
             // The Accept action's own renderUi closed the sheet (the session changed) and the overview carries the status.
@@ -493,7 +493,7 @@ class QrPairingUiTest {
             assertTrue(child.onReply(rooms.rooms[0].records().single(), System.currentTimeMillis()))
             assertTrue(link.enterDigits((child.state as CS.ShowingDigits).digits))
             all(dialog.window!!.decorView).filterIsInstance<Button>().single { it.tag == "pairing_accept" }.performClick(); idle()
-            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); idle()
+            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); awaitArchiveMove()
             assertTrue(rotated); assertNotNull(GuardEngine.pinnedChildKey(ctx))
             assertNotEquals("the rotation changed the session after the pairing", link.acceptedSession, GuardEngine.captureRelaySession(ctx))
             assertFalse("the later change locks the parent", unlocked())
@@ -511,11 +511,11 @@ class QrPairingUiTest {
             val shell = field(a, "screenShell").get(a) as View
             assertNotNull(shell.findViewWithTag<View>("child_pairing_pending"))
             val cancel = shell.findViewWithTag<Button>("cancel_pairing")
-            assertTrue("overlay-protected", cancel is ObscuredAwareButton); assertTrue(cancel.text.contains("取消並重新配對 · Cancel and pair again"))
+            assertTrue("overlay-protected", cancel is ObscuredAwareButton); assertTrue(cancel.text.contains("取消並重新配對"))
             shadowOf(ctx.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).setIsDeviceSecure(true)
             cancel.performClick(); idle()
             assertNotNull("nothing happens before the fresh authentication", GuardEngine.pinnedChildKey(ctx))
-            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); idle()
+            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); awaitArchiveMove()
             assertNull(GuardEngine.pinnedChildKey(ctx)); assertFalse(GuardEngine.childPairingPending(ctx)); assertTrue(GuardEngine.childPairingCancelled(ctx))
             assertTrue("the QR sheet opens", sheet(a).isShowing)
             sheet(a).dismiss(); call(a, "navigateTo", "overview"); idle()
@@ -526,17 +526,16 @@ class QrPairingUiTest {
     }
 
     @Test fun parentOverviewSaysPlainlyThatTheChildWasRemotelyReset() =
-        unpairedOverview("child_remote_reset", "child_remote_reset", "已遠端重設 · Remotely reset",
-            listOf("子女手機已遠端重設", "沒有與任何子女手機配對", "請用 QR 碼重新配對", "The child phone was remotely reset", "not paired with any child phone", "Pair again with the QR code"))
+        unpairedOverview("child_remote_reset", "child_remote_reset", "已遠端重設",
+            listOf("子女手機已遠端重設", "沒有與任何子女手機配對", "請用 QR 碼重新配對"))
 
     @Test fun parentOverviewSaysPlainlyThatARolledBackPhoneIsNotPaired() =
-        unpairedOverview("child_pairing_failed", "child_pairing_failed", "未與任何子女手機配對 · Not paired with any child phone",
-            listOf("上次配對未完成", "此手機現時沒有與任何子女手機配對", "之前的配對亦已結束", "請用 QR 碼重新配對",
-                "This phone is now not paired with any child phone", "any earlier pairing has ended", "Pair again with the QR code"))
+        unpairedOverview("child_pairing_failed", "child_pairing_failed", "未與任何子女手機配對",
+            listOf("上次配對未完成", "此手機現時沒有與任何子女手機配對", "之前的配對亦已結束", "請用 QR 碼重新配對"))
 
     @Test fun parentOverviewSaysThatAnEarlierUnverifiedChildIsNotReleasedYet() =
-        unpairedOverview("child_pairing_failed", "child_pairing_failed", "未與任何子女手機配對 · Not paired with any child phone",
-            listOf("上次配對未完成", "之前的子女手機尚未解除", "The earlier child phone is not released yet", "Pair again with the QR code"), held = """[{"token":"${java.util.UUID.randomUUID()}"}]""")
+        unpairedOverview("child_pairing_failed", "child_pairing_failed", "未與任何子女手機配對",
+            listOf("上次配對未完成", "之前的子女手機尚未解除", "QR 碼重新配對"), held = """[{"token":"${java.util.UUID.randomUUID()}"}]""")
 
     @Test fun parentOverviewSaysThatThePreviousChildIsStillPairedUntilGotIt() {
         GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
@@ -546,8 +545,8 @@ class QrPairingUiTest {
             call(a, "navigateTo", "overview")
             fun note() = (field(a, "screenShell").get(a) as View).findViewWithTag<View>("child_pairing_restored")
             val text = all(note()).filterIsInstance<TextView>().joinToString { it.text.toString() }
-            assertTrue(text, text.contains("新的配對未有完成") && text.contains("之前的配對已保留") && text.contains("the previous pairing is kept"))
-            val buttons = all(note()).filterIsInstance<Button>(); assertTrue("a phone that was reset can be paired again", buttons.any { it.text.contains("Pair again") })
+            assertTrue(text, text.contains("新的配對未有完成") && text.contains("之前的配對已保留"))
+            val buttons = all(note()).filterIsInstance<Button>(); assertTrue("a phone that was reset can be paired again", buttons.any { it.text.contains("重新配對") })
             buttons.single { it.text.contains("知道了") }.performClick(); idle()
             assertNull(note()); assertFalse(GuardEngine.previousChildRestored(ctx)); assertNotNull(GuardEngine.pinnedChildKey(ctx))
         } finally { c.pause().stop().destroy() }

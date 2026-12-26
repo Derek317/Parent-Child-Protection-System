@@ -19,6 +19,27 @@ internal object RiskModelSpec {
 /** [speaker] is "child" or "other". */
 internal data class RiskMessage(val speaker: String, val text: String)
 
+/** A message kept for analysis; [unread] until an analysis has included all of it. */
+internal class StoredRiskMessage(val seq: Long, val unread: Boolean, val message: RiskMessage)
+
+/**
+ * A chat is analysed in blocks of at most [RiskModelSpec.WINDOW] messages, the size the model was tested with; its highest score
+ * counts. The newest message no analysis has included ends the block, so the newest messages always come first; an older block
+ * also gets [OVERLAP] messages that follow it, so what crosses the edge between two blocks is seen together once.
+ */
+internal object RiskBlocks {
+    const val OVERLAP = 5
+    /** Blocks of one run, over all chats: a bound on time and heat. What is left waits for the next run. */
+    const val PER_RUN = 60
+    /** [unread] is for a chat's messages, oldest first. Null when there is nothing left to read. */
+    fun next(unread: List<Boolean>): IntRange? {
+        val newest = unread.lastIndexOf(true)
+        if (newest < 0) return null
+        val end = minOf(maxOf(newest + OVERLAP, RiskModelSpec.WINDOW - 1), unread.lastIndex)
+        return maxOf(0, end - RiskModelSpec.WINDOW + 1)..end
+    }
+}
+
 internal object RiskPrompt {
     /** Python's str.split() whitespace, which differs from Char.isWhitespace (U+001C..1F, U+0085, U+00A0 ...). */
     private fun isPythonSpace(c: Char) = c.code.let {
@@ -50,9 +71,13 @@ internal object RiskPrompt {
             "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 }
 
+/** The model's answer and how many of the newest messages it was given uncut. */
+internal class FittedScore(val logits: FloatArray, val whole: Int)
+
 /**
  * What is fed to the model when the window overflows its context. The prompt, the instruction and the answer tokens are
- * unchanged; only the messages are cut, so a sender cannot pad a thread until it is never scored.
+ * unchanged; only the messages are cut, so a sender cannot pad a thread until it is never scored. Messages that were left out or
+ * shortened are not counted as read ([FittedScore.whole]): they get a block of their own.
  */
 internal object RiskFit {
     /** Oldest messages are dropped down to this many; below it the older messages are shortened instead. */
@@ -61,32 +86,35 @@ internal object RiskFit {
     /** The first [cap] characters of the collapsed text, never splitting a surrogate pair. */
     fun shorten(m: RiskMessage, cap: Int): RiskMessage {
         val text = RiskPrompt.collapse(m.text)
-        if (text.length <= cap) return m
-        val end = if (cap > 0 && text[cap - 1].isHighSurrogate()) cap - 1 else cap
-        return RiskMessage(m.speaker, text.substring(0, end))
+        return if (text.length <= cap) m else RiskMessage(m.speaker, cutText(text, cap))
     }
 
     /**
      * Scores the newest window: as is if it fits; else drops the oldest message one at a time down to [MIN_KEPT]; then
-     * shortens every message but the newest (halving a character cap, finally leaving them out). The newest message is
-     * never cut: [RiskContextTooLong] means it does not fit the context by itself. Overflow is found by tokenizing only,
+     * shortens every message but the newest [keep] (halving a character cap, finally leaving them out). Those are
+     * never cut: [RiskContextTooLong] means they do not fit the context by themselves. Overflow is found by tokenizing only,
      * so each failed try is cheap; the scorer runs the model once, on the window that fits.
      */
-    fun score(scorer: RiskScorer, instruction: String, messages: List<RiskMessage>): FloatArray {
+    fun score(scorer: RiskScorer, instruction: String, messages: List<RiskMessage>, keep: Int = 1): FittedScore {
         fun attempt(w: List<RiskMessage>): FloatArray? =
             try { scorer.score(RiskPrompt.render(instruction, w)) } catch (_: RiskContextTooLong) { null }
         var window = messages.takeLast(RiskModelSpec.WINDOW)
-        attempt(window)?.let { return it }
-        while (window.size > MIN_KEPT) { window = window.drop(1); attempt(window)?.let { return it } }
-        val older = window.dropLast(1); val newest = window.takeLast(1)
-        var cap = (older.maxOfOrNull { RiskPrompt.collapse(it.text).length } ?: 0) / 2
+        attempt(window)?.let { return FittedScore(it, window.size) }
+        while (window.size > maxOf(MIN_KEPT, keep)) { window = window.drop(1); attempt(window)?.let { return FittedScore(it, window.size) } }
+        val older = window.dropLast(keep); val newest = window.takeLast(keep)
+        fun length(m: RiskMessage) = RiskPrompt.collapse(m.text).length
+        var cap = (older.maxOfOrNull(::length) ?: 0) / 2
         while (cap > 0) {
-            attempt(older.map { shorten(it, cap) } + newest)?.let { return it }
+            attempt(older.map { shorten(it, cap) } + newest)?.let { return FittedScore(it, newest.size + older.takeLastWhile { m -> length(m) <= cap }.size) }
             cap /= 2
         }
-        return attempt(newest) ?: throw RiskContextTooLong()
+        return FittedScore(attempt(newest) ?: throw RiskContextTooLong(), newest.size)
     }
 }
+
+/** At most [max] UTF-16 units of [text], never ending in half a character. */
+internal fun cutText(text: String, max: Int): String =
+    if (text.length <= max) text else text.take(if (max > 0 && text[max - 1].isHighSurrogate()) max - 1 else max)
 
 internal data class RiskWindowScore(val alert: Double, val flagged: Boolean, val answer: String, val reportScore: Double?)
 

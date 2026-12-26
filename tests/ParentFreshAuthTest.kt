@@ -58,7 +58,9 @@ class ParentFreshAuthTest {
     private fun button(d:android.app.Dialog,text:String)=all(d.window!!.decorView).filterIsInstance<Button>().first{it.text.toString()==text}
     private fun shownSecret():Boolean = ShadowDialog.getShownDialogs().any{it.isShowing && texts(it).any{t->t.contains(secret)}}
 
+    /** Only a phone updated from an earlier version still keeps a password that can be shown. */
     @Test fun masterPasswordIsShownOnlyAfterAFreshAuthenticationEachTime() {
+        prefs.edit().putString("parent_master_password",secret).commit()
         val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
         try {
             val sheet=openKeySheet(a)
@@ -109,7 +111,7 @@ class ParentFreshAuthTest {
             if(dialog!=null && dialog.isShowing)dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick().also{shadowOf(android.os.Looper.getMainLooper()).idle()}
             assertTrue("leaving the parent role must request fresh authentication",prompted(a))
             assertEquals("parent",GuardEngine.getRole(ctx))
-            answer(a,false);assertEquals("parent",GuardEngine.getRole(ctx));assertEquals(secret,prefs.getString("parent_master_password",null))
+            answer(a,false);assertEquals("parent",GuardEngine.getRole(ctx));assertTrue(GuardEngine.verifyParentPassword(ctx,secret))
             call(a,"continueEntryRole")
             (ShadowDialog.getLatestDialog() as? android.app.AlertDialog)?.takeIf{it.isShowing}?.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.performClick().also{shadowOf(android.os.Looper.getMainLooper()).idle()}
             assertTrue(prompted(a));answer(a,true)
@@ -118,7 +120,7 @@ class ParentFreshAuthTest {
             repeat(150){shadowOf(android.os.Looper.getMainLooper()).idle();if(all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().any{it.text.toString()=="我已記下，繼續"})return@repeat;Thread.sleep(100)}
             all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="我已記下，繼續"}.performClick()
             assertEquals("unconfigured",GuardEngine.getRole(ctx))
-            assertFalse("leaving explicitly removes the parent password",prefs.contains("parent_master_password"))
+            assertFalse("leaving explicitly removes the parent password",prefs.contains("parent_share_verifier"))
             assertFalse(prefs.contains("parent_signing_public"))
             assertNull(GuardEngine.pairingBlock(ctx))
             assertNotEquals(publicKey,"")
@@ -197,7 +199,7 @@ class ParentFreshAuthTest {
             addChild()
             assertFalse("the warning comes before any authentication",prompted(a))
             val warning=ShadowDialog.getLatestDialog() as android.app.AlertDialog
-            assertTrue(texts(warning).joinToString(),texts(warning).any{it.contains("解除並停止傳送") && it.contains("released and stop sending")})
+            assertTrue(texts(warning).joinToString(),texts(warning).any{it.contains("解除並停止傳送")})
             warning.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();idle()
             assertFalse(prompted(a))
             addChild();alertPositive()
@@ -209,7 +211,7 @@ class ParentFreshAuthTest {
         try {
             call(a,"navigateTo","family")
             drain(a)
-            fun pairingSheet()=ShadowDialog.getShownDialogs().any{it.isShowing && texts(it).any{t->t.contains("Add a child")}}
+            fun pairingSheet()=ShadowDialog.getShownDialogs().any{it.isShowing && texts(it).any{t->t.contains("加入子女")}}
             all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("加入子女")==true}.performClick();idle()
             assertTrue("the QR sheet needs a fresh device authentication",prompted(a));assertFalse(pairingSheet())
             answer(a,false);assertFalse("no QR without it",pairingSheet())
@@ -219,7 +221,7 @@ class ParentFreshAuthTest {
             ShadowDialog.getShownDialogs().forEach{it.dismiss()}
             // unlock code: no code is generated or pushed before authentication
             prefs.edit().remove("synced_15m_code").commit()
-            all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("15 分鐘臨時解鎖")==true}.performClick();idle()
+            all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("15 分鐘私人時間")==true}.performClick();idle()
             assertTrue(prompted(a));assertNull(prefs.getString("synced_15m_code",null))
             answer(a,true)
             assertNotNull(prefs.getString("synced_15m_code",null))

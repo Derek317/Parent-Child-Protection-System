@@ -234,7 +234,7 @@ class Pipeline(Dirs):
     def test_steps_flags_and_sidecar(self):
         result, log = self.go()
         cmds = [c for c, _ in log]
-        self.assertIn(['za', '-p', '-f', '4'], [c[:4] for c in cmds])
+        self.assertIn(['za', '-P', '16', '-f', '4'], [c[:5] for c in cmds])
         sign = next(c for c in cmds if c[:2] == ['as', 'sign'])
         for flag, value in (('--v2-signing-enabled', 'true'), ('--v3-signing-enabled', 'true')):
             self.assertEqual(sign[sign.index(flag) + 1], value)
@@ -393,7 +393,7 @@ class Hardening(Dirs):
         apk = self.dir / 'in.apk'; fake_apk(apk)
         from unittest import mock
         err = io.StringIO()
-        with mock.patch.dict(os.environ, {'IG_GUARD_KEYSTORE_PASSWORD': 'pw'}), mock.patch('sys.stderr', err):
+        with mock.patch.dict(os.environ, {'IG_GUARD_KEYSTORE_PASSWORD': 'pw', 'IG_GUARD_KEY_PASSWORD': 'pw'}), mock.patch('sys.stderr', err):
             code = pkg.main(['--apk', str(apk), '--model', str(self.model), '--out', str(out), '--keystore', str(ks), '--build-tools', str(tools), *extra])
         return code, err.getvalue()
 
@@ -437,12 +437,15 @@ class RealTools(Dirs):
     def base_apk(self) -> Path:
         tools = Path(real_tools().zipalign).parent
         jar = next(iter(sorted((SDK / 'platforms').glob('android-*/android.jar'))), None)
-        if not (tools / 'aapt2').exists() or not jar:
+        aapt2 = pkg._executable(tools, 'aapt2')
+        if not aapt2 or not jar:
             self.skipTest('aapt2 or android.jar missing')
         (self.dir / 'AndroidManifest.xml').write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.pkg"><application/></manifest>')
         out = self.dir / 'base.apk'
-        subprocess.run([str(tools / 'aapt2'), 'link', '-o', str(out), '--manifest', str(self.dir / 'AndroidManifest.xml'), '-I', str(jar),
+        subprocess.run([str(aapt2), 'link', '-o', str(out), '--manifest', str(self.dir / 'AndroidManifest.xml'), '-I', str(jar),
                         '--min-sdk-version', '26', '--target-sdk-version', '34'], check=True, capture_output=True)
+        with zipfile.ZipFile(out, 'a') as z:
+            for name in ('lib/arm64-v8a/a.so', 'lib/arm64-v8a/b.so'): z.writestr(name, b'x' * 5000, zipfile.ZIP_STORED)
         return out
 
     def test_package_sign_verify_for_real(self):
@@ -461,7 +464,7 @@ class RealTools(Dirs):
         self.assertEqual(verify.returncode, 0, verify.stderr)
         self.assertIn('v2 scheme (APK Signature Scheme v2): true', verify.stdout)
         self.assertIn('v3 scheme (APK Signature Scheme v3): true', verify.stdout)
-        aligned = subprocess.run([tools.zipalign, '-c', '-p', '4', str(out)], capture_output=True, text=True)
+        aligned = subprocess.run([tools.zipalign, '-c', '-P', '16', '4', str(out)], capture_output=True, text=True)
         self.assertEqual(aligned.returncode, 0, aligned.stdout + aligned.stderr)
         with zipfile.ZipFile(out) as z:
             info = z.getinfo('assets/risk/fake-model.gguf')

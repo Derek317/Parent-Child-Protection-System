@@ -37,10 +37,15 @@ class RelayRetirementTest {
             assertTrue(request.getHeader("Authorization")!!.startsWith("IGGuard "))
             assertEquals(0L,request.bodySize)
             assertFalse(request.headers.toString().contains(token))
+            val auth=org.json.JSONObject(String(java.util.Base64.getUrlDecoder().decode(request.getHeader("Authorization")!!.removePrefix("IGGuard "))))
+            val proof=listOf("igguard-relay-delete-v1","parent",auth.getString("room"),auth.getString("scope"),auth.getLong("ts_ms").toString(),auth.getString("nonce"),auth.getString("capability_hash")).joinToString("\n")
+            val key=java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(java.util.Base64.getUrlDecoder().decode(auth.getString("public_key"))))
+            assertTrue("signed for deletion, not for a login",java.security.Signature.getInstance("SHA256withECDSA").run{initVerify(key);update(proof.toByteArray());verify(java.util.Base64.getUrlDecoder().decode(auth.getString("signature")))})
         }
     }
     @Test fun failedErasureDoesNotPretendSuccessOrChangeFamily(){
-        MockWebServer().use{server->server.enqueue(MockResponse().setResponseCode(503));server.start()
+        // 401: a relay from before deletion proofs. The family stays usable, so the parent can still pair again.
+        for(status in listOf(503,401))MockWebServer().use{server->server.enqueue(MockResponse().setResponseCode(status));server.start()
             val token=GuardEngine.getOrCreateFamilyToken(ctx)
             assertFalse(retire(server.url("/").toString().trimEnd('/')))
             assertEquals(token,GuardEngine.getOrCreateFamilyToken(ctx))

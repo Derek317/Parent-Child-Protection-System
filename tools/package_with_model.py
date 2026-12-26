@@ -9,7 +9,7 @@ What it does, in order:
   1. reads the pinned model name, size and SHA-256 from RiskModel.kt (the one source of truth) and refuses a model that differs;
   2. copies the release APK entry by entry (same compression method and data), drops the old v1 signature files and adds the
      model as an uncompressed (STORED) entry assets/risk/<pinned file name>, streaming in 1 MiB chunks;
-  3. runs zipalign -p -f 4, then apksigner sign (v2 + v3) and apksigner verify --print-certs;
+  3. runs zipalign -P 16 -f 4 (build-tools 35 or newer), then apksigner sign (v2 + v3) and apksigner verify --print-certs;
   4. prints the output path, size, SHA-256 and the signing certificate, and writes <out>.sha256.
 
 Standard library only (Python 3.12). Passwords come from environment variables or a hidden prompt, never from the command line.
@@ -334,11 +334,11 @@ def _fail(step: str, r: "subprocess.CompletedProcess[str]") -> PackagingError:
 
 
 def zipalign(tools: Tools, src: Path, dst: Path, runner: Runner) -> None:
-    """-p page-aligns the uncompressed .so files (the release build stores them uncompressed); 4 aligns everything else."""
-    r = runner([tools.zipalign, "-p", "-f", "4", str(src), str(dst)], None)
+    """-P 16 aligns the uncompressed .so files to 16 KB pages, which newer phones use (4 KB phones accept it too); 4 aligns everything else."""
+    r = runner([tools.zipalign, "-P", "16", "-f", "4", str(src), str(dst)], None)
     if r.returncode != 0:
         raise _fail("zipalign", r)
-    r = runner([tools.zipalign, "-c", "-p", "4", str(dst)], None)
+    r = runner([tools.zipalign, "-c", "-P", "16", "4", str(dst)], None)
     if r.returncode != 0:
         raise _fail("zipalign check", r)
 

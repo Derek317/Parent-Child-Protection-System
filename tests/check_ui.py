@@ -56,6 +56,20 @@ class Checks(unittest.TestCase):
   text=(Path(__file__).resolve().parents[1]/'docs/convoy-play-privacy-policy.md').read_text()
   for word in ['GitHub','igguard']:self.assertNotIn(word.lower(),text.lower(),word)
   self.assertIn('does not read',text)
+ def test_play_privacy_policy_says_the_same_in_both_languages(self):
+  text=(Path(__file__).resolve().parents[1]/'docs/convoy-play-privacy-policy.md').read_text(encoding='utf-8')
+  english,chinese=text.split('\n---\n')
+  shape=lambda part:[re.match(r'#+ |- |',line).group() for line in part.split('# ',1)[1].splitlines() if line and not line.startswith('繁體中文')]
+  self.assertEqual(shape(english),shape(chinese))
+  numbers=lambda part:sorted(re.findall(r'\d+',re.sub(r'\*\*(25 December 2026|2026 年 12 月 25 日)','',part)))
+  self.assertEqual(numbers(english),numbers(chinese))
+ def test_play_listing_and_policy_link_to_nothing_outside_the_play_edition(self):
+  root=Path(__file__).resolve().parents[1]
+  policy=(root/'docs/convoy-play-privacy-policy.md').read_text(encoding='utf-8')
+  self.assertEqual({'mailto:ppefyp2026@gmail.com'},set(re.findall(r'\]\(([^)]*)\)',policy)))
+  store=(root/'docs/play-listing.md').read_text(encoding='utf-8').split('## Store listing',1)[1].split('\n## ',1)[0]
+  for word in ['github','apk','http']:
+   for text in (policy,store):self.assertNotRegex(text.lower(),r'\b'+word,word)
  def test_documents_match_receipt_time_retention_and_key_fallback(self):
   root=Path(__file__).resolve().parents[1]
   names=['README.md','docs/ig-guard-terms-of-service.md','docs/ig-guard-privacy-policy.md','docs/local-storage-security.md','docs/releases/5.0.md','CHANGELOG.md','docs/releases/5.1.md','docs/releases/5.2.md','docs/releases/6.0.md','docs/convoy-play-privacy-policy.md']

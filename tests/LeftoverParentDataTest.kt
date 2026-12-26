@@ -58,12 +58,57 @@ class LeftoverParentDataTest {
             assertTrue(GuardEngine.applyPairing(ctx,foreign()))
         } finally {c.pause().stop().destroy()}
     }
-    @Test fun leavingTheParentRoleRemovesSecretsBeforeChangingRoleAndReportsFailure() {
-        GuardEngine.setRole(ctx,"parent")
-        TestKeyStore.failReads=true
-        val ok=try{GuardEngine.leaveParentRole(ctx)}catch(_:Exception){false}
-        TestKeyStore.failReads=false
-        assertFalse("a failed identity deletion is reported, not thrown to the UI",ok)
+    private fun usedParent() {
+        GuardEngine.setRole(ctx,"parent");PairedChild.pin(ctx)
+        prefs.edit().putBoolean("family_qr_only",true).putString("trusted_csv","friend_one").putString("child_self_handle","kid").putString("parent_last_child_hb_text","last report")
+            .putLong("parent_last_child_hb_ms",System.currentTimeMillis()).putString("weekly_stats_json","{}").putLong("relay_cooldown_parent_room1",5L).putLong("relay_cooldown_parent_room1_set",5L).commit()
+        FamilyEvidence(ctx).use{db->for(scope in listOf(GuardEngine.getChannelTopic(ctx),"an_earlier_family"))
+            db.append(scope,UUID.randomUUID().toString(),org.json.JSONObject().put("type","alert").put("reason","stranger_message").put("sender","s").put("text","kept words").put("ts_ms",System.currentTimeMillis()))}
+    }
+    private fun rows(table:String)=FamilyEvidence(ctx).use{db->db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table",null).use{it.moveToFirst();it.getInt(0)}}
+    private fun parentData()=listOf("parent_share_verifier","parent_signing_public","pinned_child_key","family_qr_only","trusted_csv","child_self_handle","parent_last_child_hb_text","parent_last_child_hb_ms",
+        "relay_cooldown_parent_room1","relay_cooldown_parent_room1_set").filter{prefs.contains(it)}
+    /** The key store refuses only the deletion of the signing key. */
+    @Test fun aFailedLeaveKeepsEverythingAndIsReported() {
+        usedParent();val before=parentData()
+        TestKeyStore.failDeletes=true
+        val ok=try{GuardEngine.leaveParentRole(ctx,deleteRecords=true)}finally{TestKeyStore.failDeletes=false}
+        assertFalse("reported, not thrown to the UI",ok)
+        assertEquals("parent",GuardEngine.getRole(ctx));assertEquals("nothing is gone before the key is",before,parentData());assertEquals(10,before.size)
+        assertTrue(GuardEngine.verifyParentPassword(ctx,"ParentPrivate928!"));assertNotNull(GuardEngine.pinnedChildKey(ctx));assertTrue(GuardEngine.familyQrOnly(ctx))
+        assertEquals("the records too",2,rows("evidence"))
+        assertTrue("and it can be repeated",GuardEngine.leaveParentRole(ctx));assertEquals("unconfigured",GuardEngine.getRole(ctx))
+    }
+    /** The key was deleted, then the app was killed before the settings went: the next try finishes it. */
+    @Test fun aLeaveInterruptedAfterTheKeyWasDeletedCanBeFinished() {
+        usedParent();FamilySecurity.deleteParentIdentity(ctx)
+        assertTrue(GuardEngine.leaveParentRole(ctx));assertEquals("unconfigured",GuardEngine.getRole(ctx));assertEquals(emptyList<String>(),parentData())
+        assertFalse(GuardEngine.parentSecretsPresent(ctx))
+    }
+    @Test fun leavingRemovesWhatIsKnownAboutTheChildAndKeepsTheRecordsUnlessChosen() {
+        usedParent()
+        assertTrue(GuardEngine.leaveParentRole(ctx));assertEquals(emptyList<String>(),parentData())
+        assertEquals("records stay by default",2,rows("evidence"));assertTrue(prefs.contains("weekly_stats_json"))
+        usedParent();val seen=rows("seen")
+        assertTrue(GuardEngine.leaveParentRole(ctx,deleteRecords=true));assertEquals(emptyList<String>(),parentData())
+        assertEquals("every family's records go",0,rows("evidence"));assertEquals(0,rows("outbox"))
+        assertFalse(prefs.contains("weekly_stats_json"));assertFalse(prefs.contains("family_uuid_token"))
+        assertEquals("marks against old records stay",seen,rows("seen"))
+    }
+    @Test fun removingLeftoverDataOffersToDeleteTheRecordsAndIsOffByDefault() {
+        usedParent();GuardEngine.setRole(ctx,"unconfigured")
+        val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
+        try {
+            for(choose in listOf(false,true)) {
+                if(choose){usedParent();GuardEngine.setPin(ctx,"ParentPrivate928!");GuardEngine.setRole(ctx,"unconfigured");MainActivity::class.java.getDeclaredMethod("navigateTo",String::class.java).apply{isAccessible=true}.invoke(a,"role")}
+                all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("移除此手機上的家長資料")==true}.performClick();idle()
+                val dialog=ShadowDialog.getLatestDialog() as android.app.AlertDialog
+                val box=all(dialog.window!!.decorView).filterIsInstance<android.widget.CheckBox>().single{it.tag=="delete_records"}
+                assertFalse("off by default",box.isChecked);box.isChecked=choose
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();idle();answer(a,true)
+                assertFalse(GuardEngine.parentSecretsPresent(ctx));assertEquals("records deleted=$choose",choose,rows("evidence")==0)
+            }
+        } finally {c.pause().stop().destroy()}
     }
 
     @Test fun withoutAScreenLockTheLeftoverRemovalExplainsInsteadOfShowingADeadLockScreen() {

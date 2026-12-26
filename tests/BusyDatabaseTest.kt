@@ -69,6 +69,16 @@ class BusyDatabaseTest : UploadTestBase() {
         }
         settle(); assertTrue(rows("stranger_message").isEmpty()); assertTrue(text("late note").isEmpty())
     }
+    @Test fun aPrivateTimeThatBeganMeanwhileEndsTheWaitOfMessagesOnly() {
+        busy {
+            GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "waiting words", bypassDedupe = true)
+            GuardEngine.reportOnce(ctx, "sig", Long.MAX_VALUE) { GuardEngine.sendAlertFromChild(ctx, "stranger_message", "invented_peer", "waiting report", bypassDedupe = true) }
+            GuardEngine.captureMessages(ctx, listOf(note("waiting note"))); screen("waiting screen")
+            GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Clock Guard", "invented", bypassDedupe = true, eventId = "late-2")
+            GuardEngine.grantTemporaryUnlock(ctx, 900_000L); GuardEngine.grantTemporaryUnlock(ctx, 0L)
+        }
+        settle(); assertEquals(emptyList<String>(), outbox().map { it.optString("text") }.filter { it.startsWith("waiting") }); assertEquals(1, rows("tamper_attempt").count { it.getString("event_id") == "late-2" })
+    }
     @Test fun theTriesEndWhenTheDatabaseStaysBusy() {
         var told: Boolean? = null
         busy { GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "Clock Guard", "invented", bypassDedupe = true) { ok, _ -> told = ok }; settle() }

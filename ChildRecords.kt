@@ -38,8 +38,6 @@ object ChildRecords {
         /** [record] is what the existing branches read as `inner`. [newControlState] is the state to persist for this child, or
          * null when this type keeps no state here (keep the previous string). */
         data class Verified(val record: JSONObject, val type: String, val id: String, val timeMs: Long, val newControlState: String?) : GateResult()
-        /** No pinned key and no child_signed: a pairing from before signed records. Process as today; show the child "not verified". */
-        data class Legacy(val frame: JSONObject) : GateResult()
         /** Refuse; raise the content-free notice if [tamperNoticeDue]. Never a sign of life. */
         data class Tamper(val kind: TamperKind) : GateResult()
         /** Genuine signature, record outside the rules (or unverifiable without a pinned key): drop and count locally, no notice. */
@@ -72,8 +70,8 @@ object ChildRecords {
      * Throws IllegalStateException if a pinned key or the parent key is not a P-256 key text: a local fault, never the child's.
      */
     fun gate(frame: JSONObject, pinnedChildKey: String?, parentPublicKey: String, now: Long, controlState: String?): GateResult {
-        if (pinnedChildKey == null) return if (frame.has("child_signed")) GateResult.QuietDrop(DropReason.NO_PINNED_KEY) else GateResult.Legacy(frame)
-        // A pinned key never falls back to the unsigned 5.2 format: that would be a downgrade.
+        if (pinnedChildKey == null) return GateResult.QuietDrop(DropReason.NO_PINNED_KEY)
+        // Never a fallback to the unsigned format of before QR pairing: that would be a downgrade.
         if (frame.opt("child_signed") !is String || frame.opt("child_sig") !is String) return GateResult.Tamper(TamperKind.UNSIGNED)
         val child = when (val r = FamilySecurity.checkChildRecord(frame, pinnedChildKey, parentPublicKey, now)) {
             FamilySecurity.ChildRecordResult.InvalidKey -> throw IllegalStateException("Pinned child key or parent key is not a P-256 key")
@@ -97,6 +95,16 @@ object ChildRecords {
         // for as long as the record itself is in its window.
         ids.put(child.id, child.timeMs); state.put(child.type, minOf(child.timeMs, now))
         return GateResult.Verified(record, child.type, child.id, child.timeMs, state.toString())
+    }
+
+    const val DATE_SENDER = "日期核對"
+    val DATE_TEXT get() = L("子女手機有記錄因日期不符而未能接收。請檢查兩部手機的日期和時間。", "A record from the child phone was not accepted because its date does not fit. Check the date and time on both phones.")
+    /** Whether a genuine record refused as OUT_OF_WINDOW has a date that waiting cannot explain: ahead of the limit, or older than the
+     *  child's queue and the relay together can hold it (14 days). A record that only came late is not meant. */
+    fun wrongDate(frame: JSONObject, now: Long): Boolean {
+        val record = try { JSONObject(frame.optString("child_signed")) } catch (_: Exception) { return false }
+        val at = record.optLong(when (record.optString("type")) { "scores_mode_report" -> "sent_at_ms"; "captured_message" -> "captured_at_ms"; else -> "ts_ms" })
+        return at > now + RiskLimits.REPORT_FUTURE_MS || at < now - FamilySecurity.CONTENT_RECORD_WINDOW_MS
     }
 
     /** At most one tamper notice per child per hour. [lastNoticeAtMs] is 0 when none was raised; a clock that went back allows one. */

@@ -95,12 +95,12 @@ class SecurityRegressionTest {
     }
     @Test fun cachedHeartbeatDoesNotMakeOfflineChildAppearOnline() {
         GuardEngine.setRole(ctx,"parent")
-        receive(JSONObject().put("type","alert").put("reason","heartbeat_ok").put("ts_ms",now-101*60_000L).put("text","old heartbeat"))
+        receive(PairedChild.signed(ctx, JSONObject().put("type","alert").put("event_id",java.util.UUID.randomUUID().toString()).put("reason","heartbeat_ok").put("ts_ms",now-101*60_000L).put("text","old heartbeat")))
         assertTrue(GuardEngine.isChildHeartbeatOverdue(ctx))
     }
     @Test fun pairingConfirmationStartsOfflineDeadlineBeforeFirstHeartbeat() {
         GuardEngine.setRole(ctx,"parent")
-        receive(JSONObject().put("type","alert").put("reason","pairing_verified").put("ts_ms",now-101*60_000L).put("text","paired earlier"))
+        receive(PairedChild.signed(ctx, JSONObject().put("type","alert").put("event_id",java.util.UUID.randomUUID().toString()).put("reason","pairing_verified").put("ts_ms",now-101*60_000L).put("text","paired earlier")))
         assertTrue(GuardEngine.isChildHeartbeatOverdue(ctx))
     }
 }

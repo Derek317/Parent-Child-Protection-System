@@ -128,8 +128,8 @@ test('new packet ids are budgeted per day, data cannot use the share kept for al
     const f = family(), parent = await connection(mf, f); await parent.next(m => m.type === 'ready');
     const child = await connection(mf, f, 'child'); await child.next(m => m.type === 'ready');
     const today = Math.floor(Date.now() / DAY);
-    // Both phones online: forwarding is the path that used to write a 97-day row per publish without any limit.
-    await sql(mf, f.room, "INSERT OR REPLACE INTO metadata(key,value) VALUES('budget',?)", JSON.stringify({ day: today, data: 0, fresh: { child: 9_999 } }));
+    // Both phones online: forwarding is the path that writes a row per publish without any limit.
+    await sql(mf, f.room, "INSERT OR REPLACE INTO metadata(key,value) VALUES('budget',?)", JSON.stringify({ day: today, data: 0, fresh: { child: 4_999 } }));
     assert.equal((await publish(child, 'd:last')).mode, 'forwarded');
     const before = await lifetimeRows(mf, f.room);
     const refusedData = await publish(child, 'd:over');
@@ -137,7 +137,7 @@ test('new packet ids are budgeted per day, data cannot use the share kept for al
     assert.equal(await lifetimeRows(mf, f.room), before, 'a refused publish wrote a lifetime row');
     // Alerts still pass once data has used its share.
     assert.equal((await publish(child, 'u:ok', wire('u:ok'), 'urgent')).mode, 'forwarded');
-    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today, data: 0, fresh: { parent: 29_999, child: 30_000 } }));
+    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today, data: 0, fresh: { parent: 7_999, child: 8_000 } }));
     assert.equal((await publish(parent, 'r:last', wire('r:last'), 'receipt')).mode, 'forwarded');
     const full = await lifetimeRows(mf, f.room);
     for (const [client, id, kind] of [[parent, 'c:over', 'control'], [child, 'u:over', 'urgent'], [parent, 'r:over', 'receipt']]) {
@@ -149,7 +149,7 @@ test('new packet ids are budgeted per day, data cannot use the share kept for al
     // A frame the relay already holds is not a new id: its duplicate is still answered.
     assert.equal((await publish(child, 'u:ok', wire('u:ok'), 'urgent')).type, 'accepted');
     // The next UTC day the same ids, retried by the phones, go through and arrive.
-    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today - 1, data: 0, fresh: { parent: 30_000, child: 30_000 } }));
+    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today - 1, data: 0, fresh: { parent: 8_000, child: 8_000 } }));
     assert.equal((await publish(child, 'd:over')).mode, 'forwarded');
     assert.equal((await parent.next(m => m.type === 'message' && m.wire === wire('d:over'))).buffered, false);
     assert.equal((await publish(parent, 'c:over', wire('c:over'), 'control')).mode, 'buffered');
@@ -167,20 +167,20 @@ test('one phone at its new-id limit never blocks the other phone; a stored share
     const child = await connection(mf, f, 'child'); await child.next(m => m.type === 'ready');
     const today = Math.floor(Date.now() / DAY);
     // A compromised or buggy child has spent its whole day.
-    await sql(mf, f.room, "INSERT OR REPLACE INTO metadata(key,value) VALUES('budget',?)", JSON.stringify({ day: today, data: 0, fresh: { child: 30_000 } }));
+    await sql(mf, f.room, "INSERT OR REPLACE INTO metadata(key,value) VALUES('budget',?)", JSON.stringify({ day: today, data: 0, fresh: { child: 8_000 } }));
     for (const kind of ['urgent', 'control']) assert.equal((await publish(child, `child:${kind}`, wire(`child:${kind}`), kind)).code, 'queue_full');
     // The parent's remote command, receipt and urgent record still go through.
     assert.equal((await publish(parent, 'parent:control', wire('parent:control'), 'control')).mode, 'buffered');
     assert.equal((await publish(parent, 'parent:receipt', wire('parent:receipt'), 'receipt')).mode, 'forwarded');
     assert.equal((await publish(parent, 'parent:urgent', wire('parent:urgent'), 'urgent')).mode, 'forwarded');
     assert.equal((await publish(parent, 'parent:data')).mode, 'forwarded');
-    assert.deepEqual((await spent(mf, f.room)).fresh, { child: 30_000, parent: 4 });
+    assert.deepEqual((await spent(mf, f.room)).fresh, { child: 8_000, parent: 4 });
     // And the other way round.
-    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today, data: 0, fresh: { parent: 30_000 } }));
+    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today, data: 0, fresh: { parent: 8_000 } }));
     assert.equal((await publish(parent, 'parent:over', wire('parent:over'), 'control')).code, 'queue_full');
     for (const kind of ['urgent', 'receipt', 'control']) assert.equal((await publish(child, `child2:${kind}`, wire(`child2:${kind}`), kind)).type, 'accepted', kind);
     // A row written with one shared number (or none) counts from zero for each role.
-    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today, data: 0, fresh: 29_999 }));
+    await sql(mf, f.room, "UPDATE metadata SET value=? WHERE key='budget'", JSON.stringify({ day: today, data: 0, fresh: 7_999 }));
     assert.equal((await publish(child, 'legacy:child', wire('legacy:child'), 'urgent')).mode, 'forwarded');
     assert.deepEqual((await spent(mf, f.room)).fresh, { child: 1 });
     parent.close(); child.close();
@@ -206,7 +206,7 @@ test('a busy family day stays far inside the new-id budget and nothing is refuse
     const budget = await spent(mf, f.room);
     assert.equal(budget.fresh.parent + budget.fresh.child, ids);
     assert.equal(budget.data, 180);
-    for (const role of ['parent', 'child']) assert.ok(budget.fresh[role] < 30_000 / 20, `a busy day used ${budget.fresh[role]} ${role} ids`);
+    for (const role of ['parent', 'child']) assert.ok(budget.fresh[role] < 5_000 / 5, `a busy day used ${budget.fresh[role]} ${role} ids`);
     child.close();
   } finally { await mf.dispose(); }
 });

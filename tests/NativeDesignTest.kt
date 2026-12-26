@@ -108,7 +108,7 @@ class NativeDesignTest {
         c.destroy()
     }
     @Test fun staleParentActionCannotReadNewChildPasswordBeforeRefresh() {
-        GuardEngine.setRole(ctx,"parent")
+        GuardEngine.setRole(ctx,"parent");LocalVault.preferences(ctx).edit().putString("parent_master_password","KeptFromBefore417!").commit()
         val c=Robolectric.buildActivity(MainActivity::class.java).setup()
         val d=openParentKeySheet(c.get())
         val reveal=all(d.window!!.decorView).filterIsInstance<Button>().first{it.text.toString()=="查看家長主密碼"}

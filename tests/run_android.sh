@@ -24,13 +24,15 @@ python3 - <<'PY'
 from pathlib import Path
 import os,re,shutil
 repo=Path(os.environ['IG_GUARD_SOURCE']); out=Path(os.environ['IG_GUARD_BUILD'])
-s=(repo/'.github/workflows/build-apk.yml').read_text().split('      - name: Assemble Android project structure\n',1)[1].split('        run: &assemble_android |\n',1)[1].split('\n      - name:',1)[0]
+workflow=(repo/'.github/workflows/build-apk.yml').read_text()
+version=re.search(r"^  VER_NAME: '([\d.]+)'$",workflow,re.M).group(1)
+s=workflow.split('      - name: Assemble Android project structure\n',1)[1].split('        run: &assemble_android |\n',1)[1].split('\n      - name:',1)[0]
 s='\n'.join(x[10:] if x.startswith('          ') else x for x in s.splitlines())+'\n'
 s=s.replace('${{ github.run_number }}','1')
-(out/'generate.sh').write_text(s)
+(out/'generate.sh').write_text(f'VER_NAME={version}\n'+s)
 for source in repo.glob('*.kt'): shutil.copyfile(source,out/source.name)
 (out/'docs').mkdir(exist_ok=True)
-shutil.copyfile(repo/'docs/ig-guard-terms-of-service.md',out/'docs/ig-guard-terms-of-service.md')
+for name in ('ig-guard-terms-of-service.md','ig-guard-privacy-policy.md','convoy-play-privacy-policy.md'): shutil.copyfile(repo/'docs'/name,out/'docs'/name)
 (out/'scripts').mkdir(exist_ok=True)
 shutil.copyfile(repo/'scripts/relay-config.py',out/'scripts/relay-config.py')
 (out/'third_party').mkdir(exist_ok=True)
@@ -100,7 +102,7 @@ android { testOptions {
 } }
 android { buildTypes { debug { buildConfigField 'String', 'RELAY_BASE_URL', '""' } } }
 dependencies {
-    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.1'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.robolectric:robolectric:4.14.1'

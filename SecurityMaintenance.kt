@@ -76,7 +76,7 @@ object ArchiveMaintenance {
             val child=GuardEngine.isChildMode(ctx)
             if(!GuardEngine.isParentMode(ctx))archive.forgetOtherCaptures(if(child)GuardEngine.getChannelTopic(ctx) else "")
             val scopes=archive.readableDatabase.rawQuery(
-                "SELECT scope FROM evidence UNION SELECT scope FROM outbox UNION SELECT scope FROM fragments UNION SELECT scope FROM capture_windows UNION SELECT scope FROM risk_store UNION SELECT scope FROM risk_threads UNION SELECT scope FROM risk_results UNION SELECT scope FROM risk_unknown UNION SELECT scope FROM risk_authors UNION SELECT scope FROM risk_scores UNION SELECT scope FROM risk_state UNION SELECT scope FROM risk_replay UNION SELECT scope FROM risk_tombstones UNION SELECT scope FROM risk_deleted UNION SELECT scope FROM sent_log UNION SELECT scope FROM capture_seen"+
+                "SELECT scope FROM evidence UNION SELECT scope FROM outbox UNION SELECT scope FROM fragments UNION SELECT scope FROM capture_windows UNION SELECT scope FROM risk_store UNION SELECT scope FROM risk_threads UNION SELECT scope FROM risk_results UNION SELECT scope FROM risk_unknown UNION SELECT scope FROM risk_authors UNION SELECT scope FROM risk_partial UNION SELECT scope FROM risk_scores UNION SELECT scope FROM risk_state UNION SELECT scope FROM risk_replay UNION SELECT scope FROM risk_tombstones UNION SELECT scope FROM risk_deleted UNION SELECT scope FROM sent_log UNION SELECT scope FROM capture_seen"+
                     (if(signedOnly)" UNION SELECT scope FROM seen" else ""),null
             ).use { cursor -> buildList {while(cursor.moveToNext())add(cursor.getString(0))} }
             scopes.sumOf { scope ->
@@ -100,7 +100,7 @@ class ArchiveMaintenanceJob : JobService() {
             val retry=try {
                 if(params.jobId==ArchiveMaintenance.HEARTBEAT_ID)ArchiveMaintenance.backgroundTick(applicationContext)
                 else if(params.jobId==ArchiveMaintenance.PARENT_POLL_ID)ParentAlertService.pollRelayAndWait(applicationContext)
-                else { ArchiveMaintenance.dailyPrune(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
+                else { GuardEngine.retireReplacedRooms(applicationContext); ArchiveMaintenance.dailyPrune(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
                 false
             } catch(_:Exception){true}
             val current=Thread.currentThread()

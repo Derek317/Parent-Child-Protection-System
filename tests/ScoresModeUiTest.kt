@@ -30,6 +30,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 internal object UiSupport {
+    /** What [block] says in English; the app is back on the phone's language after it. */
+    fun <T> english(block: () -> T): T { val app = RuntimeEnvironment.getApplication(); Lang.choose(app, "en"); try { return block() } finally { Lang.choose(app, "auto") } }
     fun all(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
     fun texts(v: View): List<String> = all(v).filterIsInstance<TextView>().map { it.text.toString() }
     /** Every string a screen reader or a sighted user could meet in this tree. */
@@ -113,7 +115,7 @@ class ScoresParentUiTest {
             ("等待子女同意" to "下一步：請向孩子說明") to { enable() },
             ("等待子女同意" to "下一步：請向孩子說明") to { enable(); report(consent = "none") },
             ("子女手機尚未安裝模型" to "下一步：請子女打開 Convoy") to { enable(); report(model = "missing") },
-            ("子女手機的模型檔不正確" to "下一步：在子女手機移除") to { enable(); report(model = "mismatch") },
+            ("子女手機的模型檔不正確" to "下一步：在子女手機的「權限」頁再次安裝") to { enable(); report(model = "mismatch") },
             ("子女手機不支援這個功能" to "下一步：如不打算使用") to { enable(); report(model = "unsupported_device") },
             ("子女已暫停分析" to "下一步：如果想知道原因") to { enable(); report(paused = true, rows = listOf(row("amy", 60.0, now - 1000))) },
             ("子女已撤回同意" to "下一步：如要再次使用") to { enable(); report(consent = "withdrawn", rows = listOf(row("amy", 60.0, now - 1000))) },
@@ -191,15 +193,15 @@ class ScoresParentUiTest {
             assertTrue(rows.none { it.isClickable })
         } finally { c.pause().stop().destroy() }
     }
-    @Test fun tagsShowAsBilingualLabelsUnderTheScoreAndARowWithoutTagsHasNone() {
+    @Test fun tagsShowAsLabelsUnderTheScoreAndARowWithoutTagsHasNone() {
         val now = System.currentTimeMillis()
         enable(); report(rows = listOf(ScoresReportRow("amy", 80.0, null, now - 1000, setOf("secrecy", "image_request")), row("ben", 20.0, now - 2000)))
         val c = launch()
         try {
             val rows = tagged(page(c), "score_row")
             val amy = rows.first(); val texts = UiSupport.texts(amy)
-            assertEquals(listOf("要求保密 · asks for secrecy", "索取相片 · asks for photos"), UiSupport.all(amy).filter { it.tag == "score_tag" }.map { (it as TextView).text.toString() })
-            assertTrue(texts.indexOf("80 / 100") < texts.indexOf("要求保密 · asks for secrecy"))
+            assertEquals(listOf("要求保密", "索取相片"), UiSupport.all(amy).filter { it.tag == "score_tag" }.map { (it as TextView).text.toString() })
+            assertTrue(texts.indexOf("80 / 100") < texts.indexOf("要求保密"))
             assertTrue(amy.contentDescription.toString().contains("要求保密"))
             assertTrue(UiSupport.all(rows.last()).none { it.tag == "score_tag" })
             assertEquals(listOf(ScoresUi.bandTitle(RiskBand.LOW), "20 / 100", "ben · ${ScoresUi.day(now - 2000)}"), UiSupport.texts(rows.last()))
@@ -218,7 +220,7 @@ class ScoresParentUiTest {
             try {
                 val v = page(c)
                 val seen = UiSupport.everything(c.get().window.decorView).joinToString("\n")
-                for (needle in listOf("PAN-12", "可能高估，也可能漏掉真正的風險", "先和孩子好好談談", "999", "你不會收到訊息內容")) assertTrue(needle, seen.contains(needle))
+                for (needle in listOf("PAN-12", "可能高估，也可能漏掉真正的風險", "先和孩子好好談談", "999", ScoresUi.COVERAGE)) assertTrue(needle, seen.contains(needle))
                 assertFalse(seen.contains(marker))
                 tagged(v, "scores_safety_advice").single().performClick()
                 val sheet = UiSupport.everything(ShadowDialog.getLatestDialog().window!!.decorView).joinToString("\n")
@@ -610,7 +612,7 @@ class ScoresParentUiTest {
         val c = launch()
         try {
             val texts = UiSupport.texts(UiSupport.current(c.get()).let { family(c); UiSupport.current(c.get()) })
-            assertEquals(1, texts.count { it == "僅分數模式 / Scores-only mode" })
+            assertEquals(1, texts.count { it == "僅分數模式" })
         } finally { c.pause().stop().destroy() }
     }
 }
@@ -691,13 +693,14 @@ class ScoresChildUiTest {
         RiskModelStore.expectation = RiskModelStore.Expectation(tiny.size.toLong(), sha(tiny))
         assertEquals(RiskImportResult.OK, RiskModelStore.importModel(ctx, ByteArrayInputStream(tiny), {}, tiny.size.toLong(), sha(tiny))); RiskLocal.changed(ctx)
     }
-    private fun policy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled)
+    private fun policy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled, PlayEditionSkips.method)
     private fun activate() { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); assertTrue(RiskLocal.active(ctx)) }
     private fun launch() = Robolectric.buildActivity(MainActivity::class.java).setup().also { UiSupport.nav(it.get(), "overview") }
     private fun v(c: org.robolectric.android.controller.ActivityController<MainActivity>) = UiSupport.all(c.get().window.decorView)
     private fun tag(c: org.robolectric.android.controller.ActivityController<MainActivity>, t: String) = v(c).filter { it.tag == t }
     private fun count(table: String) = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { it.moveToFirst(); it.getInt(0) } }
     private fun stateLabel(c: org.robolectric.android.controller.ActivityController<MainActivity>) = (tag(c, "scores_state_label").single() as TextView).text.toString()
+        .let { shown -> ScoresChildCopy.StatusState.entries.single { it.label == shown }.let { UiSupport.english { it.label } } }   // each state has its own Chinese label too
 
     private fun staleReceipt() {
         val old = org.json.JSONObject().put("version", "2026-11-19-scores-v1").put("policy_id", RiskLocal.policyId(ctx)).put("accepted_at", 1L).put("withdrawn_at", 0L)
@@ -709,8 +712,8 @@ class ScoresChildUiTest {
         try {
             val status = UiSupport.texts(tag(c, "scores_status_block").single()).joinToString("\n")
             assertTrue(stateLabel(c).contains("AGREE AGAIN"))
-            assertTrue(status.contains("需要你再次同意") && status.contains("no message text is sent to your parent"))
-            assertFalse("the earlier mode is not promised", status.contains("仍會像以往一樣收到訊息") || status.contains("still receives messages as before"))
+            assertTrue(status.contains("需要你再次同意") && status.contains("也不會把你的訊息文字傳給家長"))
+            assertFalse("the earlier mode is not promised", status.contains("仍會像以往一樣收到訊息"))
             assertEquals(1, tag(c, "scores_withdraw").size); assertEquals(1, tag(c, "scores_consent_card").size)
             assertTrue(UiSupport.texts(tag(c, "scores_consent_card").single()).any { it.contains("說明文字已更新") })
             tag(c, "scores_consent_open").single().performClick()
@@ -741,8 +744,8 @@ class ScoresChildUiTest {
         try {
             tag(c, "scores_consent_open").single().performClick()
             val text = UiSupport.texts(c.get().window.decorView).joinToString("\n")
-            for (needle in listOf("一對一對話", "最新 60 則", "14 天", "充電", "帳戶名稱", "風險分數", "不含訊息文字", "家長不會收到你的訊息", "PAN-12", "兩個方向都可能出錯", "隨時暫停", "撤回", "刪除", "未獲 Meta 批准",
-                "One-to-one Instagram chats that this app already reads are analysed", "cannot be told apart from group chats", "latest 60 messages", "trained and tested on invented chats", "cannot reliably tell sexual conversation","wrong in both directions", "Not approved by Meta")) assertTrue(needle, text.contains(needle))
+            for (needle in listOf("一對一對話", "最多 600 則", "每段最多 30 則", "最高分數", "你自己寫的訊息也一樣", "14 天", "充電", "帳戶名稱", "風險分數", "不含訊息文字", "家長不會收到你的訊息", "PAN-12", "兩個方向都可能出錯", "隨時暫停", "撤回", "刪除", "未獲 Meta 批准",
+                "One-to-one Instagram chats that this app already reads are analysed", "cannot be told apart from group chats", "Up to 600 messages", "up to 30 messages", "trained and tested on invented chats", "cannot reliably tell sexual conversation","wrong in both directions", "Not approved by Meta")) assertTrue(needle, text.contains(needle))
             assertFalse("no pre-ticked box", v(c).any { it is android.widget.CheckBox })
             assertEquals(0, tag(c, "scores_agree").count { !it.isEnabled })
             tag(c, "scores_not_now").single().performClick()
@@ -786,19 +789,19 @@ class ScoresChildUiTest {
 
     // ---------------- status block ----------------
     @Test fun statusBlockShowsEachStateAndSaysOnlyWhatIsTrueInIt() {
-        val sees = "They do not see your messages"; val runs = "Runs on this phone while charging"
+        val sees = "看不到你的訊息"; val runs = "充電時運行"; val before = "你的家長仍會像以往一樣收到訊息"; val nothing = "不會儲存或分析任何內容"; val noText = "家長不會收到你的訊息文字"
         // (label, seed, must contain, must not contain)
         data class Case(val expect: String, val has: List<String>, val hasNot: List<String>, val seed: () -> Unit)
         val cases = listOf(
-            Case("WAITING", listOf("nothing is stored or analysed", "your parent still receives messages as before", "你的家長仍會像以往一樣收到訊息"), listOf(sees, runs, "看不到你的訊息", "充電時運行")) { installModel(); policy() },
-            Case("ON", listOf(sees, runs, "看不到你的訊息", "充電時運行"), emptyList()) { activate(); RiskLocal.acknowledgeChangeNotice(ctx) },
-            Case("PAUSED", listOf("no messages are stored or analysed", "Alerts without text still go to your parent", "暫停期間不會儲存或分析任何訊息"), listOf(sees, runs, "still receives messages as before")) { activate(); assertTrue(RiskLocal.pause(ctx)) },
-            Case("WITHDRAWN", listOf("deleted", "do not receive message text", "不會收到訊息文字"), listOf(sees, runs, "still receives messages as before")) { activate(); assertTrue(RiskLocal.withdraw(ctx)) },
-            Case("MODEL MISSING", listOf("nothing is stored or analysed", "does not receive your message text"), listOf(sees, runs, "still receives messages as before")) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); RiskLocal.removeModel(ctx) },
-            Case("NOT AVAILABLE", listOf("nothing is stored or analysed", "still receives messages as before"), listOf(sees, runs)) { RiskModelStore.memoryProbe = { 2L shl 30 }; policy() },
-            Case("NOT AVAILABLE", listOf("nothing is stored or analysed", "does not receive your message text"), listOf(sees, runs, "still receives messages as before")) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); RiskModelStore.memoryProbe = { 2L shl 30 } },
-            Case("ENGINE UNAVAILABLE", listOf("could not start", "Updating or reinstalling"), listOf(sees, runs, "memory")) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); RiskModelStore.markNativeUnavailable(ctx) },
-            Case("NOT RUNNING", listOf("Nothing is being stored or analysed", "does not receive your message text"), listOf(sees, runs)) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); prefs.edit().remove("capture_local_ack_id").commit(); RiskLocal.changed(ctx) },
+            Case("WAITING", listOf(nothing, before), listOf(sees, runs)) { installModel(); policy() },
+            Case("ON", listOf(sees, runs), emptyList()) { activate(); RiskLocal.acknowledgeChangeNotice(ctx) },
+            Case("PAUSED", listOf("暫停期間不會儲存或分析任何訊息", "不含文字的提醒仍會傳給家長"), listOf(sees, runs, before)) { activate(); assertTrue(RiskLocal.pause(ctx)) },
+            Case("WITHDRAWN", listOf("儲存的訊息已刪除", "不會收到訊息文字"), listOf(sees, runs, before)) { activate(); assertTrue(RiskLocal.withdraw(ctx)) },
+            Case("MODEL MISSING", listOf(nothing, noText), listOf(sees, runs, before)) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); RiskLocal.removeModel(ctx) },
+            Case("NOT AVAILABLE", listOf(nothing, before), listOf(sees, runs)) { RiskModelStore.memoryProbe = { 2L shl 30 }; policy() },
+            Case("NOT AVAILABLE", listOf(nothing, noText), listOf(sees, runs, before)) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); RiskModelStore.memoryProbe = { 2L shl 30 } },
+            Case("ENGINE UNAVAILABLE", listOf("未能在這部手機上啟動", "更新或重新安裝"), listOf(sees, runs, "記憶體")) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); RiskModelStore.markNativeUnavailable(ctx) },
+            Case("NOT RUNNING", listOf("目前沒有儲存或分析任何內容", noText), listOf(sees, runs)) { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); prefs.edit().remove("capture_local_ack_id").commit(); RiskLocal.changed(ctx) },
         )
         val labels = mutableSetOf<String>()
         for (case in cases) {
@@ -810,7 +813,7 @@ class ScoresChildUiTest {
                 assertTrue(text.contains("AI 風險分析"))
                 for (needle in case.has) assertTrue("${case.expect} should say: $needle\n$text", text.contains(needle))
                 for (needle in case.hasNot) assertFalse("${case.expect} must not say: $needle\n$text", text.contains(needle))
-                if (RiskLocal.consentState(ctx) != "none") { assertTrue(text.contains("未分析的聊天")); assertTrue(text.contains("Last run") || text.contains("Not run yet")) }
+                if (RiskLocal.consentState(ctx) != "none") { assertTrue(text.contains("未分析的聊天")); assertTrue(text.contains("上次運行") || text.contains("尚未運行")) }
                 labels.add(stateLabel(c))
             } finally { c.pause().stop().destroy() }
         }
@@ -872,7 +875,7 @@ class ScoresChildUiTest {
         val c = launch()
         try {
             permissions(c); tag(c, "model_import_row").single().performClick()
-            assertTrue(UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).any { it.contains("parent's password") })
+            assertTrue(UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).any { it.contains("需要家長密碼") })
             assertNull("the picker is not opened before the password", shadowOf(c.get()).nextStartedActivityForResult)
             answerPassword("wrong password"); assertNull(shadowOf(c.get()).nextStartedActivityForResult)
             ShadowDialog.getLatestDialog().cancel(); shadowOf(Looper.getMainLooper()).idle()   // cancelling does nothing either
@@ -1109,8 +1112,9 @@ class ScoresChildUiTest {
         } finally { ModelImportJob.running = false; c.pause().stop().destroy() }
     }
     @Test fun wrongFileWordingIsHonestAboutWhatIsChecked() {
-        val text = ScoresChildCopy.result(RiskImportResult.WRONG_FILE, false)!!.let { it.first + "\n" + it.second }
-        assertTrue(text.contains("只接受完全相同的檔案") && text.contains("SHA-256") && text.contains("Only the exact file is accepted"))
+        fun wrong() = ScoresChildCopy.result(RiskImportResult.WRONG_FILE, false)!!.let { it.first + "\n" + it.second }
+        val text = wrong() + "\n" + UiSupport.english(::wrong)
+        assertTrue(text.contains("只接受完全相同的檔案") && text.contains("SHA-256") )
         assertFalse(text.contains("改名")); assertFalse(text.contains("renamed")); assertFalse(text.contains("簽名")); assertFalse(text.lowercase().contains("signature"))
         assertEquals(2, Regex("1,107,408,736").findAll(text).count()); assertFalse(text.contains("1107408736"))
         val installed = ScoresChildCopy.result(RiskImportResult.OK, false)!!.second + ScoresChildCopy.INSTALLED
@@ -1139,7 +1143,7 @@ class ScoresChildUiTest {
         try {
             permissions(c); tag(c, "scores_model_remove").single().performClick()
             val said = ShadowAlertDialog.getLatestAlertDialog().findViewById<TextView>(android.R.id.message).text.toString()
-            assertTrue(said.contains("家長會被告知這部手機已沒有模型")); assertTrue(said.contains("your parent is told the model is no longer installed"))
+            assertTrue(said.contains("家長會被告知這部手機已沒有模型")); assertTrue(UiSupport.english { ScoresChildCopy.REMOVE_BODY }.contains("your parent is told the model is no longer installed"))
         } finally { c.pause().stop().destroy() }
     }
     @Test fun engineUnavailableGetsItsOwnCardInsteadOfTheMemoryMessage() {

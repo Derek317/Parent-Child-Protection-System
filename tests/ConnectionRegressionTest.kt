@@ -131,7 +131,7 @@ class ConnectionRegressionTest {
         val record=JSONObject().put("type","alert").put("event_id",UUID.randomUUID().toString())
             .put("reason","test_alert").put("sender","子女手機連線測試").put("text","synthetic test confirmation").put("ts_ms",System.currentTimeMillis())
         val line=JSONObject().put("event","message").put("id",UUID.randomUUID().toString())
-            .put("message",GuardEngine.encryptPayload(GuardEngine.getOrCreateFamilyToken(ctx),record.toString()))
+            .put("message",GuardEngine.encryptPayload(GuardEngine.getOrCreateFamilyToken(ctx),PairedChild.signed(ctx,record).toString()))
         var confirmations=0
         GuardEngine.processIncomingRelayLine(ctx,line.toString(),"parent",{confirmations++})
         assertTrue("A received test is also proof the child can reach this parent",GuardEngine.hasChildHeartbeat(ctx))

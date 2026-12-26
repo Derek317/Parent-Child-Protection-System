@@ -74,18 +74,25 @@ const verifySignature = async (key, signature, proof) => {
 };
 const requireFresh = (auth, now) => { if (Math.abs(now - auth.ts_ms) > 120_000) throw new Error('stale_time'); };
 
-export async function verifyParentAuthorization(auth, room, now = Date.now()) {
+async function verifyParentProof(auth, room, now, purpose) {
   if (![1,2].includes(auth.v) || auth.role !== 'parent' || auth.room !== room || !hexPattern.test(room) ||
       !hexPattern.test(auth.capability_hash) || !noncePattern.test(auth.nonce) ||
       !Number.isSafeInteger(auth.ts_ms) || await roomId(auth.public_key, auth.scope) !== room) throw new Error('Unauthorized');
   const key = await importKey(auth.public_key);
-  const proof = auth.v === 1
-    ? ['igguard-relay-auth-v1','parent',room,auth.scope,auth.ts_ms,auth.nonce,auth.capability_hash].join('\n')
-    : ['igguard-relay-auth-v2','parent',room,auth.scope,auth.ts_ms,auth.nonce,auth.capability_hash,auth.child_key].join('\n');
+  const proof = [purpose,'parent',room,auth.scope,auth.ts_ms,auth.nonce,auth.capability_hash,...(auth.v === 2 ? [auth.child_key] : [])].join('\n');
   if (auth.v === 2) await importKey(auth.child_key);
   await verifySignature(key, auth.signature, proof);
   requireFresh(auth, now);
   return auth;
+}
+
+export const verifyParentAuthorization = (auth, room, now = Date.now()) =>
+  verifyParentProof(auth, room, now, auth.v === 2 ? 'igguard-relay-auth-v2' : 'igguard-relay-auth-v1');
+
+/** Deleting a room has its own signed purpose: a login proof never deletes, and a deletion proof never connects. */
+export async function verifyParentRemoval(auth, room, now = Date.now()) {
+  if (auth.v !== 1) throw new Error('Unauthorized');
+  return verifyParentProof(auth, room, now, 'igguard-relay-delete-v1');
 }
 
 /** Proves possession of the child key only; the room checks the key and the capability against its owner record. */

@@ -186,7 +186,7 @@ class PairingCryptoTest {
 
     @Test fun everyChildRecordKindRoundTrips() {
         val hello = control("pair_hello").put("k", child.publicKey).put("ec", EC)
-        for ((r, time) in listOf(alert() to now, alert("tamper_attempt") to now, alert("pairing_verified") to now, alert("stranger_message", now - 8 * 86_400_000L) to now - 8 * 86_400_000L,
+        for ((r, time) in listOf(alert() to now, alert("tamper_attempt") to now, alert("pairing_verified") to now, alert("stranger_message", now - 15 * 86_400_000L) to now - 15 * 86_400_000L,
                 captured() to now, control("capture_ack", now + 120_000L) to now + 120_000L, control("sync_child_handle") to now,
                 scores(now - RiskLimits.REPORT_HORIZON_MS) to now - RiskLimits.REPORT_HORIZON_MS, hello to now)) {
             val got = read(wrap(r))
@@ -217,8 +217,8 @@ class PairingCryptoTest {
             wrap(alert("remote_reset")), wrap(alert().apply { remove("reason") }), wrap(captured().put("reason", "heartbeat_ok")),
             wrap(alert().put("event_id", "has space")), wrap(alert().put("event_id", "a".repeat(161))), wrap(alert().put("event_id", "")),
             wrap(control("capture_ack").put("command_id", "")), wrap(control("capture_ack").put("command_id", "bad/id")),
-            wrap(alert(ts = now + RiskLimits.REPORT_FUTURE_MS + 1)), wrap(alert(ts = now - 8 * 86_400_000L - 1)), wrap(alert(ts = 0)), wrap(alert().put("ts_ms", now.toString())),
-            wrap(captured(now - 8 * 86_400_000L - 1)), wrap(captured().apply { remove("captured_at_ms") }),
+            wrap(alert(ts = now + RiskLimits.REPORT_FUTURE_MS + 1)), wrap(alert(ts = now - 15 * 86_400_000L - 1)), wrap(alert(ts = 0)), wrap(alert().put("ts_ms", now.toString())),
+            wrap(captured(now - 15 * 86_400_000L - 1)), wrap(captured().apply { remove("captured_at_ms") }),
             wrap(scores(now - RiskLimits.REPORT_HORIZON_MS - 1)), wrap(scores(now + RiskLimits.REPORT_FUTURE_MS + 1)),
             wrap(control("capture_ack", now - 86_400_000L - 1)), wrap(control("sync_child_handle", now - 86_400_000L - 1)), wrap(control("pair_hello").put("k", child.publicKey).put("ec", EC).put("ts_ms", now - 86_400_000L - 1)),
             wrap(control("pair_hello").put("k", attacker.publicKey).put("ec", EC)), wrap(control("pair_hello").put("k", child.publicKey).put("ec", "garbage")),

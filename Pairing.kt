@@ -23,7 +23,11 @@ object Pairing {
     private const val MODEL_MAX = 64
     private val encoder = Base64.getUrlEncoder()
 
-    enum class CancelReason { EXPIRED, SECOND_PHONE, WRONG_DIGITS, USER_CANCEL, BAD_MESSAGE, KEY_UNAVAILABLE }
+    /** Written in a signed M1 by a child phone that checks S against Ep (PairingCrypto.pairingSecret). Tells the parent which app is there; proves nothing. */
+    internal const val COMMIT_FIELD = "commit"
+
+    /** UPDATE_NEEDED: the other phone's app is too old for the check of the parent's one-time key. There is no older way to fall back to. */
+    enum class CancelReason { EXPIRED, SECOND_PHONE, WRONG_DIGITS, USER_CANCEL, BAD_MESSAGE, KEY_UNAVAILABLE, UPDATE_NEEDED }
 
     /** What the transport needs for a room: [token] is the AES-GCM key input (GuardEngine.encryptPayload), [scope] the
      * channel scope, [room] the relay room id, [childCapability] the v1 child credential. Holds a secret: never log it. */
@@ -82,7 +86,6 @@ class ParentPairing(
     private val sign: (JSONObject) -> JSONObject,
     /** GuardEngine's 16-entry EMOJI_PALETTE. */
     private val palette: List<String>,
-    private val newSecret: () -> String = PairingCrypto::newPairingSecret,
     private val newEphemeral: () -> KeyPair = PairingCrypto::newEphemeralKeyPair,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
@@ -91,13 +94,14 @@ class ParentPairing(
     }
     /** [childKey] to pin, [token] = T1 to store, [family] the new room, [complete] = M3 to send there (encrypted under T1). */
     data class Result(val childKey: String, val token: String, val pictures: String, val childModel: String,
-                      val family: Pairing.Rendezvous, val complete: JSONObject) {
+                      val family: Pairing.Rendezvous, val complete: JSONObject, /** PhoneProof.challenge of this pairing. */ val proofChallenge: ByteArray) {
         override fun toString() = "Result(childKey=$childKey)"
     }
 
     var state: ParentPairingState = ParentPairingState.Idle
         private set
     private var parentKey = ""
+    private var proofChallenge = ByteArray(0)
     private var scope = ""
     private var startedAt = 0L
     private var expiresAt = 0L
@@ -111,17 +115,23 @@ class ParentPairing(
     private var pictures = ""
     /** "K\nEc" of every verified M1 for this QR. */
     private val hellos = HashSet<String>()
-    internal val holdsSecrets get() = secret != null || token != null || digits != null
+    /** Made with the QR, whose S commits to it; one per QR. */
+    private var ephemeral: KeyPair? = null
+    /** Receives T1 when the pairing ends after M2 without an accept: the child phone may be waiting in that room, which the caller retires. */
+    internal var onAbandoned: ((String) -> Unit)? = null
+    internal val holdsSecrets get() = secret != null || ephemeral != null || token != null || digits != null
     private val terminal get() = state == ParentPairingState.Accepted || state is ParentPairingState.Cancelled
 
     fun start(parentKey: String, now: Long): Start {
         check(state == ParentPairingState.Idle) { "A pairing is single use" }
         val p = requireNotNull(Pairing.canonicalKey(parentKey)) { "Invalid parent key" }
-        val s = newSecret()
+        val own = newEphemeral()
+        val s = PairingCrypto.pairingSecret(p, PairingCrypto.publicKeyText(own.public))
         val exp = now + PairingCrypto.QR_LIFETIME_MS
         val qr = PairingCrypto.buildPairingQr(s, p, exp)
         val rendezvous = Pairing.rendezvous(s, p)
-        this.parentKey = p; secret = s; scope = rendezvous.scope; startedAt = now; expiresAt = exp
+        proofChallenge = PhoneProof.challenge(s, p)
+        this.parentKey = p; ephemeral = own; secret = s; scope = rendezvous.scope; startedAt = now; expiresAt = exp
         state = ParentPairingState.ShowingQr(exp)
         return Start(qr, rendezvous, exp)
     }
@@ -132,17 +142,18 @@ class ParentPairing(
         expire(now)
         if (terminal || state == ParentPairingState.Idle) return null
         val hello = verifyHello(record, now) ?: return cancelled(Pairing.CancelReason.BAD_MESSAGE)
+        if (hello.opt(Pairing.COMMIT_FIELD) != 1) return cancelled(Pairing.CancelReason.UPDATE_NEEDED)
         val id = hello.getString("k") + "\n" + hello.getString("ec")
         if (id in hellos) return reply
         if (hellos.isNotEmpty()) return cancelled(Pairing.CancelReason.SECOND_PHONE)
         hellos += id
         val k = hello.getString("k"); val ec = hello.getString("ec")
-        val ephemeral = newEphemeral()
-        val ep = PairingCrypto.publicKeyText(ephemeral.public)
-        val t1 = try { PairingCrypto.familyToken(ephemeral, secret!!, parentKey, k, ep, ec) } catch (_: IllegalArgumentException) {
+        val own = ephemeral!!
+        val ep = PairingCrypto.publicKeyText(own.public)
+        val t1 = try { PairingCrypto.familyToken(own, secret!!, parentKey, k, ep, ec) } catch (_: IllegalArgumentException) {
             return cancelled(Pairing.CancelReason.BAD_MESSAGE)
         }
-        secret = null // only the scope is needed from here on
+        secret = null; ephemeral = null // only the scope is needed from here on
         token = t1; childKey = k; childModel = hello.getString("model")
         digits = PairingCrypto.pairingDigits(parentKey, k, ep, ec, t1)
         pictures = PairingCrypto.pairingPictures(parentKey, k, ep, ec, t1, palette)
@@ -190,7 +201,7 @@ class ParentPairing(
         val commandId = newId()
         val payload = JSONObject().put("type", "pair_complete").put("scope", family.scope).put("command_id", commandId).put("ts_ms", now)
             .put("new_pin", passwordVerifier).put("k_hash", Pairing.sha256Hex(childKey))
-        val result = Result(childKey, t1, pictures, childModel, family, Pairing.commandRecord(sign(payload), commandId))
+        val result = Result(childKey, t1, pictures, childModel, family, Pairing.commandRecord(sign(payload), commandId), proofChallenge)
         state = ParentPairingState.Accepted
         clear()
         return result
@@ -210,10 +221,12 @@ class ParentPairing(
 
     private fun cancelled(reason: Pairing.CancelReason): JSONObject? {
         state = ParentPairingState.Cancelled(reason)
+        val abandoned = token
         clear()
+        if (abandoned != null) onAbandoned?.invoke(abandoned)
         return null
     }
-    private fun clear() { secret = null; token = null; digits = null; reply = null }
+    private fun clear() { secret = null; ephemeral = null; token = null; digits = null; reply = null }
 }
 
 sealed class ChildPairingState {
@@ -227,8 +240,8 @@ sealed class ChildPairingState {
 
 /** One per scan. Single use. Any failure or timeout cancels and deletes the child signing key through [deleteKey]. */
 class ChildPairing(
-    /** FamilySecurity.createChildSigningKey(ctx). */
-    private val createKey: () -> FamilySecurity.ChildSigningKey,
+    /** FamilySecurity.createChildSigningKey(ctx, PhoneProof.challenge of this QR code). */
+    private val createKey: (ByteArray) -> FamilySecurity.ChildSigningKey,
     /** FamilySecurity.deleteChildSigningKey(ctx, alias). */
     private val deleteKey: (String) -> Unit,
     private val palette: List<String>,
@@ -274,7 +287,7 @@ class ChildPairing(
             return cancelled(if (expired) Pairing.CancelReason.EXPIRED else Pairing.CancelReason.BAD_MESSAGE)
         }
         try {
-            val created = createKey()
+            val created = createKey(PhoneProof.challenge(qr.secret, qr.parentKey))
             key = created
             k = requireNotNull(Pairing.canonicalKey(created.publicKey))
             val ownEphemeral = newEphemeral()
@@ -285,7 +298,7 @@ class ChildPairing(
             scope = rendezvous.scope
             val commandId = newId()
             val record = JSONObject().put("type", "pair_hello").put("scope", scope).put("command_id", commandId).put("ts_ms", now)
-                .put("k", k).put("ec", ec).put("model", phoneModel).toString()
+                .put("k", k).put("ec", ec).put("model", phoneModel).put(Pairing.COMMIT_FIELD, 1).toString()
             val signature = Pairing.b64(sign(created, FamilySecurity.childRecordSignedBytes(record, parentKey, k)))
             val hello = JSONObject().put("type", "alert").put("event_id", "control:$commandId").put("child_signed", record).put("child_sig", signature)
             state = ChildPairingState.AwaitingReply
@@ -308,7 +321,9 @@ class ChildPairing(
         val ep = command?.opt("ep") as? String
         if (command == null || !Pairing.isCanonicalKey(ep) || !Pairing.sameText(command.opt("k_hash") as? String, Pairing.sha256Hex(k)) ||
             !Pairing.sameText(command.opt("ec_hash") as? String, Pairing.sha256Hex(ec))) { cancelled(Pairing.CancelReason.BAD_MESSAGE); return false }
-        val t1 = try { PairingCrypto.familyToken(ephemeral!!, secret!!, parentKey, k, ep!!, ec) } catch (_: IllegalArgumentException) {
+        // The key must be the one the scanned QR committed to; an app that made its key later is refused, never accepted the older way.
+        if (!Pairing.sameText(PairingCrypto.pairingSecret(parentKey, ep!!), secret!!)) { cancelled(Pairing.CancelReason.UPDATE_NEEDED); return false }
+        val t1 = try { PairingCrypto.familyToken(ephemeral!!, secret!!, parentKey, k, ep, ec) } catch (_: IllegalArgumentException) {
             cancelled(Pairing.CancelReason.BAD_MESSAGE); return false
         }
         ephemeral = null; secret = null

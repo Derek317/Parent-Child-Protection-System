@@ -108,18 +108,19 @@ class CompromiseRecoveryTest {
     private fun prompt():Dialog? = ShadowDialog.getShownDialogs().lastOrNull{d->d.isShowing && views(d).any{it.tag=="new_parent_password"}}
     private fun save(d:Dialog,password:String){views(d).filterIsInstance<EditText>().single().setText(password);views(d).filterIsInstance<Button>().single{it.text.startsWith("儲存新密碼")}.performClick()}
     private fun waitFor(what:String,done:()->Boolean){repeat(150){idle();if(done())return;Thread.sleep(100)};fail("timed out: $what")}
+    private fun assertChosen(){assertTrue(GuardEngine.verifyParentPassword(ctx,chosen));assertNull("no readable copy",GuardEngine.readableMasterPassword(ctx))}
     private fun assertNoPassword(){for(key in listOf("parent_master_password","parent_share_verifier","parent_password_verifier"))assertFalse(key,prefs.contains(key))}
 
     @Test fun afterRecoveryNoPasswordExistsAndNothingCreatesOneSilently() {
         recovered();assertNoPassword()
-        for((name,use) in listOf<Pair<String,()->Unit>>("shown" to {GuardEngine.getPin(ctx)},"verifier" to {GuardEngine.parentPasswordVerifier(ctx)},
+        for((name,use) in listOf<Pair<String,()->Unit>>("verifier" to {GuardEngine.parentPasswordVerifier(ctx)},
             "command" to {GuardEngine.rotateKeyAndNotifyChild(ctx,false)})) {
             assertThrows(name,IllegalStateException::class.java){use()};assertNoPassword()
         }
         assertEquals(GuardEngine.ReleaseOutcome.NOT_SENT,GuardEngine.releaseChildBeforeLeaving(ctx,100L));assertNoPassword()
         assertFalse("the old password is not kept",GuardEngine.verifyParentPassword(ctx,noted))
         GuardEngine.setPin(ctx,chosen)
-        assertEquals(chosen,GuardEngine.getPin(ctx));assertTrue(FamilySecurity.verifiesPassword(chosen,GuardEngine.parentPasswordVerifier(ctx)))
+        assertChosen();assertTrue(FamilySecurity.verifiesPassword(chosen,GuardEngine.parentPasswordVerifier(ctx)))
     }
     @Test fun addingAChildAfterRecoveryAsksForANewPasswordBeforeTheQrSheet() {
         recovered()
@@ -128,7 +129,7 @@ class CompromiseRecoveryTest {
             val first=prompt();assertNotNull("the prompt shows",first);assertNull("no pairing starts",pairing(a))
             assertTrue(first!!.window!!.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE!=0)
             val text=UiSupport.texts(first.window!!.decorView).joinToString("\n")
-            assertTrue(text,text.contains("不能再用於新的配對") && text.contains("no longer works for the new pairing"))
+            assertTrue(text,text.contains("不能再用於新的配對"))
             for(weak in listOf("","Short928","password12345","NoDigitsHereAtAll")) {
                 save(first,weak);idle()
                 assertTrue(weak,first.isShowing);assertNull(weak,pairing(a));assertNoPassword()
@@ -141,7 +142,7 @@ class CompromiseRecoveryTest {
             views(d!!).filterIsInstance<Button>().single{it.text.toString()=="產生高強度密碼"}.performClick()
             assertTrue(GuardEngine.isStrongPasswordValid(views(d).filterIsInstance<EditText>().single().text.toString()));assertNoPassword()
             save(d,chosen);waitFor("the pairing sheet"){pairing(a)!=null}
-            assertFalse(d.isShowing);assertEquals(chosen,GuardEngine.getPin(ctx))
+            assertFalse(d.isShowing);assertChosen()
         }
     }
     @Test fun closingThePromptWhileItSavesDoesNotOpenThePairing() {
@@ -149,7 +150,7 @@ class CompromiseRecoveryTest {
         withApp {a->
             call(a,"showParentPairingSheet");val d=prompt()!!
             save(d,chosen);d.dismiss();waitFor("saved"){!GuardEngine.passwordCheckRunning.get()};idle()
-            assertNull(pairing(a));assertEquals(chosen,GuardEngine.getPin(ctx))
+            assertNull(pairing(a));assertChosen()
         }
     }
     @Test fun anInterruptedRecoveryAlsoAsksForANewPassword() {
@@ -158,11 +159,11 @@ class CompromiseRecoveryTest {
             withApp {a->
                 assertNoPassword()
                 call(a,"showParentPairingSheet");val d=prompt();assertNotNull("activated=$activated",d);assertNull(pairing(a))
-                save(d!!,chosen);waitFor("the pairing sheet"){pairing(a)!=null};assertEquals(chosen,GuardEngine.getPin(ctx))
+                save(d!!,chosen);waitFor("the pairing sheet"){pairing(a)!=null};assertChosen()
             }
             // Set before anything finished the recovery: the new password must survive it.
             reset();interrupted(activated);GuardEngine.setPin(ctx,chosen)
-            GuardEngine.getOrCreateFamilyToken(ctx);assertEquals(chosen,GuardEngine.getPin(ctx))
+            GuardEngine.getOrCreateFamilyToken(ctx);assertChosen()
         }
     }
     @Test fun thePasswordPageTheReleaseSheetAndCommandsLeadToThePrompt() {
@@ -171,12 +172,12 @@ class CompromiseRecoveryTest {
             call(a,"sendParentCommand",false);answer(a);assertNotNull("command",prompt());assertNoPassword();prompt()!!.dismiss()
             call(a,"navigateTo","settings");idle()
             UiSupport.all(a.window.decorView).first{it.isClickable && it.contentDescription?.toString()?.startsWith("家長主密碼與金鑰")==true}.performClick()
-            views(ShadowDialog.getLatestDialog()).filterIsInstance<Button>().single{it.text.toString()=="查看家長主密碼"}.performClick();answer(a)
+            views(ShadowDialog.getLatestDialog()).filterIsInstance<Button>().single{it.text.toString()=="更改家長主密碼"}.performClick();answer(a)
             assertNotNull("password page",prompt());assertNoPassword();prompt()!!.dismiss()
             var proceeded=false
-            call(a,"releaseChildSheet","t","i",false,{_:Boolean,_:Boolean->proceeded=true})
+            call(a,"releaseChildSheet","t","i",false,{_:android.widget.LinearLayout->},{_:Boolean,_:Boolean->proceeded=true})
             val d=prompt();assertNotNull("release sheet",d);assertNoPassword()
-            save(d!!,chosen);waitFor("the release sheet"){UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).any{it==chosen}}
+            save(d!!,chosen);waitFor("the release sheet"){views(ShadowDialog.getLatestDialog()).any{it.tag=="password_not_shown"}}
             assertFalse(proceeded);assertNull(pairing(a))
         }
     }

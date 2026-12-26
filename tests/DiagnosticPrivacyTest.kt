@@ -23,7 +23,7 @@ class DiagnosticPrivacyTest {
     private val prefs get()=LocalVault.preferences(ctx)
     @Before fun reset(){prefs.edit().clear().commit();ctx.deleteDatabase("family_evidence.db")}
     private fun receive(inner:JSONObject,role:String) {
-        val body=GuardEngine.encryptPayload(GuardEngine.getOrCreateFamilyToken(ctx),inner.toString())
+        val body=GuardEngine.encryptPayload(GuardEngine.getOrCreateFamilyToken(ctx),(if(role=="parent")PairedChild.signed(ctx,inner) else inner).toString())
         val line=JSONObject().put("event","message").put("id",UUID.randomUUID().toString()).put("message",body)
         GuardEngine.processIncomingRelayLine(ctx,line.toString(),role,null)
     }

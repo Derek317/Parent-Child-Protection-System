@@ -59,7 +59,7 @@ class ParentViewTest {
         RiskModelStore.expectation = RiskModelStore.Expectation(tinyBytes.size.toLong(), sha)
         assertEquals(RiskImportResult.OK, RiskModelStore.importModel(ctx, ByteArrayInputStream(tinyBytes), {}, tinyBytes.size.toLong(), sha))
         RiskLocal.changed(ctx)
-        RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true); assertTrue(RiskLocal.accept(ctx))
+        RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true, PlayEditionSkips.method); assertTrue(RiskLocal.accept(ctx))
     }
     private fun obs(body: String, conversation: String): CapturedText {
         val t = clock++
@@ -75,7 +75,7 @@ class ParentViewTest {
     private fun rowTexts(c: ActivityController<MainActivity>) = UiSupport.all(c.get().window.decorView).filter { it.tag == "score_row" }.map { UiSupport.texts(it) }
     private fun childWithTwoScoredChats(): ParsedScoresReport {
         activate()
-        GuardEngine.captureMessages(ctx, listOf(obs("${secret}HIGHCHAT", "alice"), obs("${secret}LOWCHAT", "bob")))
+        RiskSeed.store(ctx, listOf(obs("${secret}HIGHCHAT", "alice"), obs("${secret}LOWCHAT", "bob")))
         RiskBatch.run(ctx, { FakeScorer(logits = { p -> if (p.contains("HIGHCHAT")) FakeScorer.HIGH else FakeScorer.LOW }) }, { false })
         return lastReport()
     }
@@ -93,7 +93,7 @@ class ParentViewTest {
             UiSupport.nav(child.get(), "parent_view")
             assertEquals(want, rowTexts(child))
             val everything = UiSupport.everything(child.get().window.decorView)
-            assertTrue(everything.any { it.contains("account names and risk labels, never message text") && it.contains("帳戶名稱和風險標籤，不會收到訊息文字") })
+            assertTrue(everything.any { it.contains("帳戶名稱和風險標籤，不會收到訊息文字") })
             for (text in everything) assertFalse("message text on the page: $text", text.contains(secret) || text.contains("HIGHCHAT") || text.contains("LOWCHAT"))
         } finally { child.pause().stop().destroy() }
 
@@ -119,15 +119,15 @@ class ParentViewTest {
             } finally { child.pause().stop().destroy() }
         }
         activate()
-        GuardEngine.captureMessages(ctx, listOf(obs("send me a pic $secret", "alice")))
+        RiskSeed.store(ctx, listOf(obs("send me a pic $secret", "alice")))
         RiskBatch.run(ctx, { FakeScorer() }, { false })
         assertEquals(emptyList<String>(), tagsOnPage())
 
-        RiskLocal.receivePolicy(ctx, RiskLocal.policyId(ctx), true, acceptsTags = true)
-        GuardEngine.captureMessages(ctx, listOf(obs("hi $secret", "alice")))
+        RiskLocal.receivePolicy(ctx, RiskLocal.policyId(ctx), true, PlayEditionSkips.method, acceptsTags = true)
+        RiskSeed.store(ctx, listOf(obs("hi $secret", "alice")))
         RiskBatch.run(ctx, { FakeScorer() }, { false })
         assertEquals(setOf("image_request"), lastReport().conversations.single().tags)
-        assertEquals(listOf("索取相片 · asks for photos"), tagsOnPage())
+        assertEquals(listOf("索取相片"), tagsOnPage())
     }
 
     @Test fun beforeAnythingWasReportedThePageSaysSo() {

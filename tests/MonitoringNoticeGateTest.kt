@@ -56,7 +56,7 @@ class MonitoringNoticeGateTest : UploadTestBase() {
         shadowOf(nm).setNotificationsEnabled(false)
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
         assertEquals(2, heartbeats().size)
-        assertTrue(heartbeats().any { it.getString("text").contains(GuardEngine.NOTICE_OFF_MARK) })
+        assertTrue(heartbeats().any { it.getString("text").contains(GuardEngine.noticeOffMark(ctx)) })
     }
     @Test fun manualUploadHeartbeatTellsTheParentAnalysisAndSendingArePaused() {
         activate(ScoresMethod.UPLOAD); shadowOf(nm).setNotificationsEnabled(false)
@@ -65,7 +65,7 @@ class MonitoringNoticeGateTest : UploadTestBase() {
         assertTrue(text.contains(GuardEngine.NOTICE_OFF_UPLOAD_MARK)); assertFalse(text.contains("擷取"))
     }
     private val noExport = "{ broken".toByteArray()
-    private fun importNow() = InstagramImport.run(ctx, java.io.ByteArrayInputStream(noExport), "message_1.json").result
+    private fun importNow() = InstagramImport.run(ctx, java.io.ByteArrayInputStream(noExport)).result
     private fun pending() = ctx.getSystemService(android.app.job.JobScheduler::class.java).getPendingJob(RiskScoringSchedule.PRIMARY_ID)
     private fun scoreReports() = outbox().filter { it.optBoolean("relay_control") }.map { it.getJSONObject("envelope") }.filter { it.optString("type") == "scores_mode_report" }
     @Test fun manualUploadPausesImportScoringAndSendingWhileTheNoticeIsOffAndResumesByItself() {
