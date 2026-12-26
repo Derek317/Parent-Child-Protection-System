@@ -47,14 +47,19 @@ The signing step verifies the decoded keystore, alias and private-key password b
 
 Using one password is supported: set **both** `APK_KEYSTORE_PASSWORD` and `APK_KEY_PASSWORD` to that same value. Passwords go to keytool through environment references, never command-line password literals or diagnostic output. The validation CSR contains public information only and is removed with the temporary keystore on success or failure.
 
-To verify the password locally without putting it in shell history, use Bash:
+### Check a keystore and both passwords
+
+To check a keystore file locally, for example one restored from a backup, without putting a password in shell history, use Bash:
 
 ```sh
 read -r -s -p 'Keystore password: ' IG_GUARD_LOCAL_PASS
 printf '\n'
-export IG_GUARD_LOCAL_PASS
+read -r -s -p 'Key password: ' IG_GUARD_LOCAL_KEY_PASS
+printf '\n'
+export IG_GUARD_LOCAL_PASS IG_GUARD_LOCAL_KEY_PASS
 keytool -list -keystore ig-guard-release.jks -storepass:env IG_GUARD_LOCAL_PASS -alias igguard
-unset IG_GUARD_LOCAL_PASS
+keytool -certreq -keystore ig-guard-release.jks -storepass:env IG_GUARD_LOCAL_PASS -alias igguard -keypass:env IG_GUARD_LOCAL_KEY_PASS
+unset IG_GUARD_LOCAL_PASS IG_GUARD_LOCAL_KEY_PASS
 ```
 
-Enter the actual password at the hidden prompt. A certificate fingerprint printed by keytool identifies the certificate; it does not by itself prove keystore integrity if keytool was run without a password. Never send the password or keystore contents in chat.
+Enter the actual passwords at the hidden prompts. The first command tests the keystore password and shows the certificate; its SHA-256 fingerprint must be the one pinned in `.github/workflows/build-apk.yml`, which is written there without colons and in lower case. The second uses the private key: it prints a certificate request, which contains public information only, or an error if the key password is wrong. A certificate fingerprint printed by keytool identifies the certificate; it does not by itself prove keystore integrity if keytool was run without a password. Never send the password or keystore contents in chat.

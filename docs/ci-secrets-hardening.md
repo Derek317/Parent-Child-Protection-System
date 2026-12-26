@@ -46,12 +46,12 @@ Do this in order: new token, environments, one test run, and only then the delet
 4. **Test run.** **Actions → Build Convoy APK → Run workflow → branch `main`**, approve both environments, and check that `relay-deploy` and `sign` are green. In the log of `relay-deploy` there must be no "Cloudflare deploy skipped" warning, and the run must have the artifact `ig-guard-signed-apk`.
 5. **Delete the Cloudflare names from Settings → Secrets and variables → Actions → Repository secrets** (`CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID` if it is there). If you skip this deletion, they stay readable from any branch.
 6. **Delete the repository copies of the four `APK_…` secrets only when both of these are done:**
-   - **A tested backup of the key exists outside GitHub**: the keystore file with its alias and both passwords, stored encrypted. Tested means that a copy restored from the backup opens with those passwords and shows the certificate that signed the released app ([signing.md](signing.md) has the `keytool` command). A lost key cannot be replaced: phones with the released app could no longer be updated.
+   - **A tested backup of the key exists outside GitHub**: the keystore file with its alias and both passwords, stored encrypted. Tested means that a copy restored from the backup shows the certificate that signed the released app, and that its private key can be used with the backed-up key password. [signing.md](signing.md#check-a-keystore-and-both-passwords) has a `keytool` command for each; the first one alone does not test the key password. A lost key cannot be replaced: phones with the released app could no longer be updated.
    - **A signing run with the environment copies has passed**: all four names are listed under the environment `release`, and the test run of item 4 was made after they were added there.
 
    Until both are done, keep the repository copies. Until a secret is deleted from the repository secrets, it stays readable from any branch, so do not leave this step open for longer than needed.
 7. **Delete the old token.** Cloudflare → **My Profile → API Tokens** → the old token → **⋯ → Delete**. Any branch pusher could have read it while it was a repository secret.
-8. If the `release` environment has no secrets when `main` builds, the `sign` job signs nothing and says so in the run summary; on a release tag it fails.
+8. Once the repository copies are deleted: if the `release` environment has no secrets when `main` builds, the `sign` job signs nothing and says so in the run summary; on a release tag it fails. Until then the job uses the repository copy of every name that the environment does not have, so a green `sign` job alone does not show that the environment copies work.
 
 ## Step 3. Protect `main` and the release tags
 
