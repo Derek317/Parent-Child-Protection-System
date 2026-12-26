@@ -26,8 +26,9 @@ enum class RelayConsumption { CONSUMED, REJECTED, RETRY, CLOCK_BEHIND, HELD }
 
 /** One authenticated session; SQLite on the phones owns unconfirmed evidence. */
 object CloudRelay {
-    /** [written]: the publish frame was handed to the WebSocket (send returned true) before this failure, so the relay may hold it. */
-    data class PublishResult(val accepted:Boolean,val message:String,val contextFull:Boolean=false,val expired:Boolean=false,val written:Boolean=false)
+    /** [written]: the publish frame was handed to the WebSocket (send returned true) before this failure, so the relay may hold it.
+     *  [waiting]: nothing went wrong, the record waits for the end of private time. */
+    data class PublishResult(val accepted:Boolean,val message:String,val contextFull:Boolean=false,val expired:Boolean=false,val written:Boolean=false,val waiting:Boolean=false)
     private val ROOM_RETIRED get() = L("中繼房間已刪除或已停用 · 請兩部手機重新配對", "Relay room was deleted or disabled · Pair the two phones again")
     private const val DAY_MS=24*60*60_000L
     /** The relay asks a child that proves its key to come back in 15 s while its parent has not registered that key (409). */
@@ -356,7 +357,7 @@ object CloudRelay {
                 lockedTries=0
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)
-                    item.callback(PublishResult(false,if(waits)L("私人時間 · 記錄保留，結束後傳送", "Private time · The record is kept and sent afterwards") else L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent.")))
+                    item.callback(PublishResult(false,if(waits)L("私人時間 · 記錄保留，結束後傳送", "Private time · The record is kept and sent afterwards") else L("記錄已到期或已移除，不再傳送。", "The record expired or was removed and will not be sent."),waiting=waits))
                     if(temporary && pending.isEmpty()){stop();return}
                     continue
                 }

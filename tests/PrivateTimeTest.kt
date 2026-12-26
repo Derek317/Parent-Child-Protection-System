@@ -170,6 +170,32 @@ class PrivateTimeTest : UploadTestBase() {
             advance(16 * minute); waitFor { GuardEngine.retryPendingAlerts(ctx, force = true); "before-1" in sent() }
         } finally { CloudRelay.disconnect(); relay.server.shutdown() }
     }
+    /** It begins while a message waits for the connection: the message stays without counting as failed, and what may go goes at once. */
+    @Test @Config(sdk = [28]) fun aMessageHeldBackAtTheLastMomentDelaysNothingElse() {
+        prefs.edit().clear().commit(); GuardEngine.setRole(ctx, "unconfigured"); QrPairing.pairChild(ctx); CloudRelay.disconnect()
+        val published = java.util.concurrent.CopyOnWriteArrayList<String>(); val sockets = java.util.concurrent.CopyOnWriteArrayList<okhttp3.WebSocket>()
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.enqueue(okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(object : okhttp3.WebSocketListener() {
+            override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) { sockets += webSocket }
+            override fun onClosing(webSocket: okhttp3.WebSocket, code: Int, reason: String) { webSocket.close(code, reason) }
+            override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                val p = JSONObject(text); if (p.optString("type") != "publish") return
+                published += p.getString("id").substringBeforeLast(':')
+                webSocket.send(JSONObject().put("type", "accepted").put("id", p.getString("id")).put("mode", "buffered").toString())
+            }
+        }))
+        server.start(); CloudRelay.endpoint = server.url("/").toString()
+        try {
+            FamilyEvidence(ctx).use { it.discardPending(scope)
+                it.enqueue(scope, "words-1:0", GuardEngine.encryptPayload(token, JSONObject().put("type", "alert").put("event_id", "words-1").put("reason", "stranger_message").put("text", "from before").toString()), kind = "urgent") }
+            GuardEngine.sendAlertFromChild(ctx, "tamper_attempt", "x", "a notice", bypassDedupe = true, eventId = "notice-1")
+            waitFor { sockets.isNotEmpty() }; Thread.sleep(500)
+            GuardEngine.setPrivateTime(ctx, 15 * minute); sockets.single().send("{\"type\":\"ready\",\"protocol\":1}")
+            val start = System.currentTimeMillis(); waitFor { "notice-1" in published }
+            assertTrue("without a wait", System.currentTimeMillis() - start < 15_000L); assertFalse("words-1" in published)
+            assertEquals("its next try is not put off", listOf("words-1:0"), FamilyEvidence(ctx).use { db -> db.due(scope, System.currentTimeMillis()).map { it.id }.filter { it.startsWith("words") } })
+        } finally { CloudRelay.disconnect(); server.shutdown() }
+    }
     /** Longer than the 30 seconds the app waits after a first connection that failed. */
     private fun waitFor(done: () -> Boolean) { val end = System.currentTimeMillis() + 90_000; while (System.currentTimeMillis() < end) { shadowOf(Looper.getMainLooper()).idle(); if (done()) return; Thread.sleep(50) }; fail("timed out") }
 

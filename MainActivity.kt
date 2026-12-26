@@ -2458,6 +2458,7 @@ object GuardEngine {
                         if(!transferAllowed(app) || captureRelaySession(app)!=session)break@deliveryLoop
                         if(!FamilyEvidence(app).use{it.pendingEvent(next.second,frame.id)} || waitsForPrivateTime(app,next.second,frame))continue
                         val result=CloudRelay.publishBlocking(app,next.first,frame.id,frame.wire,frame.kind)
+                        if(result.waiting)continue // private time began meanwhile: no failure, the others go on
                         if(result.written)lastResetEvent?.takeIf{it==next.second to frame.id.substringBeforeLast(':')}?.let{lastResetWritten=it}
                         synchronized(pollLock) {
                         if(!transferAllowed(app) || captureRelaySession(app)!=session)return@thread
