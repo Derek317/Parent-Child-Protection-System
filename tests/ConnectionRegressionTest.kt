@@ -18,6 +18,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 import java.net.*
 import java.io.IOException
 import java.util.UUID
@@ -125,6 +126,22 @@ class ConnectionRegressionTest {
             all(a.window.decorView).filterIsInstance<Button>().single{it.text.toString()=="立即發送測試及心跳回報"}.performClick()
             assertTrue("The parent needs a distinct test confirmation",queued().any{it.optString("reason")=="test_alert"})
         }finally{c.destroy()}
+    }
+    @Test fun afterAStopTheTestButtonSaysThatSendingIsStoppedAndNothingIsQueued(){
+        fun press():Pair<Int,String> {
+            ShadowToast.reset()
+            val c=Robolectric.buildActivity(MainActivity::class.java).setup();val a=c.get()
+            try {
+                MainActivity::class.java.getDeclaredMethod("navigateTo",String::class.java).apply{isAccessible=true}.invoke(a,"permissions")
+                all(a.window.decorView).filterIsInstance<Button>().single{it.text.toString()=="立即發送測試及心跳回報"}.performClick()
+                return ShadowToast.shownToastCount() to ShadowToast.getTextOfLatestToast()
+            }finally{c.destroy()}
+        }
+        GuardEngine.withdrawCollection(ctx)
+        assertEquals(1 to if(GuardEngine.captureServicesAvailable)"擷取與待傳送已停止" else "分析與待傳送已停止",press())
+        assertTrue(queued().none{it.optString("reason")=="test_alert"})
+        GuardEngine.resumeCollection(ctx)
+        assertEquals("測試已加入傳送佇列，等候中繼站及家長手機確認。",press().second);assertTrue(queued().any{it.optString("reason")=="test_alert"})
     }
     @Test fun encryptedManualTestUpdatesParentConnectionWithoutIncreasingRiskCounts(){
         GuardEngine.setRole(ctx,"parent")

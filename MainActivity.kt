@@ -2392,7 +2392,7 @@ object GuardEngine {
         onComplete: ((Boolean, String) -> Unit)? = null
     ): Boolean {
         if (!transferAllowed(ctx) || stopping.let { it != null && it.only != eventId }) {
-            completeAlertCallback(onComplete, false, (if(!captureServicesAvailable)L("尚未同意使用條款，分析及傳送未啟用", "The terms of use have not been accepted, so analysis and sending are off") else L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off"))); return false
+            completeAlertCallback(onComplete, false, if(AppConsent.hasAccepted(ctx))sendingStopped() else (if(!captureServicesAvailable)L("尚未同意使用條款，分析及傳送未啟用", "The terms of use have not been accepted, so analysis and sending are off") else L("尚未同意使用條款，擷取及轉傳未啟用", "The terms of use have not been accepted, so capture and forwarding are off"))); return false
         }
         if(expectedSession!=null && captureRelaySession(ctx)!=expectedSession) {
             completeAlertCallback(onComplete,false,(if(!captureServicesAvailable)L("家庭配對已變更，原有的傳送已停止", "The family pairing changed, so the earlier sending was stopped") else L("家庭配對已變更，原擷取已停止", "The family pairing changed, so the earlier capture was stopped")));return false
@@ -2539,6 +2539,7 @@ object GuardEngine {
         if (unapplied && RiskLocal.repostDue(ctx) || RiskLocal.parentFlagsUnsent(ctx, state)) resendScoresModePolicy(ctx)
     }
 
+    private fun sendingStopped() = if(!captureServicesAvailable)L("分析與待傳送已停止", "Analysis and queued sending are stopped") else L("擷取與待傳送已停止", "Capture and queued sending are stopped")
     private fun postEncryptedToChannel(
         ctx: Context,
         topic: String,
@@ -2549,7 +2550,7 @@ object GuardEngine {
         dueNow: Boolean = false,
         late: Boolean = false
     ) {
-        if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,if(!captureServicesAvailable)L("分析與待傳送已停止", "Analysis and queued sending are stopped") else L("擷取與待傳送已停止", "Capture and queued sending are stopped"));return}
+        if(!transferAllowed(ctx)){completeAlertCallback(onComplete,false,sendingStopped());return}
         val payload = JSONObject(plainJson)
         if (payload.optString("type") == "alert") {
             val queuedSession = expectedSession ?: captureRelaySession(ctx)
@@ -6236,9 +6237,10 @@ class MainActivity : Activity() {
         rootContainer.addView(textAction(L("立即發送測試及心跳回報", "Send a test and check-in report now")) {
             GuardEngine.retryPendingAlerts(this, force = true)
             GuardEngine.checkAndSendChildHeartbeatIfDue(this, force = true)
-            GuardEngine.sendAlertFromChild(this,"test_alert",Build.MODEL,"子女手機主動發送加密連線測試。",bypassDedupe=true,
-                onComplete={_,message->runOnUiThread { if(!isDestroyed)Toast.makeText(this,message,Toast.LENGTH_LONG).show() }})
-            Toast.makeText(this, L("測試已加入傳送佇列，等候中繼站及家長手機確認。", "The test was queued. Waiting for the relay and the parent phone to confirm."), Toast.LENGTH_LONG).show()
+            // Not queued: the callback has already said why.
+            if(GuardEngine.sendAlertFromChild(this,"test_alert",Build.MODEL,"子女手機主動發送加密連線測試。",bypassDedupe=true,
+                onComplete={_,message->runOnUiThread { if(!isDestroyed)Toast.makeText(this,message,Toast.LENGTH_LONG).show() }}))
+                Toast.makeText(this, L("測試已加入傳送佇列，等候中繼站及家長手機確認。", "The test was queued. Waiting for the relay and the parent phone to confirm."), Toast.LENGTH_LONG).show()
         })
         rootContainer.addView(label(if (!GuardEngine.captureServicesAvailable) L("最新傳送：${GuardEngine.cpLastHttpStatus}", "Latest sending: ${GuardEngine.cpLastHttpStatus}") else L("通知已連接代表 Instagram 讀取服務已就緒，並非家長已收妥。\n最新傳送：${GuardEngine.cpLastHttpStatus}", "Notifications connected means the Instagram reading service is ready, not that the parent has received anything.\nLatest sending: ${GuardEngine.cpLastHttpStatus}"),13f,t.textSecondary,topPad=10))
     }
