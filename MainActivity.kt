@@ -693,8 +693,8 @@ object GuardEngine {
     }
 
     /** Child: the heartbeat [heartbeatId]'s three delivery fields. Heartbeats are not counted: their ids are remembered (only while
-     *  still queued) so the count and FamilyEvidence.pruneExpired can leave them out. While the database cannot be read the three
-     *  are left out, never sent as zeros, which would say that nothing waits: the check-in itself must still go. */
+     *  still queued) so the count and FamilyEvidence.pruneExpired can leave them out. While the database cannot be read they say
+     *  "not known", never zeros, which would say that nothing waits: the check-in itself must still go. */
     internal fun deliveryHealthFields(ctx: Context, heartbeatId: String, now: Long): JSONObject = synchronized(pollLock) {
         val scope = getChannelTopic(ctx)
         val known = prefs(ctx).getStringSet(DeliveryHealth.HEARTBEAT_IDS, emptySet()).orEmpty()
@@ -705,7 +705,7 @@ object GuardEngine {
             val (waiting, oldest) = db.receiptWaiting(scope, stillQueued + heartbeatId)
             val since = listOfNotNull(oldest, RiskReporter.unconfirmedSince(ctx, scope, db)).minOrNull()
             DeliveryHealth.fields(waiting, since, prefs(ctx).getLong(DeliveryHealth.EXPIRED_AT_MS, 0L) > 0L, now)
-        } } catch (_: android.database.SQLException) { JSONObject() }
+        } } catch (_: android.database.SQLException) { DeliveryHealth.notKnown() }
         counted.put(DeliveryHealth.RECEIPT_FIELD, DeliveryHealth.receiptField(prefs(ctx).getLong(DeliveryHealth.RECEIPT_AT_MS, 0L)))
     }
     /** Child, on a parent receipt for [eventId]: a counted record queued after the last unreceipted expiry clears the sticky bit. */

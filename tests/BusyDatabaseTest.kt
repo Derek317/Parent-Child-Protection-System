@@ -50,11 +50,13 @@ class BusyDatabaseTest : UploadTestBase() {
         busy(forReading = true) { GuardEngine.checkAndSendChildHeartbeatIfDue(ctx) }
         // A second one while the first may still wait to be stored.
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true); assertTrue(checkIns().any { it.optString("waiting") == "01" })
-        settle(); val first = checkIns().single { !it.has("waiting") }
-        assertFalse("not known is not the same as nothing waits", first.has("oldest_min") || first.has("expired")); assertNull(DeliveryHealth.parse(first))
+        settle(); val (unread, read) = checkIns().partition { it.getString("waiting") == "--" }; val first = unread.single()
+        assertNull("not known is not the same as nothing waits", DeliveryHealth.parse(first))
+        fun length(r: JSONObject) = r.toString().length - r.getString("text").length
+        assertEquals("its size does not show it", length(read.single()), length(first))
         assertTrue(first.getString("edition") in setOf("play", "full")); assertEquals(1_700_000_000_000L, DeliveryHealth.receipt(first))
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx, force = true)
-        assertEquals("only the pairing record is counted, no check-in", listOf("01", "01"), checkIns().filter { it.has("waiting") }.map { it.getString("waiting") })
+        assertEquals("only the pairing record is counted, no check-in", listOf("01", "01"), checkIns().filter { it.getString("waiting") != "--" }.map { it.getString("waiting") })
     }
     @Test fun messagesFromANotificationAreKept() {
         busy { assertTrue(GuardEngine.captureMessages(ctx, listOf(note("invented one"), note("invented two"))).isEmpty()) }
