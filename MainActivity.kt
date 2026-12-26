@@ -1985,10 +1985,9 @@ object GuardEngine {
 
     private fun announceRepair(ctx: Context, waitMs: Long) = noticeToParent(ctx, "Re-pair Guard",
         "子女手機已用家長主密碼確認，改為配對另一個家庭。若這不是你操作的，請盡快查看。", waitMs)
-    /** The child phone confirmed with the parent password that it is leaving the family (role switch to unconfigured). */
-    fun announceChildLeaving(ctx: Context, waitMs: Long) {
-        if (isChildMode(ctx)) noticeToParent(ctx, "Role Guard", "子女手機已用家長主密碼確認，離開目前的家庭，回到未設定狀態。", waitMs)
-    }
+    /** The child phone confirmed with the parent password that it is leaving the family (role switch to unconfigured). False: the relay did not take the notice in time. */
+    fun announceChildLeaving(ctx: Context, waitMs: Long): Boolean =
+        !isChildMode(ctx) || noticeToParent(ctx, "Role Guard", "子女手機已用家長主密碼確認，離開目前的家庭，回到未設定狀態。", waitMs)
     /** Queues one content-free alert and, off the main thread, waits up to [waitMs] for the relay to take it. True when it did in that time. */
     private fun noticeToParent(ctx: Context, sender: String, text: String, waitMs: Long, eventId: String = UUID.randomUUID().toString()): Boolean {
         val delivered = java.util.concurrent.CountDownLatch(1); val told = AtomicBoolean(false)
@@ -4811,10 +4810,14 @@ class MainActivity : Activity() {
                         if (!ok) { checking(false); error.text = L("家長主密碼不正確。", "The parent master password is not correct."); password.error = L("請重新輸入", "Please enter it again"); return@runOnUiThread }
                         inputDrafts.remove(L("家長主密碼", "Parent master password"))
                         if (!announceLeaving) { dialog.dismiss(); onSuccess(); return@runOnUiThread }
-                        error.setTextColor(color(t.textSecondary)); error.text = L("正在通知家長手機…", "Telling the parent phone…")
+                        // A phone that has stopped sending sends no notice either.
+                        if (GuardEngine.transferAllowed(this@MainActivity)) { error.setTextColor(color(t.textSecondary)); error.text = L("正在通知家長手機…", "Telling the parent phone…") }
                         thread {
-                            GuardEngine.announceChildLeaving(this@MainActivity, 6_000L)
-                            runOnUiThread { if (!isDestroyed && dialog.isShowing) { dialog.dismiss(); onSuccess() } }
+                            val told = GuardEngine.announceChildLeaving(this@MainActivity, 6_000L)
+                            runOnUiThread { if (!isDestroyed && dialog.isShowing) {
+                                dialog.dismiss(); onSuccess()
+                                if (!told) alert().setTitle(L("已離開家庭", "Left the family")).setMessage(L("家長可能未獲通知此手機已離開家庭，請自行告訴他們。", "Your parent may not have been told that this phone left the family. Please tell them yourself.")).setPositiveButton(L("知道了", "OK"), null).show()
+                            } }
                         }
                     }
                 }
@@ -5636,10 +5639,11 @@ class MainActivity : Activity() {
             link == null -> {
                 // C3: consent and the warning, then the join press creates K and sends M1.
                 val repair = GuardEngine.isChildMode(this)
-                body.addView(label(if (repair) L("此手機已配對子女保護。更換家庭需要目前的家長主密碼，並會先通知原本的家長手機。\nThis phone is already a protected child phone: the current parent password is needed, and the old parent phone is told first.", "This phone is already a protected child phone: the current parent password is needed, and the old parent phone is told first.")
+                val stopped = GuardEngine.captureStoppedHere(this)
+                body.addView(label(if (repair && stopped) L("此手機已配對子女保護。更換家庭需要目前的家長主密碼。你已在此手機停止傳送，因此不會通知原本的家長手機；請自行告訴他們。\nThis phone is already a protected child phone: the current parent password is needed. You stopped sending on this phone, so the old parent phone will not be told. Please tell them yourself.", "This phone is already a protected child phone: the current parent password is needed. You stopped sending on this phone, so the old parent phone will not be told. Please tell them yourself.")
+                    else if (repair) L("此手機已配對子女保護。更換家庭需要目前的家長主密碼；App 會先嘗試通知原本的家長手機。\nThis phone is already a protected child phone: the current parent password is needed, and the app first tries to tell the old parent phone.", "This phone is already a protected child phone: the current parent password is needed, and the app first tries to tell the old parent phone.")
                     else L("確認後，此手機會切換為子女模式，並加入掃描到的家庭。\nAfter you confirm, this phone switches to child mode and joins the family you scanned.", "After you confirm, this phone switches to child mode and joins the family you scanned."), 14f, t.textSecondary, bottomPad = 12))
                 body.addView(stateNote(Note.WARNING, L("只可掃描你自己家長手機上的 QR 碼。掃描他人的 QR 碼會把此手機連到該人。\nScan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person.", "Scan only the QR code on your own parent's phone. Scanning someone else's code connects this phone to that person."), t, cardTag = "join_warning"))
-                val stopped = GuardEngine.captureStoppedHere(this)
                 if (stopped) body.addView(stateNote(Note.WARNING, L("你曾在此手機停止擷取及傳送。加入家庭會重新開始；之後你仍可隨時停止。\nYou stopped capture and sending on this phone. Joining starts it again; you can still stop it at any time.", "You stopped capture and sending on this phone. Joining starts it again; you can still stop it at any time."), t, cardTag = "join_restarts"))
                 val joinTitle = if (stopped) L("重新開始並加入 · Start again and join", "Start again and join") else L("加入此家庭 · Join this family", "Join this family")
                 val password = if (repair) inputBox(t, L("家長主密碼", "Parent master password"), "", isPassword = true, remember = false).apply { tag = "repair_password" }.also { body.addView(it) } else null
