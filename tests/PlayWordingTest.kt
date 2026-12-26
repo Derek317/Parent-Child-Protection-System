@@ -151,5 +151,6 @@ class PlayWordingTest : UploadTestBase() {
         // In the full edition the list does change alerts, so the note would be wrong there.
         GuardEngine.captureServicesAvailable = true
         assertFalse(words("family").contains("這份名單不會改變風險分數。"))
+        Lang.choose(ctx, "en"); assertTrue(words("family").contains("Keyword alerts also work")); prefs.edit().putString("child_edition", "play").commit(); assertFalse("the child's phone sends none", words("family").contains("Keyword alerts also work"))
     }
 }
