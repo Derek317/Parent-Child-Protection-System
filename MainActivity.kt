@@ -1859,7 +1859,7 @@ object GuardEngine {
      * new room's outbox: the family connection opens that room with the v2 proof carrying K and publishes nothing before the relay's
      * `ready`, so the room is registered and locked to K before (c) M3 can go out. A failed registration is retried by the outbox
      * like any record; the overview says the pairing is not complete until the child's first verified record, and after
-     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnconfirmedChildPairing] undoes it. [onSent] reports M3's relay acceptance, after
+     * [Pairing.CONFIRM_WINDOW_MS] without one [expireUnansweredChildPairing] undoes it. [onSent] reports M3's relay acceptance, after
      * which the caller retires the rendezvous room (d). Null: nothing changed. [StoredPairing.session] is the relay session this
      * pairing created, captured under the same lock: the only session the Accept may grant (a later change still locks).
      */
@@ -1887,7 +1887,8 @@ object GuardEngine {
             val session = captureRelaySession(ctx)
             val scope = getChannelTopicForToken(result.token)
             val frames = AlertFrames.split(result.complete).mapIndexed { index, frame -> "$eventId:$index" to encryptPayload(result.token, frame.toString()) }
-            FamilyEvidence(ctx).use { it.enqueueBatch(scope, frames, role = "parent", kind = "control") }
+            // Not sent after the wait: a child phone that confirmed late could still take it while this phone undoes the pairing.
+            FamilyEvidence(ctx).use { it.enqueueBatch(scope, frames, role = "parent", kind = "control"); it.expireBy(scope, eventId, now + Pairing.CONFIRM_WINDOW_MS) }
             if (onSent != null) deliveryCallbacks[scope to eventId] = DeliveryCallback(session) { ok, _ -> onSent(ok) }
             addCheckpointLog(ctx, "CP3-PAIR", L("已固定子女手機金鑰，等待子女手機確認", "Child phone key pinned, waiting for the child phone to confirm"))
             StoredPairing(eventId, session)
@@ -1926,8 +1927,11 @@ object GuardEngine {
      *  phone is marked unpaired (a replaced 5.2 child stays held: this family takes no unsigned record any more). [force]: the
      *  parent's own "取消並重新配對", the same at once and, where nothing is restored, marked as a deliberate cancel. True when it did. */
     /** [expireUnconfirmedChildPairing] is due and would bring the previous child phone's archive back. */
-    fun expiryMovesArchive(ctx: Context): Boolean = isParentMode(ctx) && prefs(ctx).getLong(PAIRING_PENDING_MS, 0L).let { it != 0L && System.currentTimeMillis() - it >= Pairing.CONFIRM_WINDOW_MS } &&
-        heldFamilies(ctx).lastOrNull()?.has("prefs") == true
+    fun expiryMovesArchive(ctx: Context): Boolean = pairingWaitEnd(ctx) != 0L && parentReportsRead(ctx) && heldFamilies(ctx).lastOrNull()?.has("prefs") == true
+    /** Parent: when the wait for the accepted child phone's first report ended; 0 while it runs or when nothing is pending. */
+    private fun pairingWaitEnd(ctx: Context): Long = if (!isParentMode(ctx)) 0L else prefs(ctx).getLong(PAIRING_PENDING_MS, 0L).let { if (it != 0L && System.currentTimeMillis() - it >= Pairing.CONFIRM_WINDOW_MS) it + Pairing.CONFIRM_WINDOW_MS else 0L }
+    /** The 10-minute rollback: only once the waiting reports have been read, because the child phone may have confirmed in time. */
+    fun expireUnansweredChildPairing(ctx: Context): Boolean = synchronized(pollLock) { pairingWaitEnd(ctx) != 0L && parentReportsRead(ctx) && expireUnconfirmedChildPairing(ctx) }
     fun expireUnconfirmedChildPairing(ctx: Context, now: Long = System.currentTimeMillis(), force: Boolean = false): Boolean = synchronized(pollLock) {
         if (!isParentMode(ctx)) return false
         val since = prefs(ctx).getLong(PAIRING_PENDING_MS, 0L)
@@ -3120,10 +3124,10 @@ object GuardEngine {
     @Volatile internal var READ_QUIET_MS = 5_000L
     /** A stream that never goes quiet must not hold the missing-child alert back for ever; far longer than a full relay mailbox (512 records) takes to read. */
     @Volatile internal var READ_BUSY_MS = 10 * 60_000L
-    /** Parent: a report is missing and this connection is older than that: after a sleep it may be dead and still look ready, so connect anew. */
+    /** Parent: a report or the confirmation of a pairing is missing and this connection is older than that: after a sleep it may be dead and still look ready, so connect anew. */
     internal fun parentConnectionTooOld(ctx: Context): Boolean {
         val since = parentRelayReadySince
-        return since != 0L && heartbeatMissingAlertDue(ctx) && since < prefs(ctx).getLong("parent_last_child_hb_ms", 0L) + 100 * 60_000L
+        return since != 0L && (since < pairingWaitEnd(ctx) || heartbeatMissingAlertDue(ctx) && since < prefs(ctx).getLong("parent_last_child_hb_ms", 0L) + 100 * 60_000L)
     }
     /** Parent: the reports waiting at the relay have been read, so a missing one is really missing. */
     internal fun parentReportsRead(ctx: Context): Boolean {
@@ -3902,12 +3906,7 @@ class ParentAlertService : Service() {
         private fun pollRelay(ctx: Context): Boolean {
             if(!GuardEngine.isParentMode(ctx))return false
             if(GuardEngine.parentConnectionTooOld(ctx))CloudRelay.disconnect()
-            val refresh={ctx.sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(ctx.packageName))}
-            if(Looper.myLooper()==Looper.getMainLooper()) {
-                if(GuardEngine.archiveMoving)return false // the service's own pass: again in a minute
-                if(GuardEngine.expiryMovesArchive(ctx)){GuardEngine.moveArchive({GuardEngine.expireUnconfirmedChildPairing(ctx)}){refresh()};return false}
-            }
-            if(GuardEngine.expireUnconfirmedChildPairing(ctx))refresh()
+            if(Looper.myLooper()==Looper.getMainLooper() && GuardEngine.archiveMoving)return false // the service's own pass: again in a minute
             CloudRelay.connect(ctx){ctx.fireNativeParentNotification(it)}
             GuardEngine.retryPendingAlerts(ctx)
             return ctx.checkOnceRead()
@@ -3934,6 +3933,10 @@ class ParentAlertService : Service() {
         private fun Context.checkOnceRead(): Boolean {
             if(!GuardEngine.parentReportsRead(this))return false
             clearUnreachable()
+            val refresh={sendBroadcast(Intent(GuardEngine.ACTION_UI_REFRESH).setPackage(packageName))}
+            if(Looper.myLooper()==Looper.getMainLooper() && GuardEngine.expiryMovesArchive(this)){GuardEngine.moveArchive({GuardEngine.expireUnansweredChildPairing(this)}){refresh()};return false}
+            // An earlier child phone is the paired one again: its room has not been read yet.
+            if(GuardEngine.expireUnansweredChildPairing(this)){refresh();if(GuardEngine.pinnedChildKey(this)!=null)return false}
             return checkHeartbeatMissing()
         }
         /** Not an alert and nothing about the child: reports are overdue here, but this phone has no connection to fetch them. */
@@ -4825,7 +4828,7 @@ class MainActivity : Activity() {
     }
     private fun renderUi(animate: Boolean = false) {
         if (!storageReady || consentVisible || !AppConsent.hasAccepted(this)) return
-        if (!GuardEngine.archiveMoving && !expiryMoveTried && GuardEngine.expiryMovesArchive(this)) { expiryMoveTried = true; moveArchive({ if (it) expiryMoveTried = false }) { GuardEngine.expireUnconfirmedChildPairing(applicationContext) } }
+        if (!GuardEngine.archiveMoving && !expiryMoveTried && GuardEngine.expiryMovesArchive(this)) { expiryMoveTried = true; moveArchive({ if (it) expiryMoveTried = false }) { GuardEngine.expireUnansweredChildPairing(applicationContext) } }
         try {
             if(GuardEngine.archiveMoving && GuardEngine.isParentMode(this)){dismissUiDialogs();renderParentLock();return}
             movingShown=false
@@ -5178,7 +5181,7 @@ class MainActivity : Activity() {
         val card = makeCard(t)
         val handle = GuardEngine.getChildSelfHandle(this)
         card.addView(label(if (handle.isEmpty()) L("子女手機", "Child phone") else "@$handle", 16f, t.textPrimary, true, bottomPad = 8))
-        GuardEngine.expireUnconfirmedChildPairing(this)
+        GuardEngine.expireUnansweredChildPairing(this)
         val trust = GuardEngine.childTrust(this)
         val waiting = if (connected) "" else if (trust == GuardEngine.ChildTrust.REMOTE_RESET) L("已遠端重設 · Remotely reset", "Remotely reset")
             else if (trust == GuardEngine.ChildTrust.PAIRING_FAILED) L("未與任何子女手機配對 · Not paired with any child phone", "Not paired with any child phone") else childReportWaiting()

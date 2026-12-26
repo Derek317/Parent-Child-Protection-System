@@ -964,6 +964,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         }
         finally { db.endTransaction() }
     }
+    /** [event] is not sent after [end]. */
+    fun expireBy(scope:String,event:String,end:Long) { writableDatabase.execSQL("UPDATE outbox_lifetimes SET expires=MIN(expires,?) WHERE scope=? AND id=?",arrayOf(end,scope,event)) }
     fun enqueueCaptured(scope:String,id:String,frames:List<Pair<String,String>>,waitForReceipt:Boolean,priority:Int):Boolean {
         val db=writableDatabase;db.beginTransaction()
         try {
