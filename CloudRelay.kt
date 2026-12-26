@@ -347,12 +347,15 @@ object CloudRelay {
                 if(delay>0){flush?.cancel(false);flush=executor.schedule({sendNext()},delay,TimeUnit.MILLISECONDS);return}
                 // Cached frames may have expired or been discarded while awaiting socket readiness.
                 val id=item.json.getString("id")
-                // Private time may have begun since this record was handed over.
-                val waits=route==null && GuardEngine.waitsForPrivateTime(ctx,GuardEngine.getChannelTopicForToken(token),PendingEvidence(id,item.json.getString("wire"),false,item.json.getString("kind")))
-                val eligible=!waits && (route!=null || try{FamilyEvidence(ctx).use{it.pendingEvent(GuardEngine.getChannelTopicForToken(token),id)}}
+                // Private time may have begun since this record was handed over. Both answers need the store: without them nothing leaves.
+                var waits=false
+                val eligible=route!=null || try{
+                    val scope=GuardEngine.getChannelTopicForToken(token)
+                    waits=GuardEngine.waitsForPrivateTime(ctx,scope,PendingEvidence(id,item.json.getString("wire"),false,item.json.getString("kind")))
+                    !waits && FamilyEvidence(ctx).use{it.pendingEvent(scope,id)}}
                     // Another part of the app holds the store for some seconds: ask again each second instead of dropping the connection. Opening may fail without any wait.
                     catch(error:Exception){if(error is android.database.sqlite.SQLiteDatabaseLockedException && lockedTries++<10){flush?.cancel(false);flush=executor.schedule({sendNext()},1,TimeUnit.SECONDS);return}
-                        fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return})
+                        fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
                 lockedTries=0
                 if(!eligible) {
                     pending.remove(id);item.timeout?.cancel(false)

@@ -159,11 +159,28 @@ class RelayConnectionTest {
         assertTrue(result.message, result.accepted); assertEquals("one connection", 1, relay.server.requestCount)
     }
 
+    /** Whether private time is running could not be read when a record's turn came. */
+    @Test fun aRecordWaitsWhilePrivateTimeCannotBeChecked() {
+        child(); val room = startRelay(); val wires = listOf("one", "two").associateWith { queued(it) }
+        CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["child"] != null }; Thread.sleep(500)
+        GuardEngine.cancelOutboxRetryWake(); synchronized(relay) { room.published.clear() }; val boot = GuardEngine.bootMarker
+        try {
+            for ((id, error) in listOf("one" to android.database.sqlite.SQLiteDatabaseLockedException("busy"), "two" to IllegalStateException("unreadable"))) {
+                GuardEngine.grantTemporaryUnlock(ctx, 60_000L); prefs.edit().putLong("unlock_until_ms", 1L).commit() // over, but not yet noticed
+                val failures = java.util.concurrent.atomic.AtomicInteger(1); val start = System.nanoTime()
+                GuardEngine.bootMarker = { if (failures.getAndDecrement() > 0) throw error; boot(it) }
+                val result = CloudRelay.publishBlocking(ctx, token, "$id:0", wires.getValue(id), "urgent"); GuardEngine.bootMarker = boot
+                assertTrue("answered at once", System.nanoTime() - start < 10_000_000_000L)
+                assertEquals("$id: ${result.message}", id == "one", result.accepted); assertEquals(id == "one", synchronized(relay) { room.published.any { it.second == "$id:0" } })
+            }
+        } finally { GuardEngine.bootMarker = boot }
+    }
+
     @Test fun whoeverReconnectsTheParentItsAlertsAreShown() {
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString()); GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
         val room = startRelay(); CloudRelay.connect(ctx); waitUntil(what = "connected") { room.sockets["parent"] != null }
-        fun alert(n: Int) = room.sockets.getValue("parent").send(GuardEngine.encryptPayload(token, JSONObject().put("type", "alert").put("event_id", "e$n").put("reason", "sexual_or_grooming_content")
-            .put("sender", "stranger_x").put("text", "invented").put("ts_ms", System.currentTimeMillis()).put("time", "t").toString()).let { wire ->
+        fun alert(n: Int) = room.sockets.getValue("parent").send(GuardEngine.encryptPayload(token, PairedChild.signed(ctx, JSONObject().put("type", "alert").put("event_id", "e$n").put("reason", "sexual_or_grooming_content")
+            .put("sender", "stranger_x").put("text", "invented").put("ts_ms", System.currentTimeMillis()).put("time", "t")).toString()).let { wire ->
             JSONObject().put("type", "message").put("id", "p2" + "$n".repeat(64)).put("wire", wire).put("digest", AlertFrames.digest(wire.toByteArray())).put("delivery_id", UUID.randomUUID().toString()).put("buffered", false).toString() })
         fun shown() = shadowOf(ctx.getSystemService(NotificationManager::class.java)).activeNotifications.count { it.tag != null }
         alert(1); waitUntil(what = "stored") { GuardEngine.getParentAlerts(ctx).size == 1 }; waitUntil(what = "shown") { shown() == 1 }
@@ -176,7 +193,7 @@ class RelayConnectionTest {
     // ---------------- unreadable records ----------------
     @Test fun aRecordNestedTooDeeplyIsTakenOffTheRelayAndTheNextOneArrives() {
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString()); GuardEngine.setRole(ctx, "parent"); GuardEngine.setPin(ctx, QrPairing.PASSWORD)
-        val raw = "[".repeat(60_000).toByteArray(); val digest = AlertFrames.digest(raw); val count = (raw.size + 1023) / 1024
+        PairedChild.pin(ctx); val raw = "[".repeat(60_000).toByteArray(); val digest = AlertFrames.digest(raw); val count = (raw.size + 1023) / 1024
         var last: Any? = null
         // A stack as small as a phone's, so the depth matters.
         Thread(null, {
@@ -184,7 +201,7 @@ class RelayConnectionTest {
                 .put("data", android.util.Base64.encodeToString(raw.copyOfRange(n * 1024, minOf(raw.size, (n + 1) * 1024)), android.util.Base64.NO_WRAP)), "parent") } catch (e: Throwable) { e }
         }, "small-stack", 512 * 1024L).apply { start(); join() }
         assertEquals(RelayConsumption.REJECTED, last)
-        assertEquals(RelayConsumption.CONSUMED, deliver(JSONObject().put("type", "alert").put("event_id", "good").put("reason", "test_alert").put("sender", "s").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "t"), "parent"))
+        assertEquals(RelayConsumption.CONSUMED, deliver(PairedChild.signed(ctx, JSONObject().put("type", "alert").put("event_id", "good").put("reason", "test_alert").put("sender", "s").put("text", "x").put("ts_ms", System.currentTimeMillis()).put("time", "t")), "parent"))
         assertEquals(1, GuardEngine.getParentAlerts(ctx).size)
     }
 }
