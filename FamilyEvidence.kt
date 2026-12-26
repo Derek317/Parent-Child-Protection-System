@@ -182,6 +182,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         db.execSQL("CREATE INDEX IF NOT EXISTS sent_log_time ON sent_log(scope,sent_at DESC)")
     }
     fun frameWaiting(scope:String,id:String):Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND id=? AND accepted=0",arrayOf(scope,id)).use{it.moveToFirst()}
+    /** A frame of the child's record [event] that the relay has not answered yet. */
+    fun waitingFrame(scope:String,event:String):PendingEvidence? = readableDatabase.rawQuery("SELECT id,wire,receipt,relay_kind FROM outbox WHERE scope=? AND event_id=? AND role='child' AND accepted=0 LIMIT 1",arrayOf(scope,event))
+        .use{if(it.moveToFirst())PendingEvidence(it.getString(0),it.getString(1),it.getInt(2)==1,it.getString(3)) else null}
     fun logSent(scope:String,kind:String,now:Long=System.currentTimeMillis()) {
         require(kind in SENT_KINDS)
         val db=writableDatabase;db.beginTransaction()

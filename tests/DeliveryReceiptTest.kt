@@ -36,6 +36,20 @@ class DeliveryReceiptTest {
         receipt("event-a")
         FamilyEvidence(ctx).use{assertEquals(0,it.pendingCount(scope))}
     }
+    /** The parent's receipt can overtake the relay's own answer, or that answer is lost: the record was sent all the same. */
+    @Test fun aRecordTheParentConfirmsBeforeTheRelayAnswersIsInTheSentLogOnce(){
+        fun waiting()=FamilyEvidence(ctx).use{it.due(scope,Long.MAX_VALUE)}
+        fun kinds()=FamilyEvidence(ctx).use{it.sentLog(scope)}.map{it.kind}
+        GuardEngine.sendAlertFromChild(ctx,"heartbeat_ok","invented check-in","status",bypassDedupe=true)
+        val frames=waiting();assertTrue(frames.isNotEmpty());receipt(frames.first().id.substringBeforeLast(':'))
+        assertTrue(waiting().isEmpty());assertEquals(listOf("heartbeat"),kinds())
+        frames.forEach{GuardEngine.recordRelayAcceptance(ctx,scope,it)};assertEquals("the late answer adds nothing",listOf("heartbeat"),kinds())
+        // The usual order.
+        GuardEngine.sendAlertFromChild(ctx,"heartbeat_ok","invented check-in 2","status",bypassDedupe=true)
+        val next=waiting();next.forEach{GuardEngine.recordRelayAcceptance(ctx,scope,it)};receipt(next.first().id.substringBeforeLast(':'))
+        assertEquals(listOf("heartbeat","heartbeat"),kinds())
+        receipt("never-sent");assertEquals(2,kinds().size)
+    }
     @Test fun unsignedWrongFamilyAndWildcardReceiptsCannotErasePending(){
         FamilyEvidence(ctx).use{it.enqueue(scope,"event-a:0","cipher")}
         receipt("event-a",signed=false);receipt("event-a",channel="another-family");receipt("%")
