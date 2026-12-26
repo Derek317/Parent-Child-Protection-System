@@ -65,6 +65,7 @@ class ScoresTruthTest : UploadTestBase() {
         }
         check("overview") { assertTrue(RiskLocal.withdraw(ctx)) }
         check("scores_change") { switchOff() }
+        assertTrue("without a hold too", ScoresChildCopy.changeOffBody(notDeleted = true).contains("仍未刪除"))
     }
     @Test fun textThatCouldNotBeDeletedBlocksTheNewAgreementUntilItIsGone() {
         fun failDeletes(on: Boolean) = FamilyEvidence(ctx).use { it.writableDatabase.execSQL(if (on) "CREATE TRIGGER keep_rows BEFORE DELETE ON risk_store BEGIN SELECT RAISE(ABORT,'forced'); END" else "DROP TRIGGER keep_rows") }

@@ -360,6 +360,8 @@ class ScoresParentUiTest {
         assertTrue(ScoresLink.isScoresLink(intent, scope))
         assertFalse(posted.extras.getString("android.text")!!.contains("amy"))
     }
+    /** Each edition says why an alert has no text. */
+    private val noTextNote = if (BuildConfig.CAPTURE_SERVICES) "僅分數模式不分享訊息內容" else "Google Play 版的家長手機不會接收訊息文字"
     @Test fun contentFreeAlertsRenderCategoryAccountAndTimeWithANoTextLine() {
         val now = System.currentTimeMillis()
         val alert = JSONObject().put("type", "alert").put("reason", "stranger_message").put("event_id", "cf-1").put("sender", "stranger_amy").put("text", "")
@@ -371,7 +373,7 @@ class ScoresParentUiTest {
             UiSupport.views(a, "evidence_loading").filterIsInstance<Button>().single { it.text.toString() == "需要跟進" }.performClick()
             UiSupport.views(a, "evidence_loading")
             val rows = UiSupport.texts(a.window.decorView)
-            assertTrue("the list line carries the marker too", rows.any { it.contains("僅分數模式不分享訊息內容") })
+            assertTrue("the list line carries the marker too", rows.any { it.contains(noTextNote) })
             val stored = FamilyEvidence(ctx).use { it.find(scope, "cf-1") }!!
             val t = UiSupport.theme(a)
             MainActivity::class.java.getDeclaredMethod("showAlertDetails", JSONObject::class.java, t.javaClass).apply { isAccessible = true }.invoke(a, stored, t)
@@ -596,7 +598,7 @@ class ScoresParentUiTest {
         try {
             val a = c.get()
             val marked = detailsText(a, "cf-marked")
-            assertTrue(marked.any { it.contains("僅分數模式不分享訊息內容") }); assertTrue(marked.any { it.startsWith("帳戶 · ") })
+            assertTrue(marked.any { it.contains(noTextNote) }); assertTrue(marked.any { it.startsWith("帳戶 · ") })
             val plain = detailsText(a, "cf-plain")
             assertTrue(plain.any { it == ScoresUi.NO_TEXT_PLAIN }); assertTrue(plain.none { it.contains("僅分數模式") })
             assertTrue("ordinary alerts keep the direction label", plain.any { it.contains("方向未能判斷") }); assertTrue(plain.none { it.startsWith("帳戶 · ") })

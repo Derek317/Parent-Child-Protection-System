@@ -507,7 +507,10 @@ internal object RiskLocal {
     fun screenAlertName(ctx: Context, header: String): String {
         if (!contentFree(ctx)) return header
         val scope = GuardEngine.getChannelTopic(ctx); val now = System.currentTimeMillis()
-        return FamilyEvidence(ctx).use { if (it.riskDirect(scope, nameKey(header), now) && !it.riskExcluded(scope, nameKey(header), now) && !it.isGroupTitle(nameKey(header))) header else UNCONFIRMED_NAME }
+        return FamilyEvidence(ctx).use { db ->
+            val name = nameKey(header); val direct = db.riskDirect(scope, name, now); val group = db.isGroupTitle(name) || db.riskExcluded(scope, name, now)
+            if (direct && !group) header else if (group && !direct) GROUP_NAME else UNCONFIRMED_NAME
+        }
     }
     val UNCONFIRMED_NAME get() = L("未能確認的聊天 · unconfirmed chat", "unconfirmed chat")
 

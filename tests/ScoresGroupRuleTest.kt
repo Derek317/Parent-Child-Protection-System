@@ -62,9 +62,10 @@ class ScoresGroupRuleTest : UploadTestBase() {
         keep(screen("Bea", "group words on the screen"), later); assertEquals(1, count("risk_store")); assertTrue(setAside(later))
         // An alert from that screen names neither chat; under a title that only a group has, it says so.
         fun alert() = outbox().last { it.optBoolean("content_free") }.getString("sender")
-        capture(note("Bea", "hello again", "Bea", "direct", 5000)); capture(screen("Bea", "send nudes now")); assertEquals(RiskLocal.UNCONFIRMED_NAME, alert())
+        capture(note("Bea", "hello again", "Bea", "direct", 5000)); val kept = count("risk_store")
+        capture(screen("Bea", "send nudes now")); assertEquals("not stored", kept, count("risk_store")); assertEquals(RiskLocal.UNCONFIRMED_NAME, alert())
         assertEquals("the alerts-only route agrees", RiskLocal.UNCONFIRMED_NAME, RiskLocal.screenAlertName(ctx, "Bea"))
-        capture(note("Club", "group words", "Mallory", "group", 4000)); capture(screen("Club", "send nudes too")); assertEquals(RiskLocal.GROUP_NAME, alert())
+        capture(note("Club", "group words", "Mallory", "group", 4000)); capture(screen("Club", "send nudes too")); assertEquals(RiskLocal.GROUP_NAME, alert()); assertEquals(RiskLocal.GROUP_NAME, RiskLocal.screenAlertName(ctx, "Club"))
     }
     @Test fun aGroupsTitleIsRememberedPastTheCleanUpAndANewPairing() {
         GuardEngine.setRole(ctx, "unconfigured"); QrPairing.pairChild(ctx); val old = scope; val far = System.currentTimeMillis() + 400L * 24 * hour
