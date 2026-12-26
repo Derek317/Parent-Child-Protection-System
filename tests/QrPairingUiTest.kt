@@ -229,7 +229,7 @@ class QrPairingUiTest {
         try {
             call(a, "navigateTo", "child_setup"); call(a, "showChildPairingSheet"); val dialog = sheet(a)
             // A refused QR makes startChildPairing's link without a key or a relay room: it gives us the production result handler.
-            call(a, "startChildPairing", "not-a-qr")
+            call(a, "startChildPairing", "not-a-qr", false)
             val onResult = ChildPairingLink::class.java.getDeclaredField("onResult").apply { isAccessible = true }.get(field(a, "childPairing").get(a)) as (ChildPairing.Result) -> Unit
             val parent = FamilySecurity.newSigningIdentity(); val bare = QrPairing.bareParent(parent)
             val start = bare.start(parent.publicKey, System.currentTimeMillis())
@@ -253,7 +253,7 @@ class QrPairingUiTest {
             assertEquals("the bottom navigation is shown", View.VISIBLE, (field(a, "bottomNav").get(a) as View).visibility)
             assertNotNull("the status line is shown", (field(a, "statusText").get(a) as View).parent)
             assertTrue("no way back to the role choice", all(a.window.decorView).none { it.contentDescription == "返回身份選擇" })
-            assertEquals("role services synced", PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            assertEquals("role services synced", if (BuildConfig.CAPTURE_SERVICES) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
                 a.packageManager.getComponentEnabledSetting(android.content.ComponentName(a, IgNotificationListener::class.java)))
             assertEquals("the child is told", "已完成家庭配對。", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         } finally { c.pause().stop().destroy() }
@@ -391,7 +391,7 @@ class QrPairingUiTest {
                 call(a, "navigateTo", "overview")
                 val shell = field(a, "screenShell").get(a) as View
                 assertNotNull(shell.findViewWithTag<View>("child_not_verified"))
-                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對以核實") })
+                assertTrue(all(shell).filterIsInstance<Button>().any { it.text.contains("重新配對 · Pair again") })
                 shell.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(844, View.MeasureSpec.EXACTLY)); shell.layout(0, 0, 390, 844)
                 val bitmap = Bitmap.createBitmap(390, 844, Bitmap.Config.ARGB_8888); shell.draw(Canvas(bitmap))
                 File("build/test-screenshots/qr-parent-banner-not-verified-${suffix(bright)}.png").apply { parentFile?.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -451,7 +451,7 @@ class QrPairingUiTest {
             accept().performClick(); idle(); complete(false)
             assertNull(GuardEngine.pinnedChildKey(ctx)); assertEquals(before, GuardEngine.captureRelaySession(ctx))
             // (a) Accept with a successful fresh authentication: the session changes and the parent stays unlocked.
-            accept().performClick(); idle(); complete(true)
+            accept().performClick(); idle(); complete(true); awaitArchiveMove()
             assertNotNull(GuardEngine.pinnedChildKey(ctx)); assertNotEquals(before, GuardEngine.captureRelaySession(ctx))
             assertTrue("unlocked after Accept", unlocked())
             // The Accept action's own renderUi closed the sheet (the session changed) and the overview carries the status.
@@ -493,7 +493,7 @@ class QrPairingUiTest {
             assertTrue(child.onReply(rooms.rooms[0].records().single(), System.currentTimeMillis()))
             assertTrue(link.enterDigits((child.state as CS.ShowingDigits).digits))
             all(dialog.window!!.decorView).filterIsInstance<Button>().single { it.tag == "pairing_accept" }.performClick(); idle()
-            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); idle()
+            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); awaitArchiveMove()
             assertTrue(rotated); assertNotNull(GuardEngine.pinnedChildKey(ctx))
             assertNotEquals("the rotation changed the session after the pairing", link.acceptedSession, GuardEngine.captureRelaySession(ctx))
             assertFalse("the later change locks the parent", unlocked())
@@ -515,7 +515,7 @@ class QrPairingUiTest {
             shadowOf(ctx.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).setIsDeviceSecure(true)
             cancel.performClick(); idle()
             assertNotNull("nothing happens before the fresh authentication", GuardEngine.pinnedChildKey(ctx))
-            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); idle()
+            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true); awaitArchiveMove()
             assertNull(GuardEngine.pinnedChildKey(ctx)); assertFalse(GuardEngine.childPairingPending(ctx)); assertTrue(GuardEngine.childPairingCancelled(ctx))
             assertTrue("the QR sheet opens", sheet(a).isShowing)
             sheet(a).dismiss(); call(a, "navigateTo", "overview"); idle()

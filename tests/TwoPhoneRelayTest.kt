@@ -426,6 +426,32 @@ class TwoPhoneRelayTest {
         assertFalse(roomOf(token).retired); assertEquals(setOf(token), rendezvousTokens())
     }
 
+    /** The replaced family's room is deleted at the relay once its release command has ended, never earlier, and again after a failure. */
+    @Test fun aReplacedRoomIsRetiredOnlyWhenItsReleaseHasEnded() {
+        val old = pairedPhones(); val now = System.currentTimeMillis(); val lifetime = FamilySecurity.RELAYED_COMMAND_LIFETIME_MS
+        val p = Phones(); p.upToDigits(); assertTrue(p.parent.enterDigits(p.digits)); assertTrue(p.parent.accept()); assertTrue(p.child.confirm())
+        waitUntil("paired") { p.result != null }
+        GuardEngine.retireReplacedRooms(ctx, now + 2 * lifetime); settle(800); assertFalse("still held for the old phone", roomOf(old.token).retired)
+        report(p.result!!); waitUntil("release at the relay") { resetsWaitingFor(old.token) == 1 }
+        val before = relay.deletes.get()
+        GuardEngine.retireReplacedRooms(ctx, now + lifetime - 60_000L); settle(800); assertEquals("the release may still be fetched", before, relay.deletes.get())
+        relay.deleteAnswer = 503; GuardEngine.retireReplacedRooms(ctx, now + lifetime + 60_000L); waitUntil("tried") { relay.deletes.get() == before + 1 }; settle(500)
+        assertFalse(roomOf(old.token).retired); relay.deleteAnswer = null
+        GuardEngine.retireReplacedRooms(ctx, now + lifetime + 60_000L); waitUntil("retired") { roomOf(old.token).retired }
+        waitUntil("forgotten") { prefs.getStringSet("replaced_family_rooms", emptySet()).orEmpty().isEmpty() }
+        assertFalse("the current room stays", roomOf(p.result!!.token).retired); assertEquals(p.result!!.token, GuardEngine.getOrCreateFamilyToken(ctx))
+    }
+
+    /** A date set too far ahead when the key was replaced does not put the deletion off until then; a phone that is no parent keeps no key. */
+    @Test fun aReplacedRoomsWaitStartsAgainAfterAWrongDateAndEndsWithTheRole() {
+        pairedPhones(); val now = System.currentTimeMillis(); val token = UUID.randomUUID().toString(); val lifetime = FamilySecurity.RELAYED_COMMAND_LIFETIME_MS
+        prefs.edit().putStringSet("replaced_family_rooms", setOf("${now + 300 * 86_400_000L}:$token")).commit()
+        GuardEngine.retireReplacedRooms(ctx, now); assertEquals(setOf("$now:$token"), prefs.getStringSet("replaced_family_rooms", null))
+        GuardEngine.retireReplacedRooms(ctx, now + lifetime + 1); waitUntil("retired") { roomOf(token).retired }
+        prefs.edit().putStringSet("replaced_family_rooms", setOf("$now:$token")).commit(); GuardEngine.setRole(ctx, "unconfigured")
+        GuardEngine.retireReplacedRooms(ctx, now); assertFalse(prefs.contains("replaced_family_rooms"))
+    }
+
     @Test fun anExpiredQrStopsAChildThatStillWaitsForM2() {
         var t = System.currentTimeMillis()
         val p = Phones { t }; p.showQr()
@@ -438,7 +464,7 @@ class TwoPhoneRelayTest {
         assertTrue(TestKeyStore.privateKeys.keys.none { it.startsWith("ig_guard.child_signing") })
     }
 
-    @Test fun aParentCancelBeforeM2StopsTheChildAndAfterM2LeavesItWaitingVisibly() {
+    @Test fun aParentCancelBeforeOrAfterM2StopsTheChild() {
         // Before M2: the child is still in the rendezvous room when the parent retires it.
         val first = Phones(); first.showQr()
         val before = ChildPairingLink(ctx, {}, {}, clock = { System.currentTimeMillis() }).also { c -> links += { c.cancel() } }
@@ -447,13 +473,13 @@ class TwoPhoneRelayTest {
         assertTrue(before.join(first.qr))
         waitUntil("the child stops") { before.machine.state is CS.Cancelled }
         assertTrue(before.parentStopped)
-        // After M2: the child has left the rendezvous room; the parent's cancel cannot reach it (no unsigned cancel exists).
+        // After M2: the child waits in the new family room, which the parent retires as well.
         val p = Phones(); p.upToDigits()
         assertTrue(p.child.confirm())
         p.parent.cancel()
-        settle(3_000)
-        assertEquals(CS.AwaitingComplete, p.child.machine.state); assertFalse(p.child.parentStopped)
-        assertTrue(p.child.confirmedAt > 0L); assertNull(GuardEngine.pinnedChildKey(ctx)); assertNull(p.result)
+        waitUntil("the waiting child stops") { p.child.machine.state is CS.Cancelled }
+        assertTrue(p.child.parentStopped); waitUntil("both tokens are forgotten") { rendezvousTokens().isEmpty() }
+        assertNull(GuardEngine.pinnedChildKey(ctx)); assertNull(p.result)
     }
 
     /** The rendezvous room is retired at Accept itself, not only after M3 reached the relay. */

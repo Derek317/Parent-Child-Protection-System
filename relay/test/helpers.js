@@ -2,7 +2,7 @@ import { Miniflare } from 'miniflare';
 import { fileURLToPath } from 'node:url';
 
 export * from './proofs.js';
-import { header, wire } from './proofs.js';
+import { header, removal, wire } from './proofs.js';
 
 export function runtime(persist, options = {}) {
   return new Miniflare({
@@ -52,6 +52,8 @@ export const publish = (client, id, body = wire(id), kind = 'data') => {
   client.send({ type: 'publish', id, wire: body, kind });
   return client.next(m => (m.type === 'accepted' && m.id === id) || m.type === 'error');
 };
+export const remove = (mf, f, authorization = removal(f)) =>
+  mf.dispatchFetch(`https://relay.example/v1/rooms/${f.room}`, { method: 'DELETE', headers: { Authorization: authorization } });
 export const consume = (client, packet) => { if (packet.buffered) client.send({ type: 'consume', id: packet.id, digest: packet.digest }); };
 
 export async function sql(mf, room, statement, ...parameters) {

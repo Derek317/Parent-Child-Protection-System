@@ -34,7 +34,8 @@ class ChildReleaseTest {
         ParentUiAuthFixture.autoApprove=true
         prefs.edit().clear().commit();ctx.deleteDatabase("family_evidence.db")
         shadowOf(ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).setIsDeviceSecure(true)
-        GuardEngine.setRole(ctx,"parent");GuardEngine.setPin(ctx,secret)
+        // A phone updated from a version that kept the password readable: until the parent wrote it down it can still be shown.
+        GuardEngine.setRole(ctx,"parent");GuardEngine.setPin(ctx,secret);prefs.edit().putString("parent_master_password",secret).commit()
     }
     private fun all(v:View):List<View> = listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap{all(v.getChildAt(it))}else emptyList()
     private fun call(a:MainActivity,name:String,vararg args:Any?){MainActivity::class.java.declaredMethods.first{it.name==name && it.parameterCount==args.size}.apply{isAccessible=true}.invoke(a,*args)}
@@ -130,7 +131,7 @@ class ChildReleaseTest {
             all(latest().window!!.decorView).filterIsInstance<android.widget.EditText>().single().setText(next)
             button("儲存新密碼")!!.performClick()
             waitFor("the pairing sheet"){pairing()!=null}
-            assertEquals(next,GuardEngine.getPin(ctx))
+            assertTrue(GuardEngine.verifyParentPassword(ctx,next));assertNull("no readable copy",GuardEngine.readableMasterPassword(ctx))
             // simulate the child that still holds the old family
             GuardEngine.setRole(ctx,"unconfigured")
             prefs.edit().remove("parent_signing_public").remove("parent_master_password").remove("parent_share_verifier").commit()

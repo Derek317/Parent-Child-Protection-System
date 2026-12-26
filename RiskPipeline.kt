@@ -31,7 +31,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * strict report reader and score tables (FamilyEvidence.kt). Message text never leaves the child's phone in this mode.
  */
 internal object RiskLimits {
-    const val MESSAGES = 60
+    /** Kept per chat until 14 days old. Older ones beyond it are dropped and the chat is reported as partly read. */
+    const val MESSAGES = 600
     const val DAYS = 14L
     const val STALE_REPORT_MS = 72L * 3_600_000L
     const val FALLBACK_MS = 48L * 3_600_000L
@@ -58,7 +59,9 @@ data class ScoresModeState(
     val policyId: String?, val model: String, val consent: String, val paused: Boolean, val pausedAt: Long?,
     val lastRun: Long?, val scoredCount: Int, val unknownThreads: Int, val sentAt: Long, val receivedAt: Long, val stale: Boolean,
     /** The child's analysis was actually able to run when it reported (false: agreed but not running, e.g. full capture not confirmed). */
-    val active: Boolean = false
+    val active: Boolean = false,
+    /** Chats with messages the child's phone did not analyse; 0 also from a child app that does not report it. */
+    val partlyRead: Int = 0
 )
 
 /** How the child's chats reach the analysis: `capture` (notifications and screen, today's behaviour) or `upload` (the teen imports Instagram's own export). */
@@ -80,7 +83,9 @@ internal data class RiskChildStatus(
     val modelState: String, val policyEnabled: Boolean, val consent: String, val paused: Boolean, val pausedAt: Long?,
     val active: Boolean, val lastRun: Long?, val scoredCount: Int, val needsReview: Int, val unknownThreads: Int, val pendingPolicy: Boolean,
     /** The method the parent asks for, and the one the child agreed to (null before any agreement). */
-    val method: String = ScoresMethod.CAPTURE, val agreedMethod: String? = null
+    val method: String = ScoresMethod.CAPTURE, val agreedMethod: String? = null,
+    /** Chats with messages that were not analysed: for good, or left for the next run. */
+    val partlyRead: Int = 0
 )
 
 internal enum class RiskImportResult { OK, WRONG_FILE, NOT_ENOUGH_SPACE, IO_ERROR, UNSUPPORTED_DEVICE }
@@ -110,6 +115,9 @@ internal object RiskModelStore {
     const val MIN_MEMORY_BYTES = 5L * 1024 * 1024 * 1024
     private const val SPACE_MARGIN = 32L * 1024 * 1024
     private const val VERIFY_FAILED = "risk_model_verify_failed"
+    /** Times in a row that the file could not be read for its check. */
+    private const val READ_FAILURES = "risk_model_read_failures"
+    private const val MAX_READ_FAILURES = 3
     /** Set when a parent removed the model (password-gated): the included copy is then never installed on its own. */
     private const val REMOVED_BY_PARENT = "risk_model_removed_by_parent"
     /** The [installKey] of an app install whose automatic install of the included copy failed for good (wrong asset) or was cancelled. */
@@ -118,6 +126,8 @@ internal object RiskModelStore {
     @Volatile internal var freeSpaceProbe: (File) -> Long = { it.usableSpace }
     /** Where a locally built package keeps the model (tools/package_with_model.py): assets/risk/<file name>. */
     fun bundledAssetPath() = "risk/${RiskModelSpec.FILE_NAME}"
+    /** Test seam: how the installed file is opened for its check. */
+    @Volatile internal var fileOpener: (File) -> InputStream = { it.inputStream() }
     /** Test hook: opens the included copy, or returns null when this app has none. */
     @Volatile internal var bundledOpener: (Context) -> InputStream? = { ctx ->
         try { ctx.applicationContext.assets.open(bundledAssetPath(), android.content.res.AssetManager.ACCESS_STREAMING) } catch (_: IOException) { null }
@@ -161,9 +171,14 @@ internal object RiskModelStore {
     fun verify(ctx: Context): Boolean {
         val f = file(ctx)
         val ok = try {
-            f.isFile && f.inputStream().use { RiskModelFile.sha256(it) }.let { (bytes, sha) -> bytes == expectation.bytes && sha == expectation.sha256 }
-        } catch (_: IOException) { false }
-        prefs(ctx).edit().putBoolean(VERIFY_FAILED, !ok).commit()
+            f.isFile && fileOpener(f).use { RiskModelFile.sha256(it) }.let { (bytes, sha) -> bytes == expectation.bytes && sha == expectation.sha256 }
+        } catch (_: IOException) {
+            // A read can fail once for a passing reason: only repeated failures in a row count as a damaged file.
+            val failures = prefs(ctx).getInt(READ_FAILURES, 0) + 1
+            prefs(ctx).edit().putInt(READ_FAILURES, failures).putBoolean(VERIFY_FAILED, failures >= MAX_READ_FAILURES).commit()
+            return false
+        }
+        prefs(ctx).edit().remove(READ_FAILURES).putBoolean(VERIFY_FAILED, !ok).commit()
         return ok
     }
 
@@ -215,7 +230,7 @@ internal object RiskModelStore {
                 target.delete()
                 if (!part.renameTo(target)) return RiskImportResult.IO_ERROR
             }
-            prefs(ctx).edit().remove(VERIFY_FAILED).remove(REMOVED_BY_PARENT).remove(AUTO_BLOCKED).commit()
+            prefs(ctx).edit().remove(VERIFY_FAILED).remove(READ_FAILURES).remove(REMOVED_BY_PARENT).remove(AUTO_BLOCKED).commit()
             done = true
             return RiskImportResult.OK
         } catch (e: IOException) {
@@ -249,12 +264,13 @@ internal enum class RiskCapture { NORMAL, CONTENT_FREE, ACTIVE, UPLOAD }
  */
 internal object RiskLocal {
     /** Bump when the consent wording changes: a child who agreed to older wording is asked again. */
-    private const val WORDING_VERSION = "2026-11-30-scores-v4"
+    private const val WORDING_VERSION = "2026-12-25-scores-v5"
     private const val RECEIPT_PURPOSE = "scores_consent_receipt"
     private const val POLICY_ID = "scores_policy_id"
     private const val POLICY_ENABLED = "scores_policy_enabled"
     private const val POLICY_METHOD = "scores_policy_method"
     private const val PARENT_ACCEPTS_TAGS = "scores_parent_accepts_tags"
+    private const val PARENT_ACCEPTS_PARTLY_READ = "scores_parent_accepts_partly_read"
     private const val PAUSED_AT = "scores_paused_at_ms"
     private const val LAST_RUN = "scores_last_run_ms"
     private const val LAST_SCORED = "scores_last_scored"
@@ -268,6 +284,7 @@ internal object RiskLocal {
     /** The family ended while the child's agreement was in force ("off"), or while nothing may be read ("held"): the next pairing says so and holds again. */
     private const val ENDED_BY_PAIRING = "scores_ended_by_pairing"
     private const val RECONSENT_WIPED = "scores_reconsent_wiped"
+    private const val RECONSENT_NOTICE_ID = 7006
     internal const val REPORT_DUE = "scores_report_due"
     private const val PARENT_POLICY_ID = "scores_parent_policy_id"
     private const val PARENT_POLICY_ENABLED = "scores_parent_policy_enabled"
@@ -280,6 +297,13 @@ internal object RiskLocal {
     private const val IMPORT_REQUEST = "scores_import_request_ms"
     /** Child: that request's card was closed by the child's "OK" or a successful import. Wiped with the store. */
     private const val IMPORT_REQUEST_DONE = "scores_import_request_done"
+    /** Child: a family key change deleted what was imported; cleared by the next import. */
+    private const val IMPORT_LOST = "scores_import_lost"
+    /** Parent: the policy id for which this app version has told the child what it can read ([PARENT_READS]). */
+    private const val PARENT_FLAGS_SENT = "scores_parent_flags_sent"
+    private const val PARENT_READS = "tags,partly_read"
+    /** Parent: the policy id for which "your child needs to agree again" was already notified. */
+    private const val PARENT_RECONSENT_TOLD = "scores_parent_reconsent_told"
     /** Parent: when this phone last sent such a request. */
     private const val PARENT_IMPORT_REQUEST = "scores_parent_import_request_ms"
     const val REQUEST_PARENT_GAP_MS = 24L * 3_600_000L
@@ -287,7 +311,7 @@ internal object RiskLocal {
     const val REQUEST_CHILD_GAP_MS = 20L * 3_600_000L
     const val REMIND_AFTER_MS = 7L * 86_400_000L
     const val OPEN_UPLOAD_ACTION = "app.family.igguard.OPEN_UPLOAD"
-    private val messageReasons = setOf("stranger_message", "sexual_or_grooming_content", "flagged_contact_follow_up")
+    internal val messageReasons = setOf("stranger_message", "sexual_or_grooming_content", "flagged_contact_follow_up")
 
     private fun prefs(ctx: Context) = LocalVault.preferences(ctx)
     private fun receiptPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("ig_guard_scores_consent", Context.MODE_PRIVATE)
@@ -297,6 +321,7 @@ internal object RiskLocal {
     fun policyEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(POLICY_ENABLED, false) && policyId(ctx).isNotEmpty()
     /** The method the parent's current policy asks for. It takes effect only once the child has agreed to it: see [agreedMethod]. */
     fun parentAcceptsTags(ctx: Context): Boolean = prefs(ctx).getBoolean(PARENT_ACCEPTS_TAGS, false)
+    fun parentAcceptsPartlyRead(ctx: Context): Boolean = prefs(ctx).getBoolean(PARENT_ACCEPTS_PARTLY_READ, false)
     fun policyMethod(ctx: Context): String = prefs(ctx).getString(POLICY_METHOD, null)?.takeIf { ScoresMethod.valid(it) } ?: ScoresMethod.CAPTURE
     fun pausedAt(ctx: Context): Long = prefs(ctx).getLong(PAUSED_AT, 0L)
     fun paused(ctx: Context): Boolean = pausedAt(ctx) > 0
@@ -352,6 +377,8 @@ internal object RiskLocal {
         if (state == "withdrawn" && receipt(ctx) != null) return   // a readable withdrawal wiped the store itself
         wipeStore(ctx)
         prefs(ctx).edit().putBoolean(RECONSENT_WIPED, true).commit()
+        // Once per wording: analysis stands still until the child decides, so it must not wait to be noticed.
+        if (state == "reconsent" && pendingPolicy(ctx)) try { notifyChild(ctx, RECONSENT_NOTICE_ID, android.app.NotificationManager.IMPORTANCE_DEFAULT, ScoresChildCopy.RECONSENT_NOTICE_TITLE, ScoresChildCopy.RECONSENT_NOTICE_TEXT) } catch (_: RuntimeException) { /* The card in the app is the record. */ }
         changed(ctx)
     }
 
@@ -383,7 +410,8 @@ internal object RiskLocal {
 
     // ---------------- capture hooks (called from GuardEngine.captureMessages) ----------------
     /** The thread identity: the conversation label alone (no account, no kind), so every route to one conversation shares it. */
-    fun threadLabel(r: JSONObject): String = r.optString("conversation_label").trim().removePrefix("@").lowercase(Locale.ROOT)
+    fun threadLabel(r: JSONObject): String = r.optString("conversation_label").let { nameKey(it).ifEmpty { it.trim() } }   // a name of only "@" is still a name
+    private fun nameKey(name: String) = name.trim().removePrefix("@").lowercase(Locale.ROOT)
 
     private val background = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "Risk report").apply { isDaemon = true } }
     /** Test hook: waits for report work started after an exclusion. */
@@ -416,7 +444,8 @@ internal object RiskLocal {
      * While the child's agreement is current (also when paused) the thread's kind and incoming authors are tracked by blind index
      * only, no text: kind `group` sets the thread aside; kind `unknown` (screen reads, whose incoming messages carry no author)
      * is one-to-one until a second distinct incoming author shows; kind `direct` is one-to-one. A thread is identified by its
-     * label alone, so a group seen by notification is also set aside when the same title is read from the screen.
+     * label alone, so a group seen by notification is also set aside when the same title is read from the screen. A group with the
+     * title of a one-to-one chat does not end that chat's analysis: what a notification calls `direct` is always kept.
      */
     fun captureContentFree(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject, store: Boolean, now: Long): Boolean {
         if (!db.markCaptured(scope, r.getString("event_id"))) return false
@@ -428,13 +457,14 @@ internal object RiskLocal {
             val direction = r.optString("direction")
             if (kind == "group") {
                 // An untitled group is titled by its sender's name; that name must not set a one-to-one chat aside.
-                if (label != r.optString("author").trim().removePrefix("@").lowercase(Locale.ROOT) && db.excludeRiskThread(scope, label, now)) afterExclusion(ctx, db)
+                if (label != nameKey(r.optString("author")) && db.excludeRiskThread(scope, label, now)) afterExclusion(ctx, db)
                 return true
             }
             // Only group and unknown records keep a marker alive; a direct record never does, so a wrong marker can lapse.
-            if (db.riskExcluded(scope, label, now)) { if (kind != "direct") db.noteRiskUnknown(scope, label, now); return true }
+            if (kind == "direct") db.noteRiskDirect(scope, label, now)
+            else if (db.riskExcluded(scope, label, now)) { db.noteRiskUnknown(scope, label, now); return true }
             if (kind == "unknown" && direction == "incoming") {
-                val author = r.optString("author").trim().removePrefix("@").lowercase(Locale.ROOT)
+                val author = nameKey(r.optString("author"))
                 // The child's own handle is not "another person".
                 if (author.isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, author) && db.noteRiskAuthor(scope, label, author, now) > 1) {
                     if (db.excludeRiskThread(scope, label, now)) afterExclusion(ctx, db)
@@ -449,9 +479,31 @@ internal object RiskLocal {
         return true
     }
 
-    /** Sends a category-only alert (no text) for each record; the text is also dropped inside sendAlertFromChild. */
+    val GROUP_NAME get() = L("群組聊天 · group chat", "group chat")
+
+    /**
+     * Whom a content-free alert names: the person who wrote, when known, else the chat. Never the title of a known group: members
+     * choose it, it can name other people, and the parent would read it as one account.
+     */
+    private fun alertName(ctx: Context, db: FamilyEvidence, scope: String, r: JSONObject): String {
+        val author = r.optString("author").trim()
+        if (r.optString("direction") == "incoming" && nameKey(author).isNotEmpty() && !GuardEngine.isChildSelfHandle(ctx, nameKey(author))) return author
+        val kind = r.optString("conversation_kind", "unknown")
+        if (kind == "group" || kind != "direct" && db.riskExcluded(scope, threadLabel(r), System.currentTimeMillis())) return GROUP_NAME
+        return r.optString("conversation_label").ifBlank { "unknown" }
+    }
+
+    /**
+     * Sends a category-only alert (no text) for each record; the text is also dropped inside sendAlertFromChild. It says which side
+     * wrote the message, so the other person is not taken for the writer of the child's words; only under the agreement that says so.
+     */
     fun sendContentFreeAlerts(ctx: Context, records: List<JSONObject>, session: Triple<String, String, Int>?) {
-        for (r in records) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), r.optString("conversation_label").ifBlank { "unknown" }, "",
+        if (records.isEmpty()) return
+        val scope = GuardEngine.getChannelTopic(ctx)
+        val names = FamilyEvidence(ctx).use { db -> records.map { alertName(ctx, db, scope, it) } }
+        val agreed = consentState(ctx) == "accepted"
+        for ((r, name) in records.zip(names)) GuardEngine.sendAlertFromChild(ctx, r.getString("reason"), name, "",
+            extra = r.optString("direction").takeIf { agreed && it in setOf("incoming", "outgoing") }?.let { JSONObject().put("direction", it) },
             bypassDedupe = true, fromNotification = r.optString("capture_source") == "notification", expectedSession = session)
     }
 
@@ -479,7 +531,7 @@ internal object RiskLocal {
     /** Store and results only: queued reports (such as the "model is valid" state) are left alone. */
     private fun wipeStore(ctx: Context) = retrying("store") {
         FamilyEvidence(ctx).use { it.wipeRisk() }
-        prefs(ctx).edit().remove(LAST_SCORED).remove(LAST_REVIEW).remove(LAST_IMPORT).remove(IMPORT_REQUEST).remove(IMPORT_REQUEST_DONE).remove(WIPE_PENDING).remove(RiskBatch.IN_FLIGHT).remove(RiskBatch.IN_FLIGHT_SUSPECT).remove(RiskBatch.THREW_ONCE).commit()
+        prefs(ctx).edit().remove(LAST_SCORED).remove(LAST_REVIEW).remove(LAST_IMPORT).remove(IMPORT_REQUEST).remove(IMPORT_REQUEST_DONE).remove(WIPE_PENDING).remove(RiskBatch.IN_FLIGHT).remove(RiskBatch.IN_FLIGHT_SUSPECT).remove(RiskBatch.THREW_ONCE).remove(RiskReporter.TOLD).commit()
     }
 
     /** Leaving the child role, a new family, or a remote reset: data plus all mode state and the consent receipt. */
@@ -492,8 +544,9 @@ internal object RiskLocal {
         // The family ended: its queued reports could never be delivered. The chat text is already gone, so a failure here leaves nothing private behind.
         retrying("report") { RiskReporter.purgeQueued(ctx, GuardEngine.getChannelTopic(ctx)) }
         retrying("sent log") { FamilyEvidence(ctx).use { it.clearSentLog(GuardEngine.getChannelTopic(ctx)) } }
-        prefs(ctx).edit().remove(POLICY_ID).remove(POLICY_ENABLED).remove(POLICY_METHOD).remove(PARENT_ACCEPTS_TAGS).remove(PAUSED_AT).remove(LAST_RUN).remove(BASELINE)
-            .remove(PARENT_POLICY_ID).remove(PARENT_POLICY_ENABLED).remove(PARENT_POLICY_METHOD).remove(PARENT_POLICY_AT).remove(CHANGE_NOTICE).remove(CAPTURE_HELD).remove(POLICY_REPOST).remove(PARENT_IMPORT_REQUEST).commit()
+        prefs(ctx).edit().remove(POLICY_ID).remove(POLICY_ENABLED).remove(POLICY_METHOD).remove(PARENT_ACCEPTS_TAGS).remove(PARENT_ACCEPTS_PARTLY_READ).remove(PAUSED_AT).remove(LAST_RUN).remove(BASELINE)
+            .remove(PARENT_POLICY_ID).remove(PARENT_POLICY_ENABLED).remove(PARENT_POLICY_METHOD).remove(PARENT_POLICY_AT).remove(CHANGE_NOTICE).remove(CAPTURE_HELD).remove(POLICY_REPOST).remove(PARENT_IMPORT_REQUEST).remove(IMPORT_LOST).remove(PARENT_FLAGS_SENT).remove(PARENT_RECONSENT_TOLD)
+            .remove(RiskReporter.LAST_REPORT).commit()   // the next family is told the state at once
         receiptPrefs(ctx).edit().clear().commit()
         try { RiskScoringSchedule.sync(ctx) } catch (_: RuntimeException) {}
     }
@@ -512,8 +565,11 @@ internal object RiskLocal {
     fun importModel(ctx: Context, input: InputStream, onProgress: (Long) -> Unit = {}): RiskImportResult =
         RiskModelStore.importModel(ctx, input, onProgress).also { if (it == RiskImportResult.OK) changed(ctx) }
     /** Copies the model included in the app (see [RiskModelStore.bundledOpener]) with the same checks as [importModel]. No password: the copy is pinned by size and hash. */
-    fun installBundledModel(ctx: Context, source: () -> InputStream, onProgress: (Long) -> Unit = {}): RiskImportResult =
-        RiskModelStore.installModel(ctx, source, onProgress, RiskModelStore.expectation.bytes, RiskModelStore.expectation.sha256).also { if (it == RiskImportResult.OK) changed(ctx) }
+    fun installBundledModel(ctx: Context, source: () -> InputStream, onProgress: (Long) -> Unit = {}): RiskImportResult {
+        // A damaged file is of no use and would take the room the new copy needs.
+        if (RiskModelStore.state(ctx) == RiskModelState.MISMATCH) RiskModelStore.file(ctx).delete()
+        return RiskModelStore.installModel(ctx, source, onProgress, RiskModelStore.expectation.bytes, RiskModelStore.expectation.sha256).also { if (it == RiskImportResult.OK) changed(ctx) }
+    }
     /** Parent-password gated by the caller. Afterwards the included copy is not installed again until a parent asks. */
     fun removeModel(ctx: Context) { RiskModelStore.remove(ctx); changed(ctx) }
 
@@ -535,11 +591,14 @@ internal object RiskLocal {
      * content-free mode: it deletes the store, the pause and the consent receipt. A new id while enabled keeps an
      * accepted consent (no gap); after a withdrawal it makes [pendingPolicy] true again.
      */
-    fun receivePolicy(ctx: Context, id: String, enabled: Boolean, method: String = ScoresMethod.CAPTURE, acceptsTags: Boolean = false) {
+    fun receivePolicy(ctx: Context, id: String, enabled: Boolean, method: String = ScoresMethod.CAPTURE, acceptsTags: Boolean = false, acceptsPartlyRead: Boolean = false) {
         require(ScoresMethod.valid(method))
-        prefs(ctx).edit().putBoolean(PARENT_ACCEPTS_TAGS, acceptsTags).commit()
+        val readsMore = acceptsTags && !parentAcceptsTags(ctx) || acceptsPartlyRead && !parentAcceptsPartlyRead(ctx)
+        prefs(ctx).edit().putBoolean(PARENT_ACCEPTS_TAGS, acceptsTags).putBoolean(PARENT_ACCEPTS_PARTLY_READ, acceptsPartlyRead).commit()
         val wasEnabled = prefs(ctx).getBoolean(POLICY_ENABLED, false)
-        if (policyId(ctx) == id && wasEnabled == enabled) return
+        // An updated parent phone can read more than it could when the scores were sent: send them again, now complete.
+        if (readsMore) FamilyEvidence(ctx).use { it.resetRiskSent(GuardEngine.getChannelTopic(ctx)) }
+        if (policyId(ctx) == id && wasEnabled == enabled) { if (readsMore && enabled) changed(ctx); return }
         val editor = prefs(ctx).edit().putString(POLICY_ID, id).putBoolean(POLICY_ENABLED, enabled).putString(POLICY_METHOD, method)
         // Manual upload was agreed: switching the mode off must not hand Instagram back to capture without the child agreeing (read before the receipt is cleared).
         // A receipt that is present but unreadable (agreedMethod is null) counts as upload: only a readable capture receipt, or no receipt, releases capture.
@@ -559,9 +618,12 @@ internal object RiskLocal {
         changed(ctx)
     }
 
-    /** Child: called when a new pairing is stored. An agreement that ended with the old pairing ends as openly as when the parent switches the mode off. */
+    /**
+     * Child: called when a new pairing is stored. An agreement that ended with the old pairing ends as openly as when the parent
+     * switches the mode off. The new parent phone gets the state at once: it can switch the mode on only when it knows it.
+     */
     fun applyEndedByPairing(ctx: Context) {
-        val ended = prefs(ctx).getString(ENDED_BY_PAIRING, null) ?: return
+        val ended = prefs(ctx).getString(ENDED_BY_PAIRING, null) ?: return dailyReport(ctx)
         val editor = prefs(ctx).edit().remove(ENDED_BY_PAIRING).putString(CHANGE_NOTICE, "off")
         if (ended == "held") editor.putBoolean(CAPTURE_HELD, true)
         editor.commit()
@@ -591,7 +653,15 @@ internal object RiskLocal {
         } catch (_: RuntimeException) { /* The notice is best effort; the persisted change flag is the record. */ }
     }
 
-    fun recordImport(ctx: Context, now: Long = System.currentTimeMillis()) { prefs(ctx).edit().putLong(LAST_IMPORT, now).putBoolean(IMPORT_REQUEST_DONE, true).commit() }
+    fun recordImport(ctx: Context, now: Long = System.currentTimeMillis()) { prefs(ctx).edit().putLong(LAST_IMPORT, now).putBoolean(IMPORT_REQUEST_DONE, true).remove(IMPORT_LOST).commit() }
+    /** Child: the parent updated the family key and [setFamilyToken] deleted the store. What was imported must be imported again. */
+    fun noteKeyChange(ctx: Context) {
+        if (!uploadMethodOn(ctx) || consentState(ctx) != "accepted") return
+        InstagramImport.last = null
+        prefs(ctx).edit().putBoolean(IMPORT_LOST, true).commit()
+        try { notifyUpload(ctx, ScoresChildCopy.KEY_CHANGED_TITLE, ScoresChildCopy.KEY_CHANGED_TEXT) } catch (_: RuntimeException) { /* The card is the record; the notice is best effort. */ }
+    }
+    fun importLost(ctx: Context): Boolean = prefs(ctx).getBoolean(IMPORT_LOST, false)
     fun lastImport(ctx: Context): Long = prefs(ctx).getLong(LAST_IMPORT, 0L)
 
     /** Upload agreed and analysis on (not paused, not withdrawn), and no successful import for 7 days (counted from the agreement if none yet). */
@@ -607,18 +677,22 @@ internal object RiskLocal {
         catch (_: RuntimeException) { /* A reminder is best effort. */ }
     }
 
-    /** One content-free notice that opens the upload card. The weekly reminder and the parent's request share id 7003, so a newer one replaces the older. */
-    private fun notifyUpload(ctx: Context, title: String, text: String) {
+    /** The weekly reminder, the parent's request and "import again" share id 7003, so a newer one replaces the older. */
+    private fun notifyUpload(ctx: Context, title: String, text: String) = notifyChild(ctx, 7003, android.app.NotificationManager.IMPORTANCE_LOW, title, text)
+
+    /** One content-free notice that opens the analysis cards, where the child agrees or imports. */
+    private fun notifyChild(ctx: Context, id: Int, importance: Int, title: String, text: String) {
         val manager = ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(android.app.NotificationChannel("child_disclosure", L("子女模式監察提示", "Child mode monitoring notice"), android.app.NotificationManager.IMPORTANCE_LOW))
+        val channel = if (importance == android.app.NotificationManager.IMPORTANCE_LOW) "child_disclosure" else "child_scores_agreement"
+        manager.createNotificationChannel(android.app.NotificationChannel(channel, if (channel == "child_disclosure") L("子女模式監察提示", "Child mode monitoring notice") else L("AI 風險分析需要你的決定 · AI risk analysis needs your decision", "AI risk analysis needs your decision"), importance))
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val open = android.app.PendingIntent.getActivity(ctx, 7003, Intent(ctx, MainActivity::class.java).setAction(OPEN_UPLOAD_ACTION), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-        val notice = android.app.Notification.Builder(ctx, "child_disclosure").setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
+        val open = android.app.PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java).setAction(OPEN_UPLOAD_ACTION), android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+        val notice = android.app.Notification.Builder(ctx, channel).setSmallIcon(GuardEngine.notificationIcon(ctx)).setColor(GuardEngine.NOTIFICATION_COLOR)
             .setContentTitle(title)
             .setContentText(text.replace("\n", " "))
             .setStyle(android.app.Notification.BigTextStyle().bigText(text))
             .setContentIntent(open).setAutoCancel(true).build()
-        manager.notify(7003, notice)
+        manager.notify(id, notice)
     }
 
     fun importRequestAt(ctx: Context): Long = prefs(ctx).getLong(IMPORT_REQUEST, 0L)
@@ -667,6 +741,7 @@ internal object RiskLocal {
      */
     fun accept(ctx: Context, shownPolicyId: String, shownMethod: String): Boolean = GuardEngine.withSessionLock {
         if (!pendingPolicy(ctx)) return@withSessionLock false
+        enforceWording(ctx)   // nothing kept under older wording is carried into the new agreement
         // The child agrees to what the page showed: a policy or method that changed since is not agreed to.
         if (policyId(ctx) != shownPolicyId || policyMethod(ctx) != shownMethod) return@withSessionLock false
         val now = System.currentTimeMillis()
@@ -681,6 +756,7 @@ internal object RiskLocal {
         if (methodChanged) wipeData(ctx)
         prefs(ctx).edit().putString(CHANGE_NOTICE, "on").remove(RECONSENT_WIPED).remove(CAPTURE_HELD).commit()
         prefs(ctx).edit().remove(PAUSED_AT).putLong(BASELINE, now).commit()
+        ctx.getSystemService(android.app.NotificationManager::class.java)?.cancel(RECONSENT_NOTICE_ID)
         changed(ctx)
         true
     }
@@ -714,15 +790,15 @@ internal object RiskLocal {
 
     fun status(ctx: Context): RiskChildStatus {
         val scope = GuardEngine.getChannelTopic(ctx)
-        val (unknown, review) = try {
+        val (unknown, review, partly) = try {
             FamilyEvidence(ctx).use { db ->
                 val now = System.currentTimeMillis()
-                db.riskUnknownCount(scope, now) to db.riskReportRows(scope, now).count { it.score == null }
+                Triple(db.riskUnknownCount(scope, now), db.riskReportRows(scope, now).count { it.score == null }, db.riskPartialCount(scope, now))
             }
-        } catch (_: Exception) { 0 to 0 }
+        } catch (_: Exception) { Triple(0, 0, 0) }
         val last = prefs(ctx).getLong(LAST_RUN, 0L)
         return RiskChildStatus(RiskModelStore.state(ctx).wire, policyEnabled(ctx), consentState(ctx), paused(ctx), pausedAt(ctx).takeIf { it > 0 },
-            active(ctx), last.takeIf { it > 0 }, prefs(ctx).getInt(LAST_SCORED, 0), review, unknown, pendingPolicy(ctx), policyMethod(ctx), agreedMethod(ctx))
+            active(ctx), last.takeIf { it > 0 }, prefs(ctx).getInt(LAST_SCORED, 0), review, unknown, pendingPolicy(ctx), policyMethod(ctx), agreedMethod(ctx), partly)
     }
 
     fun lastRun(ctx: Context): Long = prefs(ctx).getLong(LAST_RUN, 0L)
@@ -748,7 +824,7 @@ internal object RiskLocal {
     fun dailyReport(ctx: Context, now: Long = System.currentTimeMillis()) {
         if (!GuardEngine.isChildMode(ctx)) return
         if (prefs(ctx).getBoolean(REPORT_DUE, false)) { sendIfDue(ctx); return }
-        if (now - prefs(ctx).getLong("scores_last_report_ms", 0L) < RiskReporter.FULL_RESEND_MS) return
+        if (now - prefs(ctx).getLong(RiskReporter.LAST_REPORT, 0L) < RiskReporter.FULL_RESEND_MS) return
         // State only, whatever the mode, once a model file is present or a policy has ever been received.
         if (!RiskModelStore.file(ctx).isFile && policyId(ctx).isEmpty()) return
         try { RiskReporter.send(ctx, now) } catch (e: Exception) { Log.w("IGGuard", "Scores report failed: ${e.javaClass.simpleName}") }
@@ -785,8 +861,16 @@ internal object RiskLocal {
         if (now - prefs(ctx).getLong(POLICY_REPOST, 0L) < 3_600_000L) return false
         return prefs(ctx).edit().putLong(POLICY_REPOST, now).commit()
     }
+    /** Parent: the child agreed to the current policy, but this app version never sent it: the child does not know that this phone reads labels. */
+    fun parentFlagsUnsent(ctx: Context, state: ChildScoresState): Boolean = parentPolicy(ctx)?.let {
+        it.enabled && state.consent == "accepted" && state.policyId == it.policyId && prefs(ctx).getString(PARENT_FLAGS_SENT, "") != "${it.policyId}|$PARENT_READS" } ?: false
+    /** Parent: true (and recorded) once per policy, when the child's phone first says that the child has to agree again. */
+    fun reconsentNoticeDue(ctx: Context, state: ChildScoresState): Boolean {
+        val policy = parentPolicy(ctx)?.takeIf { it.enabled && state.consent == "reconsent" && state.policyId == it.policyId } ?: return false
+        return prefs(ctx).getString(PARENT_RECONSENT_TOLD, "") != policy.policyId && prefs(ctx).edit().putString(PARENT_RECONSENT_TOLD, policy.policyId).commit()
+    }
     fun saveParentPolicy(ctx: Context, id: String, enabled: Boolean, at: Long, method: String = ScoresMethod.CAPTURE): Boolean =
-        prefs(ctx).edit().putString(PARENT_POLICY_ID, id).putBoolean(PARENT_POLICY_ENABLED, enabled).putString(PARENT_POLICY_METHOD, method).putLong(PARENT_POLICY_AT, at).commit()
+        prefs(ctx).edit().putString(PARENT_FLAGS_SENT, "$id|$PARENT_READS").putString(PARENT_POLICY_ID, id).putBoolean(PARENT_POLICY_ENABLED, enabled).putString(PARENT_POLICY_METHOD, method).putLong(PARENT_POLICY_AT, at).commit()
     fun parentImportRequestAt(ctx: Context): Long = prefs(ctx).getLong(PARENT_IMPORT_REQUEST, 0L)
     fun saveParentImportRequest(ctx: Context, at: Long): Boolean = prefs(ctx).edit().putLong(PARENT_IMPORT_REQUEST, at).commit()
 }
@@ -806,30 +890,37 @@ internal object RiskMessages {
 internal object RiskReporter {
     const val FULL_RESEND_MS = 24L * 3_600_000L
     private const val IDS = "scores_report_ids"
-    private const val LAST_REPORT = "scores_last_report_ms"
+    internal const val LAST_REPORT = "scores_last_report_ms"
+    /** Child: blind indexes of the chats at 50 or above that the child was already told about. */
+    internal const val TOLD = "scores_told_threads"
+    /** A chat whose other person has no usable name still gets its row. */
+    private const val NO_NAME = "（沒有名稱 · no name）"
     /** QR-paired child: report id -> the (thread, signature) rows it carried, until the parent's receipt for it (or a purge). */
     private const val AWAITING = "scores_report_awaiting"
     /** QR-paired child: when the first scores report went out after a send that found none still waiting. */
     private const val UNCONFIRMED = "scores_unconfirmed_since_ms"
     private fun prefs(ctx: Context) = LocalVault.preferences(ctx)
 
-    fun stateJson(ctx: Context, unknownThreads: Int): JSONObject {
+    fun stateJson(ctx: Context, unknownThreads: Int, partlyRead: Int): JSONObject {
         val paused = RiskLocal.pausedAt(ctx).takeIf { it > 0 }
         val last = RiskLocal.lastRun(ctx).takeIf { it > 0 }
         return JSONObject().put("policy_id", RiskLocal.answeredPolicyId(ctx).ifEmpty { null } ?: JSONObject.NULL)
             .put("model", RiskModelStore.state(ctx).wire).put("consent", RiskLocal.consentState(ctx)).put("active", RiskLocal.active(ctx))
             .put("paused", paused != null).put("paused_at_ms", paused ?: JSONObject.NULL).put("last_run_ms", last ?: JSONObject.NULL)
             .put("scored_count", RiskLocal.scoredCount(ctx)).put("unknown_threads", unknownThreads)
+            .apply { if (RiskLocal.parentAcceptsPartlyRead(ctx)) put("partly_read", partlyRead) }
     }
 
     internal data class Merged(val row: RiskReportRow, val members: List<RiskReportRow>, val changed: Boolean)
-    private fun key(label: String) = label.take(RiskLimits.MAX_LABEL).trim().removePrefix("@").lowercase()
+    /** The name as sent, cut in one place so that names equal after the cut are one row. */
+    private fun sentLabel(label: String) = cutText(label, RiskLimits.MAX_LABEL).takeIf { it.trim().removePrefix("@").isNotBlank() } ?: NO_NAME
+    private fun key(label: String) = sentLabel(label).trim().removePrefix("@").lowercase()
 
     /** One row per normalised label: highest score; with none scored, the review reason of the latest; the latest time. */
-    internal fun merge(rows: List<RiskReportRow>): List<Merged> = rows.filter { key(it.label).isNotEmpty() }.groupBy { key(it.label) }.values.map { group ->
+    internal fun merge(rows: List<RiskReportRow>): List<Merged> = rows.groupBy { key(it.label) }.values.map { group ->
         val best = group.mapNotNull { it.score }.maxOrNull()
         val latest = group.maxByOrNull { it.scoredAt }!!
-        Merged(RiskReportRow("", latest.label.take(RiskLimits.MAX_LABEL), best, if (best != null) null else latest.reason, latest.scoredAt, tags = group.flatMap { it.tags }.toSet()), group, group.any { it.changed })
+        Merged(RiskReportRow("", sentLabel(latest.label), best, if (best != null) null else latest.reason, latest.scoredAt, tags = group.flatMap { it.tags }.toSet()), group, group.any { it.changed })
     }.sortedBy { it.row.scoredAt }
 
     /** Entries "scope|id" (older entries also carry a send time, ignored). */
@@ -885,7 +976,7 @@ internal object RiskReporter {
      * rows sent only on the parent's receipt for the report that carried them ([confirmed]); until then they go out again. True if all records were queued.
      */
     private fun attention(score: Double?) = score != null && ScoresUi.whole(score) >= ScoresUi.NEEDS_ATTENTION_FROM
-    private fun alreadyAtAttention(rows: List<RiskReportRow>) = rows.filter { attention(it.sentSignature.substringBefore('|').toDoubleOrNull()) }.map { it.thread }.toSet()
+    private fun told(ctx: Context): Set<String> = prefs(ctx).getStringSet(TOLD, emptySet()).orEmpty()
 
     fun send(ctx: Context, now: Long = System.currentTimeMillis()): Boolean = GuardEngine.withSessionLock {
         val app = ctx.applicationContext
@@ -893,7 +984,9 @@ internal object RiskReporter {
         if (!GuardEngine.transferAllowed(app) || !GuardEngine.isChildMode(app)) return@withSessionLock false
         val scope = GuardEngine.getChannelTopic(app)
         FamilyEvidence(app).use { db ->
-            val told = alreadyAtAttention(db.riskReportRows(scope, now))
+            // The child is told once per chat that reaches 50, however often its row is sent, and again only after it was below 50.
+            val high = db.riskReportRows(scope, now).filter { attention(it.score) }.map { it.thread }.toSet()
+            val told = told(app).intersect(high)
             // A replacement does not restart the age the heartbeat reports: it runs from the first report sent while none waited.
             if (GuardEngine.childQrPaired(app) && !anyWaiting(app, scope, db)) prefs(app).edit().putLong(UNCONFIRMED, now).commit()
             // An older queued report is replaced only by one that carries rows again. With no rows to carry (after a wipe, or
@@ -904,18 +997,20 @@ internal object RiskReporter {
             val merged = if (RiskLocal.consentState(app) == "accepted" && GuardEngine.monitoringNoticeAllowed(app)) merge(db.riskReportRows(scope, now)).filter { it.changed } else emptyList()
             val unknown = db.riskUnknownCount(scope, now)
             reached = merged.any { attention(it.row.score) && it.members.none { m -> m.thread in told } }
+            val partly = db.riskPartialCount(scope, now)
             for (chunk in merged.chunked(RiskLimits.MAX_REPORT_ROWS).ifEmpty { listOf(emptyList()) }) {
                 val conversations = JSONArray()
                 for (m in chunk) conversations.put(JSONObject().put("account_label", m.row.label)
                     .put("score", m.row.score ?: JSONObject.NULL).put("review_reason", m.row.reason ?: JSONObject.NULL).put("scored_at_ms", m.row.scoredAt)
                     .apply { sentTags(app, m.row).takeIf { it.isNotEmpty() }?.let { put("tags", JSONArray(RiskTags.IDS.filter(it::contains))) } })
-                val payload = JSONObject().put("type", "scores_mode_report").put("sent_at_ms", now).put("state", stateJson(app, unknown)).put("conversations", conversations)
+                val payload = JSONObject().put("type", "scores_mode_report").put("sent_at_ms", now).put("state", stateJson(app, unknown, partly)).put("conversations", conversations)
                 val id = GuardEngine.queueScoresReport(app, payload) ?: return@withSessionLock false
                 track(app, scope, id)
                 val sent = chunk.flatMap { it.members }.map { it.thread to it.signature() }
                 if (!GuardEngine.childQrPaired(app)) db.markRiskSent(scope, sent)
                 else if (sent.isNotEmpty()) prefs(app).edit().putString(AWAITING, awaiting(app).put(id, JSONArray(sent.map { JSONArray(listOf(it.first, it.second)) })).toString()).commit()
             }
+            prefs(app).edit().putStringSet(TOLD, told + merged.flatMap { it.members }.map { it.thread }.filter { it in high }).commit()
         }
         prefs(app).edit().putLong(LAST_REPORT, now).commit()
         if (reached) TeenNotice.tell(app, TeenNotice.Kind.SCORES)
@@ -927,7 +1022,7 @@ internal object RiskReporter {
 internal data class ScoresReportRow(val label: String, val score: Double?, val reviewReason: String?, val scoredAt: Long, val tags: Set<String> = emptySet())
 internal data class ChildScoresState(
     val policyId: String?, val model: String, val consent: String, val paused: Boolean, val pausedAt: Long?,
-    val lastRun: Long?, val scoredCount: Int, val unknownThreads: Int, val active: Boolean
+    val lastRun: Long?, val scoredCount: Int, val unknownThreads: Int, val active: Boolean, val partlyRead: Int = 0
 )
 internal data class ParsedScoresReport(val commandId: String, val sentAt: Long, val state: ChildScoresState, val conversations: List<ScoresReportRow>)
 
@@ -956,7 +1051,7 @@ internal object ScoresReportCodec {
         // Older than the horizon: its id may already be forgotten, so it could be a replay. Refused whole.
         require(sentAt > 0 && sentAt <= now + RiskLimits.REPORT_FUTURE_MS && sentAt >= now - RiskLimits.REPORT_HORIZON_MS)
         val state = json.get("state") as JSONObject
-        require(keys(state) == setOf("policy_id", "model", "consent", "active", "paused", "paused_at_ms", "last_run_ms", "scored_count", "unknown_threads"))
+        require(keys(state) - "partly_read" == setOf("policy_id", "model", "consent", "active", "paused", "paused_at_ms", "last_run_ms", "scored_count", "unknown_threads"))
         val policy = state.get("policy_id").let { if (it == JSONObject.NULL) null else (it as String).also { id -> require(UUID.fromString(id).toString() == id) } }
         val model = state.get("model") as String
         val consent = state.get("consent") as String
@@ -968,6 +1063,7 @@ internal object ScoresReportCodec {
         val lastRun = nullableLong(state.get("last_run_ms"))
         val scored = long(state.get("scored_count")).also { require(it in 0..100_000) }.toInt()
         val unknown = long(state.get("unknown_threads")).also { require(it in 0..100_000) }.toInt()
+        val partly = if (state.has("partly_read")) long(state.get("partly_read")).also { require(it in 0..100_000) }.toInt() else 0
         val array = json.get("conversations") as JSONArray
         require(array.length() <= RiskLimits.MAX_REPORT_ROWS)
         val seen = mutableSetOf<String>()
@@ -987,11 +1083,11 @@ internal object ScoresReportCodec {
             // drop rows the child has already marked as sent.
             ScoresReportRow(label.trim(), score, reason, minOf(at, sentAt), if (o.has("tags")) tags(o.get("tags") as JSONArray) else emptySet())
         }
-        ParsedScoresReport(json.getString("command_id"), sentAt, ChildScoresState(policy, model, consent, paused, pausedAt, lastRun, scored, unknown, active), rows)
+        ParsedScoresReport(json.getString("command_id"), sentAt, ChildScoresState(policy, model, consent, paused, pausedAt, lastRun, scored, unknown, active, partly), rows)
     } catch (_: Exception) { null }
 }
 
-/** One scoring run over the threads with new messages. The scorer call is not interruptible; pause, stop and session checks run between threads. */
+/** One scoring run over the threads with new messages. The scorer call is not interruptible; pause, stop and session checks run between blocks. */
 internal object RiskBatch {
     enum class Outcome { COMPLETED, STOPPED, SESSION_CHANGED, INACTIVE, MODEL_MISMATCH, INSTRUCTION_MISMATCH, FAILED }
     data class Result(val outcome: Outcome, val scored: Int = 0, val needsReview: Int = 0, val failedThreads: Int = 0)
@@ -1011,15 +1107,24 @@ internal object RiskBatch {
     internal const val IN_FLIGHT_SUSPECT = "risk_scoring_in_flight_suspect"
     /** Deaths in a row on the same scope, thread and sequence before the thread is stored as "needs review" and skipped. */
     internal const val DEATHS_TO_MARK = 2
+    /** The longest part of [block] that fits: whole; else without the messages after its newest unread one. That one is never cut. */
+    private fun fit(scorer: RiskScorer, instruction: String, block: List<StoredRiskMessage>): Pair<FittedScore, List<StoredRiskMessage>> {
+        val newest = block.indexOfLast { it.unread }
+        fun score(part: List<StoredRiskMessage>, keep: Int) = RiskFit.score(scorer, instruction, part.map { it.message }, keep).let { it to part.takeLast(it.whole) }
+        if (newest < block.lastIndex) try { return score(block, block.size - newest) } catch (_: RiskContextTooLong) {}
+        return score(block.take(newest + 1), 1)
+    }
     private fun sameCall(a: JSONObject, scope: String, thread: String, seq: Long) =
         a.optString("scope") == scope && a.optString("thread") == thread && a.optLong("seq", -1L) == seq
     /** Content-free {"scope", "threads": {blind thread index: sequence}} of threads whose scorer call threw once at that sequence. */
     internal const val THREW_ONCE = "risk_scoring_threw_once"
 
     /**
-     * A thread whose scorer call throws anything but [RiskContextTooLong] is not stored the first time (the failure may pass),
-     * so the next run scores it again. If it throws again at the same sequence it is stored as "insufficient_context" at its
-     * newest sequence, so it is not retried until it has new messages. Either way the run goes on. A scorer that cannot be
+     * Chats take turns, one block each ([RiskBlocks]), the newest messages first; a result covers only what the model was given
+     * uncut, so everything else gets a block of its own, in this run or the next.
+     * A block whose scorer call throws anything but [RiskContextTooLong] is not stored the first time (the failure may pass),
+     * so the next run scores it again. If it throws again at the same sequence it is stored as "insufficient_context", so it is
+     * not retried, and the chat counts as partly read. Either way the run goes on. A scorer that cannot be
      * opened (or a library that cannot load) fails the run: nothing is recorded and the failure time delays the next try.
      */
     fun run(ctx: Context, openScorer: (File) -> RiskScorer, shouldStop: () -> Boolean): Result {
@@ -1028,7 +1133,7 @@ internal object RiskBatch {
         fun halt(): Outcome? = when {
             shouldStop() -> Outcome.STOPPED
             GuardEngine.captureRelaySession(app) != session -> Outcome.SESSION_CHANGED
-            !RiskLocal.active(app) -> Outcome.INACTIVE
+            !RiskLocal.active(app) || GuardEngine.isTemporarilyUnlocked(app) -> Outcome.INACTIVE
             else -> null
         }
         halt()?.let { return Result(it) }
@@ -1047,7 +1152,8 @@ internal object RiskBatch {
                     val deaths = marker.optInt("deaths", 0) + 1
                     if (deaths >= DEATHS_TO_MARK) {
                         Log.w("IGGuard", "A thread stopped scoring runs twice in a row; marked for review until new messages arrive")
-                        FamilyEvidence(app).use { it.saveRiskResult(scope, marker.getString("thread"), marker.getLong("seq"), null, "insufficient_context", System.currentTimeMillis()) }
+                        val block = marker.getJSONArray("block").let { a -> (0 until a.length()).map { a.getLong(it) } }
+                        FamilyEvidence(app).use { it.saveRiskResult(scope, marker.getString("thread"), marker.getLong("seq"), null, "insufficient_context", System.currentTimeMillis(), included = block, partial = true) }
                     } else edit.putString(IN_FLIGHT_SUSPECT, marker.put("deaths", deaths).toString())
                 }
             } catch (_: Exception) { }
@@ -1070,24 +1176,33 @@ internal object RiskBatch {
             var scorer: RiskScorer? = null
             try {
                 scorer = openScorer(RiskModelStore.file(app))
-                for ((thread, seq) in due) {
+                val queue = ArrayDeque(due.map { it.first })
+                val seen = mutableSetOf<String>()
+                var further = 0
+                while (queue.isNotEmpty()) {
                     val before = halt()
                     if (before != null) { outcome = before; break }
-                    val messages = FamilyEvidence(app).use { it.riskThreadMessages(scope, thread) }
-                    if (messages.isEmpty()) continue
-                    val tags = RiskTags.of(messages)
+                    val thread = queue.removeFirst()
+                    val block = FamilyEvidence(app).use { it.riskBlock(scope, thread) }
+                    val unread = block.filter { it.unread }.map { it.seq }
+                    val seq = unread.lastOrNull() ?: continue
+                    // Every chat gets its newest block; the older ones share a limit per run.
+                    if (!seen.add(thread) && ++further > RiskBlocks.PER_RUN) break
+                    var included = unread
+                    val tags = RiskTags.of(block.map { it.message })
                     var score: Double? = null
                     var reason: String? = null
                     var threw = false
                     // Written to disk before the call; only a process death leaves it behind. It carries the earlier death count only
                     // for the same thread and sequence, so deaths of different threads never add up.
                     val deaths = if (suspect != null && sameCall(suspect, scope, thread, seq)) suspect.optInt("deaths", 0) else 0
-                    prefs.edit().putString(IN_FLIGHT, JSONObject().put("scope", scope).put("thread", thread).put("seq", seq).put("deaths", deaths).toString()).commit()
+                    prefs.edit().putString(IN_FLIGHT, JSONObject().put("scope", scope).put("thread", thread).put("seq", seq).put("block", JSONArray(unread)).put("deaths", deaths).toString()).commit()
                     try {
-                        val result = RiskScoring.fromLogits(RiskFit.score(scorer, instruction, messages))
-                        score = result.reportScore
+                        val (fitted, whole) = fit(scorer, instruction, block)
+                        included = whole.filter { it.unread }.map { it.seq }
+                        score = RiskScoring.fromLogits(fitted.logits).reportScore
                         if (score == null) reason = "insufficient_context"
-                    } catch (_: RiskContextTooLong) { reason = "context_too_long"
+                    } catch (_: RiskContextTooLong) { reason = "context_too_long"; included = listOf(seq)
                     } catch (e: Exception) {
                         Log.w("IGGuard", "One thread could not be scored: ${e.javaClass.simpleName}")
                         reason = "insufficient_context"; failures++; threw = true
@@ -1100,7 +1215,7 @@ internal object RiskBatch {
                     // A pause, withdrawal or session change during the (uninterruptible) scorer call discards the result.
                     val after = halt()
                     if (after == Outcome.STOPPED && !threw && GuardEngine.captureRelaySession(app) == session && RiskLocal.active(app) &&
-                        FamilyEvidence(app).use { it.saveRiskResult(scope, thread, seq, score, reason, System.currentTimeMillis(), tags) }) {
+                        FamilyEvidence(app).use { it.saveRiskResult(scope, thread, seq, score, reason, System.currentTimeMillis(), tags, included, partial = threw || reason == "context_too_long") }) {
                         scored++
                         if (score == null) review++
                     }
@@ -1109,9 +1224,10 @@ internal object RiskBatch {
                     // a second throw in a row stores it, so a thread that always throws costs at most two calls per sequence.
                     if (threw && threwOnce.optLong(thread, -1L) != seq) { threwOnce.put(thread, seq); saveThrewOnce(); continue }
                     if (threwOnce.remove(thread) != null) saveThrewOnce()
-                    if (FamilyEvidence(app).use { it.saveRiskResult(scope, thread, seq, score, reason, System.currentTimeMillis(), tags) }) {
+                    if (FamilyEvidence(app).use { it.saveRiskResult(scope, thread, seq, score, reason, System.currentTimeMillis(), tags, included, partial = threw || reason == "context_too_long") }) {
                         scored++
                         if (score == null) review++
+                        queue.addLast(thread)
                     }
                 }
             } catch (e: Throwable) {
@@ -1125,6 +1241,7 @@ internal object RiskBatch {
             }
         }
         if (outcome == Outcome.SESSION_CHANGED || outcome == Outcome.INACTIVE) return Result(outcome, scored, review, failures)
+        FamilyEvidence(app).use { it.setRiskBacklog(scope, System.currentTimeMillis()) }
         if (outcome == Outcome.COMPLETED) {
             val current = FamilyEvidence(app).use { db -> db.riskReportRows(scope, System.currentTimeMillis()).size }
             RiskLocal.recordRun(app, current)
@@ -1164,7 +1281,7 @@ internal object RiskScoringSchedule {
 
     fun fallbackLatency(ctx: Context, now: Long = System.currentTimeMillis()): Long {
         val failure = RiskLocal.lastFailure(ctx).takeIf { it > 0 }?.let { it + PERIOD_MS - now } ?: 0L
-        return maxOf(0L, RiskLocal.runBaseline(ctx) + RiskLimits.FALLBACK_MS - now, failure)
+        return maxOf(maxOf(0L, RiskLocal.runBaseline(ctx) + RiskLimits.FALLBACK_MS - now, failure), GuardEngine.getUnlockRemainingSeconds(ctx) * 1000L)
     }
 
     /** Schedules both jobs while [RiskLocal.active], cancels both otherwise. Safe to call often; pending jobs are kept. */
@@ -1214,6 +1331,8 @@ class RiskScoringJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         Lang.load(this)
+        // The child's private time: nothing is analysed. The one-shot jobs come back on the default back-off, the periodic one by itself.
+        if (GuardEngine.isTemporarilyUnlocked(this)) { completion.post { jobFinished(params, params.jobId != RiskScoringSchedule.PRIMARY_ID) }; return true }
         // The periodic and fallback jobs never run two batches at once; the second one simply ends.
         if (!RiskRunGuard.tryEnter(params.jobId)) {
             if (params.jobId != RiskScoringSchedule.AFTER_IMPORT_ID) return false
@@ -1229,7 +1348,9 @@ class RiskScoringJob : JobService() {
             }
             try { RiskScoringSchedule.rearm(applicationContext) } catch (_: Throwable) {}
             RiskRunGuard.leave()
-            completion.post { if (!stoppedBySystem) jobFinished(params, false) }
+            // A private time that began during the run ended it: an import's one-shot comes back.
+            val again = params.jobId == RiskScoringSchedule.AFTER_IMPORT_ID && GuardEngine.isTemporarilyUnlocked(applicationContext)
+            completion.post { if (!stoppedBySystem) jobFinished(params, again) }
         }, "Risk scoring").start()
         return true
     }

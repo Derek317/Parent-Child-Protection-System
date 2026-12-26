@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { family, header, headerV2, childIdentity, runtime, connection, publish, consume, wire, sha, sql } from './helpers.js';
+import { family, header, headerV2, childIdentity, runtime, connection, publish, consume, remove, wire, sha, sql } from './helpers.js';
 
 const owner = async (mf, f) => JSON.parse((await sql(mf, f.room, "SELECT value FROM metadata WHERE key='owner'"))[0].value);
 const count = async (mf, f, table) => (await sql(mf, f.room, `SELECT COUNT(*) AS n FROM ${table}`))[0].n;
@@ -30,7 +30,7 @@ const got = async (c, id) => { const m = await c.next(x => x.type === 'message')
 // Server message key sets before commit 0beb6d9; `ready` gained only `features`.
 const V1_SHAPES = {
   ready: ['peer_online,protocol,role,type'], peer: ['online,type'], message: ['buffered,delivery_id,digest,id,type,wire'],
-  accepted: ['id,mode,type'], consumed: ['id,type'], replay_complete: ['type'], retired: ['type'],
+  accepted: ['id,mode,type'], consumed: ['id,type'], replay_complete: ['type'],
   error: ['code,id,retry_after_ms,type', 'code,retry_after_ms,type'],
 };
 const shape = m => Object.keys(m).sort().join(',');
@@ -80,12 +80,12 @@ test('v1 life cycle in a room without a child key: same statuses, message types 
     logs.push(child.log);
 
     const record = await owner(mf, f);
-    assert.deepEqual(Object.keys(record).sort(), ['capability_hash', 'epoch', 'last_active', 'nonces', 'public_key', 'scope']);
+    assert.deepEqual(Object.keys(record).sort(), ['capability_hash', 'epoch', 'last_active', 'nonces', 'public_key', 'scope', 'trial']);
     // retirement
-    again.send({ type: 'retire' }); await again.next(m => m.type === 'retired');
+    assert.equal((await remove(mf, f)).status, 204);
     await refused(mf, f, header(f, 'child'), 410, RETIRED);
     await refused(mf, f, header(f), 410, RETIRED, 'parent');
-    assert.equal((await mf.dispatchFetch(`https://relay.example/v1/rooms/${f.room}`, { method: 'DELETE', headers: { Authorization: header(f) } })).status, 204);
+    assert.equal((await remove(mf, f)).status, 204);
 
     let seen = 0;
     for (const m of logs.flat()) {
@@ -137,7 +137,6 @@ test('a v1-only client model (requires ready.protocol 1, rejects unknown types, 
     const mail = await got(back, 'three'); consume(back, mail); await back.next(m => m.type === 'consumed');
     await parent.next(m => m.type === 'peer' && m.online);
     back.send({ type: 'replay' }); await back.next(m => m.type === 'replay_complete');
-    parent.send({ type: 'retire' }); await parent.next(m => m.type === 'retired');
     assert.deepEqual(bad, []);
   } finally { await mf.dispose(); }
 });
@@ -227,14 +226,14 @@ test('a retired locked room answers 410 to everyone, including a correctly prove
     const child = await join(mf, f, 'child', headerV2(f, 'child', key));
     assert.equal((await publish(parent, 'ctl', wire('ctl'), 'control')).mode, 'buffered');
     assert.equal(await count(mf, f, 'child_inbox'), 1);
-    parent.send({ type: 'retire' }); await parent.next(m => m.type === 'retired');
+    assert.equal((await remove(mf, f)).status, 204);
     assert.equal(await count(mf, f, 'child_inbox'), 0);
     await refused(mf, f, headerV2(f, 'child', key), 410, RETIRED);
     await refused(mf, f, headerV2(f, 'child', childIdentity()), 410, RETIRED);
     await refused(mf, f, header(f, 'child'), 410, RETIRED);
     await refused(mf, f, header(f), 410, RETIRED, 'parent');
     await refused(mf, f, headerV2(f, 'parent', key), 410, RETIRED, 'parent');
-    assert.equal((await mf.dispatchFetch(`https://relay.example/v1/rooms/${f.room}`, { method: 'DELETE', headers: { Authorization: header(f) } })).status, 204);
+    assert.equal((await remove(mf, f)).status, 204);
     assert.deepEqual((await sql(mf, f.room, 'SELECT key FROM metadata')).map(r => r.key), ['retired']);
   } finally { await mf.dispose(); }
 });

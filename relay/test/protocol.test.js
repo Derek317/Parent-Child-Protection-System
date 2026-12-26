@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createPrivateKey, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { capabilityHash, childCapability, roomId, verifyParentAuthorization, verifyChildAuthorization, parseAuthorization } from '../src/protocol.js';
+import { capabilityHash, childCapability, roomId, verifyParentAuthorization, verifyParentRemoval, verifyChildAuthorization, parseAuthorization } from '../src/protocol.js';
 
 const vector = JSON.parse(await readFile(new URL('./protocol-vector.json', import.meta.url)));
 const encode = auth => 'IGGuard ' + Buffer.from(JSON.stringify(auth)).toString('base64url');
@@ -26,6 +27,16 @@ test('parent authorization verifies a Java-compatible DER signature and rejects 
   await assert.rejects(verifyParentAuthorization(vector.auth, 'b'.repeat(64), vector.auth.ts_ms));
   await assert.rejects(verifyParentAuthorization(vector.auth, vector.room, vector.auth.ts_ms + 120_001));
   await assert.rejects(verifyParentAuthorization(vector.auth, vector.room, vector.auth.ts_ms - 120_001));
+});
+
+test('a login proof never deletes a room and a deletion proof never connects', async () => {
+  const key = createPrivateKey({ key: Buffer.from(vector.privateKey, 'base64url'), type: 'pkcs8', format: 'der' });
+  const removal = { ...vector.auth, signature: sign('sha256', Buffer.from(vector.transcript_delete), key).toString('base64url') };
+  assert.equal((await verifyParentRemoval(removal, vector.room, removal.ts_ms)).room, vector.room);
+  await assert.rejects(verifyParentAuthorization(removal, vector.room, removal.ts_ms));
+  await assert.rejects(verifyParentRemoval(vector.auth, vector.room, vector.auth.ts_ms));
+  await assert.rejects(verifyParentRemoval(vector.auth_v2_parent, vector.room, vector.auth_v2_parent.ts_ms));
+  await assert.rejects(verifyParentRemoval(removal, vector.room, removal.ts_ms + 120_001));
 });
 
 test('authorization rejects malformed, oversized and unexpected header fields', () => {

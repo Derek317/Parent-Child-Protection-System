@@ -20,12 +20,12 @@ const decrypt=wire=>{
   const data=Buffer.from(JSON.parse(wire).e2ee,'base64'),cipher=createDecipheriv('aes-256-gcm',key,data.subarray(0,12));
   cipher.setAuthTag(data.subarray(-16));return JSON.parse(Buffer.concat([cipher.update(data.subarray(12,-16)),cipher.final()]));
 };
-function authorization(role,bad=false){
+function authorization(role,bad=false,purpose='igguard-relay-auth-v1'){
   let auth={v:1,role,room,scope};
   if(role==='child')auth.capability=bad?'A'.repeat(43):capability;
   else{
     Object.assign(auth,{public_key:publicKey,capability_hash:capHash,ts_ms:Date.now(),nonce:randomUUID()});
-    const text=['igguard-relay-auth-v1','parent',room,scope,auth.ts_ms,auth.nonce,capHash].join('\n');
+    const text=[purpose,'parent',room,scope,auth.ts_ms,auth.nonce,capHash].join('\n');
     auth.signature=sign('sha256',Buffer.from(text),keys.privateKey).toString('base64url');
   }
   return 'IGGuard '+Buffer.from(JSON.stringify(auth)).toString('base64url');
@@ -97,6 +97,6 @@ try{
   throw error;
 }finally{
   for(const socket of sockets)socket.terminate();
-  const removed=await fetch('https://'+endpoint.host+'/v1/rooms/'+room,{method:'DELETE',headers:{Authorization:authorization('parent')}}).catch(()=>null);
+  const removed=await fetch('https://'+endpoint.host+'/v1/rooms/'+room,{method:'DELETE',headers:{Authorization:authorization('parent',false,'igguard-relay-delete-v1')}}).catch(()=>null);
   console.log(removed?.status===204?'Test room deleted.':'Warning: test room was not deleted ('+(removed?.status??'no response')+').');
 }

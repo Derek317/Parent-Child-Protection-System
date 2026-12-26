@@ -36,9 +36,7 @@ class ScoresModeParentTest {
         JSONObject().put("type", "scores_mode_report").put("sent_at_ms", sentAt).put("state", state).put("conversations", JSONArray(rows))
             .put("scope", scope).put("command_id", UUID.randomUUID().toString())
     private fun deliver(payload: JSONObject, callback: ((JSONObject) -> Unit)? = null): RelayConsumption {
-        val id = payload.optString("command_id")
-        val wrapped = JSONObject().put("type", "alert").put("event_id", "control:$id").put("relay_control", true).put("envelope", payload)
-        val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", GuardEngine.encryptPayload(token, wrapped.toString()))
+        val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", GuardEngine.encryptPayload(token, PairedChild.signed(ctx, payload).toString()))
         return GuardEngine.processIncomingRelayLine(ctx, line.toString(), "parent", callback)
     }
     private fun count(table: String) = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT COUNT(*) FROM $table", null).use { it.moveToFirst(); it.getInt(0) } }
@@ -302,7 +300,7 @@ class ScoresModeParentTest {
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); assertNotEquals(id, GuardEngine.scoresModePolicy(ctx)!!.policyId)
     }
     @Test fun schemaIsVersionEleven() {
-        FamilyEvidence(ctx).use { assertEquals(13, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(15, it.readableDatabase.version) }
     }
 
     // ---------- second review ----------
@@ -416,7 +414,7 @@ class ScoresModeParentTest {
             sql.execSQL("INSERT INTO risk_scores SELECT scope,label_index,label,result,scored_at,first_reached_50 FROM risk_scores_new")
             sql.execSQL("DROP TABLE risk_scores_new"); sql.version = 12
         }
-        FamilyEvidence(ctx).use { assertEquals(13, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(15, it.readableDatabase.version) }
         assertEquals(listOf("alice" to 42.0), scores().map { it.accountLabel to it.score })
         deliver(report(listOf(tagged("alice", at + 1, "image_request"))))
         assertEquals(setOf("image_request"), scores().single().tags)

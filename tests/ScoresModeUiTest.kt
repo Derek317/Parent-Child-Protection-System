@@ -115,7 +115,7 @@ class ScoresParentUiTest {
             ("等待子女同意" to "下一步：請向孩子說明") to { enable() },
             ("等待子女同意" to "下一步：請向孩子說明") to { enable(); report(consent = "none") },
             ("子女手機尚未安裝模型" to "下一步：請子女打開 Convoy") to { enable(); report(model = "missing") },
-            ("子女手機的模型檔不正確" to "下一步：在子女手機移除") to { enable(); report(model = "mismatch") },
+            ("子女手機的模型檔不正確" to "下一步：在子女手機的「權限」頁再次安裝") to { enable(); report(model = "mismatch") },
             ("子女手機不支援這個功能" to "下一步：如不打算使用") to { enable(); report(model = "unsupported_device") },
             ("子女已暫停分析" to "下一步：如果想知道原因") to { enable(); report(paused = true, rows = listOf(row("amy", 60.0, now - 1000))) },
             ("子女已撤回同意" to "下一步：如要再次使用") to { enable(); report(consent = "withdrawn", rows = listOf(row("amy", 60.0, now - 1000))) },
@@ -693,7 +693,7 @@ class ScoresChildUiTest {
         RiskModelStore.expectation = RiskModelStore.Expectation(tiny.size.toLong(), sha(tiny))
         assertEquals(RiskImportResult.OK, RiskModelStore.importModel(ctx, ByteArrayInputStream(tiny), {}, tiny.size.toLong(), sha(tiny))); RiskLocal.changed(ctx)
     }
-    private fun policy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled)
+    private fun policy(enabled: Boolean = true) = RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), enabled, PlayEditionSkips.method)
     private fun activate() { installModel(); policy(); assertTrue(RiskLocal.accept(ctx)); assertTrue(RiskLocal.active(ctx)) }
     private fun launch() = Robolectric.buildActivity(MainActivity::class.java).setup().also { UiSupport.nav(it.get(), "overview") }
     private fun v(c: org.robolectric.android.controller.ActivityController<MainActivity>) = UiSupport.all(c.get().window.decorView)
@@ -744,8 +744,8 @@ class ScoresChildUiTest {
         try {
             tag(c, "scores_consent_open").single().performClick()
             val text = UiSupport.texts(c.get().window.decorView).joinToString("\n")
-            for (needle in listOf("一對一對話", "最新 60 則", "14 天", "充電", "帳戶名稱", "風險分數", "不含訊息文字", "家長不會收到你的訊息", "PAN-12", "兩個方向都可能出錯", "隨時暫停", "撤回", "刪除", "未獲 Meta 批准",
-                "One-to-one Instagram chats that this app already reads are analysed", "cannot be told apart from group chats", "latest 60 messages", "trained and tested on invented chats", "cannot reliably tell sexual conversation","wrong in both directions", "Not approved by Meta")) assertTrue(needle, text.contains(needle))
+            for (needle in listOf("一對一對話", "最多 600 則", "每段最多 30 則", "最高分數", "你自己寫的訊息也一樣", "14 天", "充電", "帳戶名稱", "風險分數", "不含訊息文字", "家長不會收到你的訊息", "PAN-12", "兩個方向都可能出錯", "隨時暫停", "撤回", "刪除", "未獲 Meta 批准",
+                "One-to-one Instagram chats that this app already reads are analysed", "cannot be told apart from group chats", "Up to 600 messages", "up to 30 messages", "trained and tested on invented chats", "cannot reliably tell sexual conversation","wrong in both directions", "Not approved by Meta")) assertTrue(needle, text.contains(needle))
             assertFalse("no pre-ticked box", v(c).any { it is android.widget.CheckBox })
             assertEquals(0, tag(c, "scores_agree").count { !it.isEnabled })
             tag(c, "scores_not_now").single().performClick()

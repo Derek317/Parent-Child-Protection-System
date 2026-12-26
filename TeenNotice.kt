@@ -11,9 +11,9 @@ import android.os.Build
 
 internal object TeenNotice {
     const val CHANNEL = "teen_told"
-    val CHANNEL_NAME get() = both("Convoy 已通知家長 · Convoy told your parent", "Convoy told your parent")
+    val CHANNEL_NAME get() = both("Convoy 正通知家長 · Convoy is telling your parent", "Convoy is telling your parent")
     const val OPEN_HELP_ACTION = "app.family.igguard.OPEN_HELP"
-    val TITLE get() = both("Convoy 已通知家長 · Convoy told your parent", "Convoy told your parent")
+    val TITLE get() = both("Convoy 正通知家長 · Convoy is telling your parent", "Convoy is telling your parent")
     val BODY get() = both("有一個對話看來有風險。這個判斷可能出錯。需要時，協助只需一按。\nA chat looked risky. This can be wrong. Help is one tap away.", "A chat looked risky. This can be wrong. Help is one tap away.")
     val CARD_HELP get() = both("需要協助 · Get help", "Get help")
     val CARD_OK get() = both("知道了 · OK", "OK")

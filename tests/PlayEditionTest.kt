@@ -299,10 +299,10 @@ class PlayEditionTextTest : UploadTestBase() {
     }
     @Test fun theScoresOnlySheetDescribesTheImportedExportInThePlayEdition() {
         val zh = ScoresUi.PARENT_ON_POINTS.first()
-        assertTrue(zh, zh.startsWith("子女手機會在充電時，於手機上分析子女自己匯入的 Instagram 資料中的一對一對話；群組聊天不會被分析。你只會收到分數、對方的帳戶名稱、風險標籤和不含文字的通知。"))
+        assertTrue(zh, zh.startsWith("子女手機會在充電時，於手機上分析子女自己匯入的 Instagram 資料中的一對一對話；群組聊天不會被分析，很長的對話可能只分析到一部分。你只會收到分數、對方的帳戶名稱、風險標籤和不含文字的通知。"))
         assertFalse(zh.contains("從畫面讀取"))
         Lang.choose(ctx, "en")
-        assertEquals("Your child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed. You receive only scores, the other account's name, risk labels and notices without text.", ScoresUi.PARENT_ON_POINTS.first())
+        assertEquals("Your child's phone analyses, while charging, the one-to-one chats in the Instagram export your child imports; group chats are not analysed, and a very long chat may be analysed only in part. You receive only scores, the other account's name, risk labels and notices without text.", ScoresUi.PARENT_ON_POINTS.first())
         full { assertTrue(ScoresUi.PARENT_ON_POINTS.first().contains("cannot be told apart from group chats")) }
     }
     @Test fun theChildChangePageSaysWhatTheParentReceivesInThePlayEdition() {
@@ -340,11 +340,11 @@ class PlayEditionTextTest : UploadTestBase() {
         val scored = RiskScoreRow("alice", 60.0, null, at); val review = RiskScoreRow("alice", null, null, at)
         val zhScored = ScoresUi.rowDescription(scored); val zhReview = ScoresUi.rowDescription(review)
         assertTrue(zhScored, zhScored.contains("，分數 60，滿分 100，對話對象 alice，日期 "))
-        assertTrue(zhReview, zhReview.startsWith("需要檢視，模型未能肯定，內容可能不足以判斷，暫時沒有分數。對話對象 alice"))
+        assertTrue(zhReview, zhReview.startsWith("需要檢視，未能給出分數：模型未能肯定，內容可能不足以判斷，或匯入的檔案分不出對話中的兩個人。對話對象 alice"))
         Lang.choose(ctx, "en")
         val s = ScoresUi.rowDescription(scored); val r = ScoresUi.rowDescription(review)
         assertTrue(s, s.contains("score 60 out of 100. Chat with alice, date 14 November 2023")); assertFalse(s, s.contains(", Chat"))
-        assertTrue(r, r.startsWith("Needs review. The model could not be sure, and there may not be enough to judge, so there is no score for now. Chat with alice, date "))
+        assertTrue(r, r.startsWith("Needs review. There is no score: the model could not be sure, there may not be enough to judge, or the imported file does not tell the two people in the chat apart. Chat with alice, date "))
     }
 }
 
@@ -383,7 +383,7 @@ class PlayEditionConsentTest {
             Lang.choose(ctx, language)
             val own = page().filter { it is TextView && it.tag != "consent_document" }.joinToString(" ") { it.shown() }
             for (word in listOf("擷取", "captures", "notification access", "通知存取", "Accessibility", "無障礙")) assertFalse("$language page shows $word", own.contains(word, ignoreCase = true))
-            assertTrue(own.contains("72"))
+            assertTrue(own.contains(if (language == "zh") "最多保留 7 天" else "7 days"))
         }
     }
     @Test fun theFullEditionConsentPageKeepsItsCaptureParagraphs() {

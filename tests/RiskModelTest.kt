@@ -38,12 +38,12 @@ class RiskModelTest {
         val instruction = instructionBytes.decodeToString()
         val base = RiskPrompt.render(instruction, emptyList()).length
         // Fits as is: the prompt is unchanged and scored once.
-        LengthScorer(Int.MAX_VALUE).also { RiskFit.score(it, instruction, fakes(40)); assertEquals(listOf(RiskPrompt.render(instruction, fakes(40))), it.prompts) }
+        LengthScorer(Int.MAX_VALUE).also { assertEquals(30, RiskFit.score(it, instruction, fakes(40)).whole); assertEquals(listOf(RiskPrompt.render(instruction, fakes(40))), it.prompts) }
         // Padding: 30 long messages. Oldest are dropped first, down to MIN_KEPT, then the older ones are shortened.
         val padded = List(30) { RiskMessage(if (it % 2 == 0) "other" else "child", "第${it}句" + "長".repeat(400)) }
         val limit = base + 1500
         val s = LengthScorer(limit)
-        RiskFit.score(s, instruction, padded)
+        assertEquals("only the newest was read uncut", 1, RiskFit.score(s, instruction, padded).whole)
         val fed = windowOf(s.prompts.last())
         assertTrue(s.prompts.last().length <= limit)
         assertEquals(RiskFit.MIN_KEPT, fed.size)

@@ -28,7 +28,8 @@ class EncryptedSecretsTest {
         GuardEngine.setRole(ctx, "parent")
         GuardEngine.setPin(ctx, "SyntheticOnly928!")
         assertTrue(GuardEngine.verifyParentPassword(ctx, "SyntheticOnly928!"))
-        assertNotEquals("SyntheticOnly928!", raw.getString("parent_master_password", null))
+        assertNull("no recoverable copy is stored", raw.getString("parent_master_password", null))
+        assertNull(GuardEngine.readableMasterPassword(ctx))
     }
     @Test fun parentSigningIdentityIsProtectedWithoutChangingPublicIdentity() {
         GuardEngine.setRole(ctx, "parent")
@@ -40,7 +41,7 @@ class EncryptedSecretsTest {
     }
     @Test fun legacyPasswordMigratesWithoutChangingItsValue() {
         raw.edit().putString("role", "parent").putString("parent_master_password", "SyntheticLegacy928!").commit()
-        assertEquals("SyntheticLegacy928!", GuardEngine.getPin(ctx))
+        assertEquals("SyntheticLegacy928!", GuardEngine.readableMasterPassword(ctx))
         assertNotEquals("SyntheticLegacy928!", raw.getString("parent_master_password", null))
     }
     private fun children(view: View): List<View> = listOf(view) + if(view is ViewGroup)

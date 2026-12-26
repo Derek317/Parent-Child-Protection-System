@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 @Config(sdk=[28])
 class RotationTest {
     private val ctx:Application get()=RuntimeEnvironment.getApplication()
-    @Before fun reset(){ctx.deleteDatabase("family_evidence.db");LocalVault.preferences(ctx).edit().clear().commit();GuardEngine.setRole(ctx,"parent")}
+    @Before fun reset(){ctx.deleteDatabase("family_evidence.db");LocalVault.preferences(ctx).edit().clear().commit();GuardEngine.setRole(ctx,"parent");GuardEngine.setPin(ctx,"RotationTest928!")}
     private fun rotateAndAwait():String {
         val done=CountDownLatch(1)
         val next=GuardEngine.rotateKeyAndNotifyChild(ctx,false){success->assertFalse(success);done.countDown()}
@@ -33,10 +33,10 @@ class RotationTest {
     @Test fun oldChannelReportDoesNotErasePendingRotationRetry(){
         val old=GuardEngine.getOrCreateFamilyToken(ctx)
         val proposed=rotateAndAwait()
-        val alert=org.json.JSONObject().put("type","alert").put("reason","heartbeat_ok").put("ts_ms",System.currentTimeMillis())
+        val alert=org.json.JSONObject().put("type","alert").put("reason","heartbeat_ok").put("ts_ms",System.currentTimeMillis()).put("event_id",java.util.UUID.randomUUID().toString())
         val line=org.json.JSONObject().put("event","message").put("id","old-channel-report")
-            .put("message",GuardEngine.encryptPayload(old,alert.toString())).toString()
-        GuardEngine.processIncomingRelayLine(ctx,line,"parent",null)
+            .put("message",GuardEngine.encryptPayload(old,PairedChild.signed(ctx,alert).toString())).toString()
+        assertEquals(RelayConsumption.CONSUMED,GuardEngine.processIncomingRelayLine(ctx,line,"parent",null))
         assertEquals(proposed,rotateAndAwait())
     }
     @Test fun backgroundAcceptedRotationConvergesWithoutAnotherButtonPress(){
@@ -45,6 +45,7 @@ class RotationTest {
         val frames=FamilyEvidence(ctx).use{it.due(scope,Long.MAX_VALUE,"parent")}
         for(frame in frames)GuardEngine.recordRelayAcceptance(ctx,scope,frame)
         assertEquals(next,GuardEngine.getOrCreateFamilyToken(ctx))
+        assertEquals("the old room is deleted later",listOf(old),LocalVault.preferences(ctx).getStringSet("replaced_family_rooms",emptySet())!!.map{it.substringAfter(':')})
         FamilyEvidence(ctx).use{assertEquals(0,it.pendingCount(scope))}
         // The preserved original command also moves the child to that exact token.
         GuardEngine.setFamilyToken(ctx,old);GuardEngine.setRole(ctx,"child")
