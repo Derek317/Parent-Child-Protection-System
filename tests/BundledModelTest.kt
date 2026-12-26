@@ -107,7 +107,7 @@ class BundledModelTest {
         assertEquals("the asset was only probed for, never read", 1, opened)
         assertFalse(RiskModelStore.file(ctx).exists()); assertFalse(part().exists())
         val (title, body) = ScoresChildCopy.result(ModelImportJob.result, false, true, 10L * 1024 * 1024)!!
-        assertTrue(title.contains("Not enough free space")); assertTrue(body.contains("0.0 GB") && body.contains("free space"))
+        assertTrue(title.contains("空間不足")); assertTrue(body.contains("0.0 GB") && body.contains("可用空間"))
         assertTrue(body.contains("%.1f GB".format(RiskModelStore.spaceNeeded() / 1073741824.0)))
         // not a permanent failure: the next start tries again, and succeeds once there is room
         RiskModelStore.freeSpaceProbe = { it.usableSpace }; ModelImportJob.dismissResult()
@@ -120,7 +120,7 @@ class BundledModelTest {
             assertEquals(RiskImportResult.WRONG_FILE, ModelImportJob.result)
             assertFalse(RiskModelStore.file(ctx).exists()); assertFalse(part().exists()); assertNotEquals(RiskModelState.INSTALLED, RiskModelStore.state(ctx))
             assertFalse("a bad copy is not copied again at every start", BundledModel.maybeAutoInstall(ctx))
-            assertTrue(ScoresChildCopy.result(RiskImportResult.WRONG_FILE, false, true)!!.first.contains("could not be installed"))
+            assertTrue(ScoresChildCopy.result(RiskImportResult.WRONG_FILE, false, true)!!.first.contains("安裝失敗"))
         }
         // a later, correct package (new install key) or a manual retry works
         asset(); ModelImportJob.dismissResult()
@@ -165,7 +165,7 @@ class BundledModelTest {
         try {
             assertFalse(RiskModelStore.file(ctx).exists())
             tag(c, "model_bundled_row").single().performClick()
-            assertTrue(UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).any { it.contains("parent's password") })
+            assertTrue(UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).any { it.contains("需要家長密碼") })
             answerPassword("wrong password"); assertFalse(RiskModelStore.file(ctx).exists())
             ShadowDialog.getLatestDialog().cancel(); shadowOf(Looper.getMainLooper()).idle()
             assertFalse(RiskModelStore.file(ctx).exists())
@@ -182,7 +182,7 @@ class BundledModelTest {
         val c = launch()
         try {
             assertTrue(tag(c, "model_bundled_row").isEmpty()); assertEquals(1, tag(c, "model_import_row").size)
-            assertFalse(UiSupport.texts(c.get().window.decorView).any { it.contains("already includes the model") })
+            assertFalse(UiSupport.texts(c.get().window.decorView).any { it.contains("已內附模型") })
             val uri = android.net.Uri.parse("content://test.picker/model")
             shadowOf(ctx.contentResolver).registerInputStream(uri, ByteArrayInputStream(tiny))
             ModelImportJob.importer = { cx, i, p -> RiskModelStore.importModel(cx, i, p, tiny.size.toLong(), sha(tiny)) }
@@ -197,11 +197,11 @@ class BundledModelTest {
         try {
             val texts = UiSupport.texts(c.get().window.decorView).joinToString("\n")
             assertEquals(1, tag(c, "model_bundled_row").size); assertEquals(1, tag(c, "model_import_row").size)
-            assertTrue(texts.contains("Install the model included in this app") && texts.contains("安裝 App 內附的模型") && texts.contains("already includes the model"))
+            assertTrue(texts.contains("安裝 App 內附的模型") && texts.contains("這個 App 已內附模型"))
             tag(c, "model_bundled_row").single().performClick()   // no password: it was not removed
             assertNull(shadowOf(c.get()).nextStartedActivityForResult)
             val result = UiSupport.texts(tag(c, "scores_import_result").single()).joinToString("\n")
-            assertTrue(result.contains("安裝失敗") && result.contains("could not be installed"))
+            assertTrue(result.contains("安裝失敗"))
             asset(); tag(c, "scores_bundled_retry").single().performClick()
             assertEquals(RiskModelState.INSTALLED, RiskModelStore.state(ctx))
         } finally { c.pause().stop().destroy() }
@@ -212,7 +212,7 @@ class BundledModelTest {
             ModelImportJob.running = true; ModelImportJob.bundled = true; ModelImportJob.copied = 100L
             UiSupport.nav(c.get(), "overview"); UiSupport.nav(c.get(), "permissions")
             val texts = UiSupport.texts(c.get().window.decorView).joinToString("\n")
-            assertTrue(texts.contains("Installing the model included in this app") && texts.contains("取消安裝"))
+            assertTrue(texts.contains("正在安裝 App 內附的模型") && texts.contains("取消安裝"))
             assertEquals(1, tag(c, "scores_import_cancel").size)
         } finally { ModelImportJob.running = false; c.pause().stop().destroy() }
     }
@@ -229,7 +229,7 @@ class BundledModelTest {
             UiSupport.nav(c.get(), "overview"); UiSupport.nav(c.get(), "permissions")
             tag(c, "scores_bundled_retry").single().performClick()
             assertFalse("Retry must not install before the password", RiskModelStore.file(ctx).exists())
-            assertTrue(UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).any { it.contains("parent's password") })
+            assertTrue(UiSupport.texts(ShadowDialog.getLatestDialog().window!!.decorView).any { it.contains("需要家長密碼") })
             answerPassword("wrong password"); assertFalse(RiskModelStore.file(ctx).exists())
             ShadowDialog.getLatestDialog().cancel(); shadowOf(Looper.getMainLooper()).idle()
             UiSupport.nav(c.get(), "overview"); UiSupport.nav(c.get(), "permissions")
@@ -239,11 +239,12 @@ class BundledModelTest {
     }
     @Test fun aSpaceMessageNeverShowsMoreFreeSpaceThanNeededAndSaysAboutOnePointOneGb() {
         RiskModelStore.expectation = RiskModelStore.Expectation(RiskModelSpec.FILE_BYTES, RiskModelSpec.FILE_SHA256)
-        val low = ScoresChildCopy.result(RiskImportResult.NOT_ENOUGH_SPACE, false, true, 400L * 1024 * 1024)!!.second
-        assertTrue(low, low.contains("about 1.1 GB") && low.contains("has 0.4 GB") && low.contains("需要約 1.1 GB"))
-        val midway = ScoresChildCopy.result(RiskImportResult.NOT_ENOUGH_SPACE, false, true, 5L * 1024 * 1024 * 1024)!!.second
+        fun body(free: Long) = ScoresChildCopy.result(RiskImportResult.NOT_ENOUGH_SPACE, false, true, free)!!.second
+        val low = UiSupport.english { body(400L * 1024 * 1024) }; val lowZh = body(400L * 1024 * 1024)
+        assertTrue(low, low.contains("about 1.1 GB") && low.contains("has 0.4 GB")); assertTrue(lowZh, lowZh.contains("需要約 1.1 GB") && lowZh.contains("只有 0.4 GB"))
+        val midway = UiSupport.english { body(5L * 1024 * 1024 * 1024) }
         assertTrue(midway, midway.contains("about 1.1 GB") && midway.contains("ran out while copying") && !midway.contains("5.0 GB") && !midway.contains("has "))
-        assertTrue(ScoresChildCopy.result(RiskImportResult.NOT_ENOUGH_SPACE, false, true, -1L)!!.second.contains("ran out while copying"))
+        assertTrue(UiSupport.english { body(-1L) }.contains("ran out while copying"))
     }
     @Test fun aNewAppInstallClearsTheAutoInstallBlock() {
         asset(tiny.copyOf(5))

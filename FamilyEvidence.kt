@@ -34,7 +34,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
          *  The parent's own queue keeps PENDING_TTL: a child refuses a rotation or release older than RELAYED_COMMAND_LIFETIME_MS. */
         private const val CHILD_PENDING_TTL=7*DAY
         @Volatile internal var contentLookups=0
-        private const val SENT_LOG_CAP=200
+        internal const val SENT_LOG_CAP=200
         private const val SENT_LOG_DAYS=30
         private val SENT_KINDS=setOf("heartbeat","score_report","alert","message","control")
         private const val SEEN_KEEP=2*FamilySecurity.CONTENT_RECORD_WINDOW_MS

@@ -28,8 +28,9 @@ class HeldChildWordingTest : UploadTestBase() {
             assertTrue(text, text.contains(ScoresChildCopy.HELD_STATUS))
         } finally { c.pause().stop().destroy() }
         val waiting = ScoresChildCopy.statusLines(ScoresChildCopy.StatusState.WAITING, "none", held = true).joinToString("\n")
-        assertFalse(waiting, waiting.contains("still receives messages")); assertTrue(waiting, waiting.contains("stays off"))
-        assertTrue(ScoresChildCopy.statusLines(ScoresChildCopy.StatusState.WAITING, "none").joinToString("\n").contains("still receives messages"))
+        assertFalse(waiting, waiting.contains("收到訊息")); assertTrue(waiting, waiting.contains("不會讀取 Instagram"))
+        GuardEngine.captureServicesAvailable = true   // only the full edition had an earlier mode
+        assertTrue(ScoresChildCopy.statusLines(ScoresChildCopy.StatusState.WAITING, "none").joinToString("\n").contains("仍會像以往一樣收到訊息"))
     }
     @Test fun childHeaderFollowsTheCollectionMethod() {
         fun header(): String { val c = Robolectric.buildActivity(MainActivity::class.java).setup()

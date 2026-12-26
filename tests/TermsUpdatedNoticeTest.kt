@@ -71,6 +71,25 @@ class TermsUpdatedNoticeTest {
             assertTrue(AppConsent.hasAccepted(ctx))
         } finally {second.pause().stop().destroy()}
     }
+    /** From Android 11 the unlock prompt lies over the page: the page is still locked when it resumes, and the notice follows the unlock. */
+    @Test @Config(sdk=[34]) fun aParentSeesTheNoticeAfterUnlocking() {
+        acceptOlderRevision();GuardEngine.setRole(ctx,"parent");ParentUiAuthFixture.autoApprove=false
+        fun notices()=ShadowDialog.getShownDialogs().count{d->d.isShowing && all(d.window!!.decorView).filterIsInstance<TextView>().any{it.text.contains("條款已更新")}}
+        fun unlock(a:MainActivity) {
+            MainActivity::class.java.getDeclaredField("parentAuthSession").apply{isAccessible=true}.set(a,GuardEngine.captureRelaySession(a))
+            MainActivity::class.java.getDeclaredMethod("completeParentAuthentication",Boolean::class.javaPrimitiveType).apply{isAccessible=true}.invoke(a,true);shadowOf(Looper.getMainLooper()).idle()
+        }
+        val c=Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            assertEquals("nothing over the locked page",0,notices());assertTrue(AppConsent.termsUpdateNoticePending(ctx))
+            unlock(c.get());assertEquals(1,notices());assertFalse(AppConsent.termsUpdateNoticePending(ctx));assertTrue(AppConsent.hasAccepted(ctx))
+            c.pause();ShadowDialog.reset();c.resume();unlock(c.get());assertEquals("once",0,notices())
+        } finally {c.pause().stop().destroy();ParentUiAuthFixture.autoApprove=true}
+    }
+    @Test fun theConsentRecordNamesTheAcceptedRevisionInBothLanguages() {
+        acceptOlderRevision("2026-11-26-v10")
+        try { for(language in listOf("zh","en")){Lang.choose(ctx,language);assertTrue(language,AppConsent.reviewText(ctx).substringBefore("\n\n").contains("2026-11-26-v10"))} } finally {Lang.choose(ctx,"auto")}
+    }
     @Test fun currentReceiptShowsNoNotice() {
         AppConsent.accept(ctx,AppConsent.acknowledgments)
         val c=Robolectric.buildActivity(MainActivity::class.java).setup()

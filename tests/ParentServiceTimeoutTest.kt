@@ -77,7 +77,7 @@ class ParentServiceTimeoutTest {
     private fun missingAlerts() = GuardEngine.getParentAlerts(ctx).count { it.optString("reason") == "tamper_attempt" }
     private fun shown() = shadowOf(notifications).allNotifications.filter { it.tickerText == null && it.extras.getCharSequence(Notification.EXTRA_TITLE) != null }
     private fun words(n: Notification) = n.extras.getCharSequence(Notification.EXTRA_TITLE).toString() + "\n" + n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-    private fun ownPhoneNotices() = shown().filter { words(it).contains("This phone cannot reach") }
+    private fun ownPhoneNotices() = shown().filter { words(it).contains("此手機未能連接中繼") }
     private fun params() = Shadow.newInstanceOf(JobParameters::class.java).also { ReflectionHelpers.setField(it, "jobId", ArchiveMaintenance.PARENT_POLL_ID) }
     private fun until(what: String, seconds: Long = 30, condition: () -> Boolean) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
@@ -113,8 +113,7 @@ class ParentServiceTimeoutTest {
         assertEquals(ArchiveMaintenanceJob::class.java.name, job.service.className)
         assertTrue(job.isPeriodic); assertEquals(15 * 60_000L, job.intervalMillis); assertTrue(job.isPersisted)
         val notice = shadowOf(notifications).allNotifications.single(); val words = words(notice)
-        assertTrue(words, words.startsWith("Convoy · ") && words.contains("延遲數小時") && words.contains("by hours while the phone is idle"))
-        assertTrue("Traditional Chinese first", words.indexOf("延遲數小時") < words.indexOf("by hours"))
+        assertTrue(words, words.startsWith("Convoy · ") && words.contains("延遲數小時"))
         assertFalse("no promise in minutes", words.contains("分鐘") || words.contains("minute"))
         assertEquals("ig_guard_alerts", notice.channelId)
         service.destroy()
@@ -223,7 +222,7 @@ class ParentServiceTimeoutTest {
         assertEquals("nothing is said about the child", 0, missingAlerts())
         assertTrue(GuardEngine.getParentAlerts(ctx).isEmpty())
         val text = words(ownPhoneNotices().single())
-        assertTrue(text, text.contains("這部手機暫時未能連接") && text.indexOf("這部手機") < text.indexOf("so reports from the child phone may be waiting"))
+        assertTrue(text, text.contains("這部手機暫時未能連接") && text.contains("可能正等待接收"))
         assertEquals(1, shown().size)
         notifications.cancelAll(); forgetBackOff(); runJob()
         assertTrue("once per outage", shown().isEmpty())

@@ -30,7 +30,7 @@ For each one-to-one chat, only:
 - the other account's name;
 - a risk score from 0 to 100, or "needs review";
 - the time;
-- risk labels, only after the teen has agreed on a page that lists them (asks for secrecy, asks for photos, asks to move to another app, asks to meet in person, mentions money or gifts, threatens to share). A label carries no message text, comes from fixed word patterns and can be wrong;
+- risk labels, only after the teen has agreed on a page that lists them (asks for secrecy, asks for photos, asks to move to another app, asks to meet in person, mentions money or gifts, threatens to share). A label carries no message text, comes from fixed word patterns and can be wrong. The patterns cover English and traditional Chinese (including Cantonese) wording only: other languages, unusual spelling, photos, videos and voice notes are not detected;
 - app status: whether analysis is on, paused (and since when) or withdrawn, which setting of the parent the teen answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, and how many were set aside because they are groups or could not be confirmed as one-to-one;
 - a check-in ("heartbeat") from the teen's phone, with the time of the next one and whether the app is paused because its notice cannot show. After QR pairing it also carries two counters and one flag about records not yet confirmed as delivered: how many, how long the oldest has waited, and whether one ever expired. They hold no content and no names;
 - notices without content, for example that the teen paused, withdrew or stopped, used an unlock code, or that the phone's clock was set back;

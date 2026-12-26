@@ -56,7 +56,7 @@ class ObscuredTouchTest {
         try {
             MainActivity::class.java.getDeclaredMethod("showChildPairingSheet").apply{isAccessible=true}.invoke(c.get())
             MainActivity::class.java.getDeclaredMethod("onQrScanned",String::class.java).apply{isAccessible=true}.invoke(c.get(),qr)
-            assertGuarded(button(ShadowDialog.getLatestDialog().window!!.decorView,"加入此家庭 · Join this family"),"pairing join")
+            assertGuarded(button(ShadowDialog.getLatestDialog().window!!.decorView,"加入此家庭"),"pairing join")
         } finally {c.pause().stop().destroy()}
     }
     @Test fun twoWayCaptureConfirmationsAreGuarded() {

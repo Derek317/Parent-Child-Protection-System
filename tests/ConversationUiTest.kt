@@ -168,7 +168,7 @@ class ConversationUiTest {
             views(a).single{it.tag=="evidence_contact_alex chan"}.performClick()
             views(a).single{it.tag=="evidence_ui-1"}.performClick()
             val sheet=all(ShadowDialog.getLatestDialog().window!!.decorView)
-            assertTrue(sheet.filterIsInstance<Button>().none{it.text.toString()=="加入信任好友並解除封鎖"})
+            assertTrue(sheet.filterIsInstance<Button>().none{it.text.toString()=="加入信任好友"})
             assertFalse(GuardEngine.getTrustedHandles(ctx).contains("alex"))
         }finally{c.destroy()}
     }
@@ -178,7 +178,7 @@ class ConversationUiTest {
         try {
             views(a).single{it.tag=="evidence_contact_actual_handle"}.performClick()
             views(a).single{it.tag=="evidence_ui-1"}.performClick()
-            all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().single{it.text.toString()=="加入信任好友並解除封鎖"}.performClick()
+            all(ShadowDialog.getLatestDialog().window!!.decorView).filterIsInstance<Button>().single{it.text.toString()=="加入信任好友"}.performClick()
             assertTrue(GuardEngine.getTrustedHandles(ctx).contains("actual_handle"))
         }finally{c.destroy()}
     }

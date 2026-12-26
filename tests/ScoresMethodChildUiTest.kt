@@ -181,7 +181,7 @@ class ScoresMethodChildUiTest {
             assertEquals(ImportResult.MALFORMED, InstagramImport.last!!.result); assertEquals(0, count("risk_store"))
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             val views = UiSupport.all(c.get().window.decorView)
-            assertTrue(UiSupport.texts(c.get().window.decorView).any { it.contains("Nothing was stored") }); assertEquals(1, views.count { it.tag == "scores_export_result" })
+            assertTrue(UiSupport.texts(c.get().window.decorView).any { it.contains("沒有儲存任何內容") }); assertEquals(1, views.count { it.tag == "scores_export_result" })
             views.single { it.tag == "scores_export_dismiss" }.performClick()
             assertNull(InstagramImport.last)
             answerPick(c.get(), 9033, true, good)
