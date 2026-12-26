@@ -100,19 +100,23 @@ class ChildNoticeTest {
 
     @Test fun repeatedWithdrawalsInsideAnHourSendOnlyOneNotice() {
         var mono=7_000_000L
+        val relay=FakeRelay();relay.server.start();CloudRelay.endpoint=relay.url
+        relay.room(FamilyRelay.room(GuardEngine.relayPublicKey(ctx),GuardEngine.getChannelTopic(ctx))).registered=true
         GuardEngine.monotonicClock={mono};GuardEngine.bootMarker={"3"}
         try {
             var sent=0;GuardEngine.beforeFamilySwitch={sent++}   // runs once per notice; resuming discards queued ones
             fun notices()=sent
-            GuardEngine.withdrawCollection(ctx,false,noticeWaitMs=1_000L);assertEquals(1,notices())
+            // Off the main thread, as in the app: only then is the relay's answer waited for.
+            fun stop():Boolean{var told=false;val t=Thread{told=GuardEngine.withdrawCollection(ctx,false,noticeWaitMs=10_000L)};t.start();waitFor("stop"){!t.isAlive};return told}
+            assertTrue(stop());assertEquals(1,notices())
             mono+=60_000;GuardEngine.resumeCollection(ctx)
-            GuardEngine.withdrawCollection(ctx,false,noticeWaitMs=1_000L)
+            assertFalse(stop())
             assertFalse(GuardEngine.collectionAllowed(ctx))
             assertEquals("resume then withdraw must not spam the parent",1,notices())
             mono+=61*60_000L;GuardEngine.resumeCollection(ctx)
-            GuardEngine.withdrawCollection(ctx,false,noticeWaitMs=1_000L)
+            assertTrue(stop())
             assertEquals("a later window may notify once more",2,notices())
-        } finally {GuardEngine.monotonicClock={android.os.SystemClock.elapsedRealtime()};GuardEngine.bootMarker={"-1"}}
+        } finally {GuardEngine.monotonicClock={android.os.SystemClock.elapsedRealtime()};GuardEngine.bootMarker={"-1"};CloudRelay.disconnect();CloudRelay.endpoint=BuildConfig.RELAY_BASE_URL;relay.server.shutdown()}
     }
     @Test fun aFailureWhileSendingTheNoticeNeverPreventsTheStop() {
         GuardEngine.beforeFamilySwitch={throw IllegalStateException("simulated send failure")}

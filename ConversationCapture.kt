@@ -8,7 +8,9 @@ import java.util.UUID
 /** A displayed/notification observation, never a promise of a complete or delivered message. */
 data class CapturedText(val conversation:String,val text:String,val direction:String,
     val author:String="",val account:String="",val source:String="visible_dm",val messageTime:Long=0,
-    val sourceKey:String="",val possibleDuplicate:Boolean=false,val conversationKind:String="unknown",val labelFromToolbar:Boolean=false)
+    val sourceKey:String="",val possibleDuplicate:Boolean=false,val conversationKind:String="unknown",val labelFromToolbar:Boolean=false,
+    /** A notification with a title and text only: Instagram did not mark it as a message. */
+    val plainNotification:Boolean=false)
 data class VisibleCaptureText(val text:String,val top:Int,val bottom:Int,val left:Int,val right:Int,
     val editable:Boolean=false,val fromText:Boolean=true,val children:Int=0,val direction:String="unknown",
     val viewId:String="",val button:Boolean=false,val heading:Boolean=false,
@@ -64,6 +66,7 @@ object ConversationCapture {
             .put("possible_duplicate",c.possibleDuplicate).put("flag_partner",c.conversationKind!="group" && c.direction=="incoming" && c.source!="comment_story_draft" && c.author.isNotBlank() &&
                 c.author.trim().removePrefix("@").equals(conversation.removePrefix("@"),true) && signals.any{it in setOf("sexual_language","image_request","secrecy")})
         if(c.labelFromToolbar)r.put("label_from_toolbar",true)
+        if(c.plainNotification)r.put("plain_notification",true)
         require(valid(r));return r
     }
     fun valid(r:JSONObject):Boolean {

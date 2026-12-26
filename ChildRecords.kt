@@ -10,7 +10,9 @@ import java.util.Base64
 object ChildRecords {
     /** Content-free local evidence row raised for [GateResult.Tamper], reason `tamper_attempt` (design 3.5). */
     const val TAMPER_SENDER = "訊息核對"
-    val TAMPER_TEXT get() = L("收到一則未能核實來自此子女手機的訊息，已拒絕。內容未被保存。", "A message that could not be verified as coming from this child's phone was received and rejected. Its content was not saved.")
+    const val TAMPER_TEXT_ZH = "收到一則未能核實來自此子女手機的訊息，已拒絕。內容未被保存。"
+    const val TAMPER_TEXT_EN = "A message that could not be verified as coming from this child's phone was received and rejected. Its content was not saved."
+    val TAMPER_TEXT get() = L(TAMPER_TEXT_ZH, TAMPER_TEXT_EN)
     const val TAMPER_INTERVAL_MS = 60 * 60_000L
     /** Control record ids are remembered this long past their record time, as parent commands are (MainActivity control_state_json). */
     const val CONTROL_KEEP_MS = 24 * 60 * 60_000L
@@ -96,7 +98,9 @@ object ChildRecords {
     }
 
     const val DATE_SENDER = "日期核對"
-    val DATE_TEXT get() = L("子女手機有記錄因日期不符而未能接收。請檢查兩部手機的日期和時間。", "A record from the child phone was not accepted because its date does not fit. Check the date and time on both phones.")
+    const val DATE_TEXT_ZH = "子女手機有記錄因日期不符而未能接收。請檢查兩部手機的日期和時間。"
+    const val DATE_TEXT_EN = "A record from the child phone was not accepted because its date does not fit. Check the date and time on both phones."
+    val DATE_TEXT get() = L(DATE_TEXT_ZH, DATE_TEXT_EN)
     /** Whether a genuine record refused as OUT_OF_WINDOW has a date that waiting cannot explain: ahead of the limit, or older than the
      *  child's queue and the relay together can hold it (14 days). A record that only came late is not meant. */
     fun wrongDate(frame: JSONObject, now: Long): Boolean {

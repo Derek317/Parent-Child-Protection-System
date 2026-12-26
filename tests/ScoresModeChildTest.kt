@@ -890,7 +890,7 @@ class ScoresModeChildTest {
         }
         prefs.edit().remove("scores_report_due").commit()
         FamilyEvidence(ctx).use { db ->
-            assertEquals(15, db.readableDatabase.version)
+            assertEquals(16, db.readableDatabase.version)
             assertTrue("the schema 10 index", stampIndexed(db))
             assertEquals("v8 'counted, not stored' rows are not excluded groups", 0, count("risk_unknown")); assertEquals(0, count("risk_store")); assertEquals(0, count("risk_authors"))
             assertTrue("the parent is told at the next report", prefs.getBoolean("scores_report_due", false))
@@ -911,7 +911,7 @@ class ScoresModeChildTest {
         assertTrue(before.toString(), before.getValue("risk_store") > 0 && before.getValue("risk_unknown") > 0 && before.getValue("risk_authors") > 0)
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
         prefs.edit().remove("scores_report_due").commit()
-        FamilyEvidence(ctx).use { db -> assertEquals(15, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
+        FamilyEvidence(ctx).use { db -> assertEquals(16, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
         assertEquals("every risk row kept", before, tables.associateWith { count(it) })
         assertFalse("nothing to tell the parent", prefs.getBoolean("scores_report_due", false))
     }
@@ -922,7 +922,7 @@ class ScoresModeChildTest {
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
         // A 6.0 / 6.0.2 store: schema 9 without the index.
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
-        FamilyEvidence(ctx).use { db -> assertEquals(15, db.readableDatabase.version) }
+        FamilyEvidence(ctx).use { db -> assertEquals(16, db.readableDatabase.version) }
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
     }
     @Test fun agreementToOlderWordingIsAskedForAgainWithoutStoringOrForwardingText() {
@@ -1228,7 +1228,7 @@ class ScoresModeChildTest {
         val m = GuardEngine::class.java.declaredMethods.first { it.name == "postEncryptedToChannel" }.apply { isAccessible = true }
         val plain = JSONObject().put("type", "alert").put("event_id", UUID.randomUUID().toString()).put("reason", reason).put("sender", "late_builder")
             .put("text", text).put("ts_ms", System.currentTimeMillis()).put("time", "10:00:00")
-        m.invoke(GuardEngine, ctx, scope, token, plain.toString(), null, null)
+        m.invoke(GuardEngine, ctx, scope, token, plain.toString(), null, null, false, false)
     }
     @Test fun theContentFreeMarkerIsOnEveryTextlessAlertAndNeverOnOrdinaryOnes() {
         // Mode off: ordinary alerts, no marker.
@@ -1382,7 +1382,7 @@ class ScoresModeChildTest {
             sql.version = 12
         }
         FamilyEvidence(ctx).use { db ->
-            assertEquals(15, db.readableDatabase.version)
+            assertEquals(16, db.readableDatabase.version)
             assertEquals(listOf(40.0), db.riskReportRows(scope, now).map { it.score })
             db.storeRiskMessage(scope, "m2", "k", "friend", "incoming", "y", now, 2, 2, now)
             val thread = db.riskDueThreads(scope).single()

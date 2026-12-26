@@ -6,6 +6,19 @@ private const val EDGE = "(?:(?<![$LATIN])(?=[A-Za-z0-9_])|(?<=[A-Za-z0-9_])(?![
 /** A keyword pattern whose \b is [EDGE]. */
 internal fun keywordRegex(pattern: String) = Regex(pattern.replace("\\b", EDGE), RegexOption.IGNORE_CASE)
 
+// Simplified characters and the traditional ones the patterns use, in the same order.
+private const val SIMPLIFIED = "点爱约养职闪图电妈讲话诉听们别删对讯传发张几开镜头着紧个转过倾单独见来间带买钱现数礼网系"
+private const val TRADITIONAL = "點愛約養職閃圖電媽講話訴聽們別刪對訊傳發張幾開鏡頭著緊個轉過傾單獨見來間帶買錢現數禮網係"
+private val HIDDEN = Regex("[\\p{Cf}\\u034F\\uFE00-\\uFE0F]")
+private val SPACES = Regex("[\\s\\p{Z}]+")
+private val APOSTROPHES = Regex("[\u2018\u2019\u02BC\u00B4`]")
+
+/** The text as the patterns expect it, for matching only: what is stored, shown or sent stays as it was written. */
+internal fun forMatching(text: String): String {
+    val plain = java.text.Normalizer.normalize(text.replace(HIDDEN, "").replace(APOSTROPHES, "'"), java.text.Normalizer.Form.NFKC).replace(SPACES, " ")
+    return buildString(plain.length) { for (c in plain) { val i = SIMPLIFIED.indexOf(c); append(if (i < 0) c else TRADITIONAL[i]) } }
+}
+
 internal object RiskTags {
     val IDS = listOf("secrecy", "image_request", "platform_move", "meet_up", "money_or_gifts", "threat_to_share")
 
@@ -75,7 +88,7 @@ internal object RiskTags {
     ).mapValues { (_, list) -> list.map { keywordRegex(it) } }
 
     fun of(messages: List<RiskMessage>): Set<String> {
-        val incoming = messages.filter { it.speaker != "child" }.map { it.text.replace('’', '\'') }
+        val incoming = messages.filter { it.speaker != "child" }.flatMap { listOf(it.text.replace('’', '\''), forMatching(it.text)) }
         return IDS.filter { tag -> incoming.any { text -> patterns.getValue(tag).any { it.containsMatchIn(text) } } }.toSet()
     }
 

@@ -374,7 +374,7 @@ class ChildRecordGateTest {
             sql.execSQL("INSERT INTO seen VALUES(?,'a'),(?,'b')", arrayOf(scope, scope))
             sql.version = 10
         }
-        FamilyEvidence(ctx).use { db -> assertEquals(15, db.readableDatabase.version) }
+        FamilyEvidence(ctx).use { db -> assertEquals(16, db.readableDatabase.version) }
         ArchiveMaintenance.pruneAll(ctx, now); ArchiveMaintenance.pruneAll(ctx, now + 29 * day)
         assertTrue(seen("a")); assertTrue(seen("b"))
         ArchiveMaintenance.pruneAll(ctx, now + 31 * day)

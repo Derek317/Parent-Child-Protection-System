@@ -97,6 +97,7 @@ class PrivateTimeTest : UploadTestBase() {
     @Test fun laterNotificationsLeaveOutWhatWasWrittenInIt() {
         for (full in listOf(true, false)) {
             resetChild(); more(); if (!full) alertsOnly()
+            prefs.edit().putLong("notif_read_from_ms", wall - 60 * minute).putLong("notif_connected_at_ms", wall - 11 * minute).commit() // notification access was on before
             val before = wall - 10 * minute; GuardEngine.setPrivateTime(ctx, 15 * minute); val during = wall + 5 * minute; advance(20 * minute)
             post(1, "from before" to before, "written in private" to during, "written after" to wall)
             assertEquals("full=$full", listOf("from before", "written after"), messages())

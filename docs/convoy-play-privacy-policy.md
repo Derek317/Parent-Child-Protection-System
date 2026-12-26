@@ -32,18 +32,20 @@ For each one-to-one chat, only:
 - the time;
 - risk labels, only after the teen has agreed on a page that lists them (asks for secrecy, asks for photos, asks to move to another app, asks to meet in person, mentions money or gifts, threatens to share). A label carries no message text, comes from fixed word patterns and can be wrong. The patterns cover English and traditional Chinese (including Cantonese) wording only: other languages, unusual spelling, photos, videos and voice notes are not detected;
 - app status: whether analysis is on, paused (and since when) or withdrawn, which setting of the parent the teen answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, and how many were set aside because they are groups or could not be confirmed as one-to-one;
-- a check-in ("heartbeat") from the teen's phone, with the time of the next one and whether the app is paused because its notice cannot show. After QR pairing it also carries two counters and one flag about records not yet confirmed as delivered: how many, how long the oldest has waited, and whether one ever expired. They hold no content and no names;
+- a check-in ("heartbeat") from the teen's phone, with the time of the next one and whether the app is paused because its notice cannot show. After QR pairing it also carries two counters and one flag about records not yet confirmed as delivered: how many, how long the oldest has waited, and whether one ever expired. They hold no content and no names. It also says which edition of Convoy the teen's phone uses;
 - notices without content, for example that the teen paused, withdrew or stopped, used an unlock code, or that the phone's clock was set back;
 - the phone model (`Build.MODEL`), sent at pairing, in the heartbeat and in the test alert.
 
 The parent never receives message text, even in an emergency. The parent also sees notices without content, for example that a record failed its signature check.
+
+This also holds when only the parent's phone has this edition and the teen's phone has another edition of Convoy that is not distributed on Google Play. That edition has its own privacy policy and can read Instagram notifications. That phone is told to send its alerts about keywords and unapproved contacts without the message text, and the parent's phone removes any text that still arrives before it is stored or shown.
 
 ## What the teen can see and control
 
 - **What my parent sees** shows the scores, account names and risk labels last sent.
 - **Sent log** lists the type and time of each record sent to the parent, without content, for at most 200 entries and 30 days.
 - The teen can **pause** (storing and analysis stop at once, stored messages are kept, the parent is told) or **withdraw** (the stored chat text on the teen's phone is deleted and the parent is told) at any time.
-- When an alert or a score of 50 or more goes to the parent, the teen's phone says so, says it can be wrong, and links to a help page (999 and the Anti-Scam Helpline 18222).
+- When a chat's score reaches 50 for the first time and goes to the parent, the teen's phone says so, says it can be wrong, and links to a help page (999 and the Anti-Scam Helpline 18222). A later score of the same chat is only listed in the Sent log.
 - **Stop.** The teen can stop everything on their own phone; the parent is told. The phone then sends no messages and no scores. It still connects to the relay, only to fetch signed commands from the parent, such as a release from the family.
 - **Temporary unlock.** With a code from the parent (15 minutes) or the parent's master password (3 minutes) the app takes a real pause: nothing is read, analysed or sent in that time, and nothing from it is collected later. Check-ins without content continue.
 - The teen's phone checks in about every 15 minutes in the background to send a heartbeat when one is due and to ask the relay for parent commands. Android may delay this under battery saving.
@@ -119,18 +121,20 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 - 時間；
 - 風險標籤，只在青少年於列出標籤的頁面同意之後（要求保密、索取相片、要求轉到其他 App、要求見面、提及金錢或禮物、威脅公開）。標籤不含訊息文字，來自固定字詞規則，可能出錯；
 - App 狀態：分析是否開啟、暫停（及暫停時間）或撤回，青少年回應了家長的哪一項設定，風險模型是否已準備好，上次分析時間，已評分的對話數目，以及因屬群組或無法確認為一對一而略過的數目；
-- 青少年手機的定時回報（「心跳」），附有下一次回報的時間，以及 App 是否因無法顯示通知而暫停。以 QR 碼配對後，亦附有兩個計數及一個標記，說明尚未確認送達的記錄：有多少、最舊的一項等了多久，以及曾否有記錄過期。當中不含內容或名稱；
+- 青少年手機的定時回報（「心跳」），附有下一次回報的時間，以及 App 是否因無法顯示通知而暫停。以 QR 碼配對後，亦附有兩個計數及一個標記，說明尚未確認送達的記錄：有多少、最舊的一項等了多久，以及曾否有記錄過期。當中不含內容或名稱。它亦會註明青少年的手機使用哪個 Convoy 版本；
 - 不含內容的通知，例如青少年已暫停、撤回或停止、使用了解鎖碼，或手機時鐘被調後；
 - 手機型號（`Build.MODEL`），在配對時、心跳及測試提醒中傳送。
 
 家長絕不會收到訊息文字，緊急情況亦然。家長亦會看到不含內容的通知，例如某項記錄未能通過簽署核實。
+
+如只有家長的手機使用本版本，而青少年的手機使用並非在 Google Play 分發的另一個 Convoy 版本，情況亦一樣。該版本有自己的私隱政策，並可讀取 Instagram 通知。該手機會被告知，傳送有關關鍵字及未經認可聯絡人的提醒時不附訊息文字；如仍有文字送達，家長的手機會在儲存或顯示之前移除。
 
 ## 青少年可以看到及控制甚麼
 
 - **家長看到甚麼** 顯示最近傳送的分數、帳戶名稱及風險標籤。
 - **已傳送記錄** 列出每項傳送給家長的記錄的類型及時間，不含內容，最多 200 項及 30 天。
 - 青少年可隨時 **暫停**（儲存及分析即時停止，已儲存的訊息保留，家長會獲告知）或 **撤回**（刪除青少年手機上儲存的對話文字，家長會獲告知）。
-- 當提醒或 50 分或以上的分數傳給家長時，青少年的手機會說明此事、說明它可能出錯，並連結至協助頁面（999 及防騙易熱線 18222）。
+- 當某個對話的分數首次達到 50 分並傳給家長時，青少年的手機會說明此事、說明它可能出錯，並連結至協助頁面（999 及防騙易熱線 18222）。同一對話之後的分數只會列在已傳送記錄。
 - **停止。** 青少年可在自己的手機停止一切；家長會獲告知。之後手機不會傳送訊息或分數。它仍會連接中繼站，只為收取家長經簽署的指令，例如解除家庭配對。
 - **臨時解鎖。** 使用家長提供的解鎖碼（15 分鐘）或家長主密碼（3 分鐘）時，App 會真正暫停：這段時間不會讀取、分析或傳送任何內容，之後亦不會補收。不含內容的定時回報會繼續。
 - 青少年的手機約每 15 分鐘在背景檢查一次，在到期時傳送心跳，並向中繼站查詢家長指令。Android 在省電時可能延遲這項檢查。

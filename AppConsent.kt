@@ -45,24 +45,24 @@ object AppConsent {
     val CHILD_SUMMARY get() = if (!GuardEngine.captureServicesAvailable) both("$PLAY_SUMMARY_ZH\n\n$PLAY_SUMMARY_EN", PLAY_SUMMARY_EN) else both(
         "同意之前\n" +
         "• 這個 App 裝在你的手機，是因為家長想知道有沒有人在 Instagram 向你施壓。\n" +
-        "• 它會讀取 Instagram 訊息通知；如你之後同意，亦會讀取畫面上的對話。\n" +
+        "• 它會讀取 Instagram 訊息通知；外觀與訊息相同的其他通知（例如追蹤或讚好）也可能被讀取。如你之後同意，亦會讀取畫面上的對話。\n" +
         "• 家長收到甚麼，視乎模式：只有風險分數，或訊息本身。App 會告訴你是哪一種。\n" +
-        "• 你可以隨時在「擷取範圍與停止」停止，家長會收到你已停止的通知。\n" +
+        "• 你可以隨時在「擷取範圍與停止」停止，如這部手機當時已連線，家長會收到你已停止的通知。\n" +
         "• 它可能出錯。被標記不代表你或朋友做錯事。\n" +
         "• 如果網上有事令你害怕，請告訴你信任的大人。緊急情況請致電 999。\n" +
         "\n" +
         "Before you agree\n" +
         "• This app is on your phone because a parent wants to know if someone is pressuring you on Instagram.\n" +
-        "• It can read your Instagram message notifications and, if you agree later, the chats on your screen.\n" +
+        "• It can read your Instagram message notifications and, if you agree later, the chats on your screen. Other Instagram notifications that look like a message, such as a follow or a like, may be read too.\n" +
         "• What your parent gets depends on the mode: only a risk score, or the messages themselves. The app tells you which.\n" +
-        "• You can stop it at any time under 「擷取範圍與停止」 (Capture scope and stop). Your parent is told that you stopped.\n" +
+        "• You can stop it at any time under 「擷取範圍與停止」 (Capture scope and stop). Your parent is told that you stopped if this phone is online at that moment.\n" +
         "• It can be wrong. A flag does not mean you or your friend did anything wrong.\n" +
         "• If something online scares you, tell an adult you trust. In an emergency call 999.",
         "Before you agree\n" +
         "• This app is on your phone because a parent wants to know if someone is pressuring you on Instagram.\n" +
-        "• It can read your Instagram message notifications and, if you agree later, the chats on your screen.\n" +
+        "• It can read your Instagram message notifications and, if you agree later, the chats on your screen. Other Instagram notifications that look like a message, such as a follow or a like, may be read too.\n" +
         "• What your parent gets depends on the mode: only a risk score, or the messages themselves. The app tells you which.\n" +
-        "• You can stop it at any time under \"Capture scope and stop\". Your parent is told that you stopped.\n" +
+        "• You can stop it at any time under \"Capture scope and stop\". Your parent is told that you stopped if this phone is online at that moment.\n" +
         "• It can be wrong. A flag does not mean you or your friend did anything wrong.\n" +
         "• If something online scares you, tell an adult you trust. In an emergency call 999.")
     internal val acknowledgments = setOf("consent_terms", "consent_transfer", "consent_family")

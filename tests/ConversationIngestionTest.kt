@@ -29,7 +29,8 @@ class ConversationIngestionTest {
         ctx.deleteDatabase("family_evidence.db");val p=LocalVault.preferences(ctx);p.edit().clear().commit()
         GuardEngine.setFamilyToken(ctx,UUID.randomUUID().toString());GuardEngine.setRole(ctx,"child")
         val key=FamilySecurity.newSigningIdentity();val id=UUID.randomUUID().toString()
-        p.edit().putString("parent_command_public_key",key.publicKey).putString("capture_policy_id",id).putString("capture_local_ack_id",id).commit()
+        // The invented messages are dated 1970: reading does not start at the pairing of this moment here.
+        p.edit().putString("parent_command_public_key",key.publicKey).putString("capture_policy_id",id).putString("capture_local_ack_id",id).remove("notif_read_from_ms").commit()
         original=ProxySelector.getDefault();ProxySelector.setDefault(object:ProxySelector(){
             override fun select(u:URI)=if(u.host=="ntfy.sh")listOf(Proxy(Proxy.Type.HTTP,InetSocketAddress("127.0.0.1",9)))else original?.select(u)?:listOf(Proxy.NO_PROXY)
             override fun connectFailed(u:URI,a:SocketAddress,e:IOException){}

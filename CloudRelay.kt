@@ -353,7 +353,7 @@ object CloudRelay {
                 val eligible=route!=null || try{
                     val scope=GuardEngine.getChannelTopicForToken(token)
                     waits=GuardEngine.waitsForPrivateTime(ctx,scope,PendingEvidence(id,item.json.getString("wire"),false,item.json.getString("kind")))
-                    !waits && FamilyEvidence(ctx).use{it.pendingEvent(scope,id)}}
+                    !waits && FamilyEvidence(ctx).use{it.pendingEvent(scope,id,GuardEngine.outboxHold(ctx))}}
                     // Another part of the app holds the store for some seconds: ask again each second instead of dropping the connection. Opening may fail without any wait.
                     catch(error:Exception){if(error is android.database.sqlite.SQLiteDatabaseLockedException && lockedTries++<10){flush?.cancel(false);flush=executor.schedule({sendNext()},1,TimeUnit.SECONDS);return}
                         fail(L("未能核對本機待傳期限；傳送已停止。", "Could not check the pending-send time limit on this phone; sending was stopped."));return}
@@ -398,7 +398,7 @@ object CloudRelay {
                         state(L("加密中繼已連線 · 家長收妥需另行確認", "Encrypted relay connected · The parent's receipt is confirmed separately"))
                         if(route!=null){route.onReady(message);sendNext();return}
                         if(!maySend()){executor.schedule({if(!maySend())stop()},STOPPED_OPEN_MS,TimeUnit.MILLISECONDS);return}
-                        sendNext();if(!temporary)GuardEngine.retryPendingAlerts(ctx)
+                        sendNext();if(!temporary)GuardEngine.relayReady(ctx)
                     }
                     "accepted" -> {
                         require(message.optString("mode") in setOf("forwarded","buffered"))

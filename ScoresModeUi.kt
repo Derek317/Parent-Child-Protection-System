@@ -77,7 +77,8 @@ internal object ScoresUi {
     fun band(row: RiskScoreRow): RiskBand? = row.score?.let { RiskBand.forScore(it) }
 
     fun parentView(rows: List<RiskScoreRow>): List<ParentViewRow> = sort(rows).map { ParentViewRow(it.accountLabel, bandTitle(band(it)), scoreText(it), day(it.scoredAt), tagLabels(it)) }
-    fun tagLabels(row: RiskScoreRow): List<String> = RiskTags.IDS.filter { it in row.tags }.map(RiskTags::label)
+    val SCREEN_ONLY get() = L("只從畫面讀取，未能確認是否一對一對話，可能是群組", "Read from the screen only: it is not confirmed that this is a one-to-one chat; it may be a group")
+    fun tagLabels(row: RiskScoreRow): List<String> = RiskTags.IDS.filter { it in row.tags }.map(RiskTags::label) + (if (row.screenOnly) listOf(SCREEN_ONLY) else emptyList())
 
     const val RESEND_AFTER_MS = 60_000L
 
@@ -361,6 +362,11 @@ internal object ScoresUi {
     val METHOD_SEND get() = L("確認並送出 / Confirm and send", "Confirm and send")
     val METHOD_FAILED get() = L("未能更改收集方式，設定沒有改變。請稍後重試。", "Could not change the method. Nothing changed. Please try again later.")
     val PLAY_EDITION get() = L("這個版本只使用子女自己從 Instagram 匯出的資料，不會讀取子女手機上的 Instagram 通知或畫面。開啟 AI 風險分析後，子女可以在自己的手機匯入資料，你只會收到風險分數。如子女手機使用完整版，該手機仍可能按子女的同意讀取 Instagram。\nThis edition works with your teen's own Instagram export and never reads Instagram notifications or screens on their phone. Turn on AI risk analysis so your teen can import their export on their phone; you receive risk scores only. If your teen's phone has the full edition, that phone may still read Instagram as your teen agreed.", "This edition works with your teen's own Instagram export and never reads Instagram notifications or screens on their phone. Turn on AI risk analysis so your teen can import their export on their phone; you receive risk scores only. If your teen's phone has the full edition, that phone may still read Instagram as your teen agreed.")
+    // Two editions in one family.
+    val CHILD_HAS_PLAY get() = L("子女手機使用 Google Play 版，只支援手動上載。這部手機不會收到即時的關鍵字或陌生人提醒，也不能使用雙向擷取或自動擷取。開啟 AI 風險分析後，子女可以在自己的手機匯入 Instagram 資料，你會收到風險分數。\nYour teen's phone has the Google Play edition, which supports manual upload only. This phone gets no real-time alerts about keywords or people not on the trusted list, and two-way or automatic capture cannot be used. Turn on AI risk analysis so your teen can import their Instagram export; you then receive risk scores.",
+        "Your teen's phone has the Google Play edition, which supports manual upload only. This phone gets no real-time alerts about keywords or people not on the trusted list, and two-way or automatic capture cannot be used. Turn on AI risk analysis so your teen can import their Instagram export; you then receive risk scores.")
+    val CHILD_HAS_GITHUB get() = L("子女手機使用並非來自 Google Play 的 Convoy 版本，這部手機使用 Google Play 版。有關關鍵字和未核准聯絡人的提醒會送到這部手機，但不含訊息文字。你也可以開啟 AI 風險分析，由子女在自己的手機匯入 Instagram 資料。\nYour teen's phone has a Convoy edition that is not from Google Play, and this phone has the Google Play edition. Alerts about keywords and unapproved contacts reach this phone, but without the message text. You can also turn on AI risk analysis, where your teen imports their Instagram export on their phone.",
+        "Your teen's phone has a Convoy edition that is not from Google Play, and this phone has the Google Play edition. Alerts about keywords and unapproved contacts reach this phone, but without the message text. You can also turn on AI risk analysis, where your teen imports their Instagram export on their phone.")
     val PLAY_EDITION_TURN_ON get() = L("開啟 AI 風險分析 / Turn on AI risk analysis", "Turn on AI risk analysis")
     fun methodLine(method: String) = L("收集方式：${methodName(method)}\nMethod: ${if (method == ScoresMethod.UPLOAD) "Manual upload" else "Automatic capture"}", "Method: ${if (method == ScoresMethod.UPLOAD) "Manual upload" else "Automatic capture"}")
 }

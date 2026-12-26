@@ -20,6 +20,8 @@ object ArchiveMaintenance {
     /** shortcut: the poll only starts the relay connection and the job ends, so a parent change may wait for the next 15-minute run; upgrade if that proves too slow. */
     fun backgroundTick(ctx:Context) {
         if(!GuardEngine.isChildMode(ctx))return
+        GuardEngine.finishPendingStop(ctx)
+        GuardEngine.refreshMonitoringDisclosure(ctx)   // a restart or a swipe removes it
         GuardEngine.checkPasswordLockoutRemainingSec(ctx)
         GuardEngine.reportNoticePause(ctx)
         GuardEngine.checkAndSendChildHeartbeatIfDue(ctx)
@@ -56,18 +58,31 @@ object ArchiveMaintenance {
             Log.w("IGGuard","Android refused archive maintenance scheduling")
     }
 
+    /**
+     * The daily clean-up. A date that ran ahead of the time the phone was really on since the last one would let records expire that
+     * are only hours old, so that run is left out; the next one measures from here.
+     */
+    internal fun dailyPrune(ctx:Context,now:Long=System.currentTimeMillis()) {
+        val prefs=LocalVault.preferences(ctx);val monotonic=GuardEngine.monotonicClock();val boot=GuardEngine.bootMarker(ctx)
+        val sameBoot=prefs.getString("prune_boot",null)==boot
+        val jumped=sameBoot && now-prefs.getLong("prune_wall",now)-(monotonic-prefs.getLong("prune_rt",monotonic))>60*60_000L
+        prefs.edit().putLong("prune_wall",now).putLong("prune_rt",monotonic).putString("prune_boot",boot).commit()
+        if(jumped)RiskLocal.maintain(ctx) else pruneAll(ctx,now)
+    }
     fun pruneAll(ctx:Context,now:Long=System.currentTimeMillis()):Int {
         if(Thread.currentThread().isInterrupted)throw InterruptedException()
         // FamilyEvidence requires the archive keys on open; failures propagate without resetting them.
         val pruned = FamilyEvidence(ctx).use { archive ->
             val signedOnly=GuardEngine.isParentMode(ctx) && GuardEngine.familyQrOnly(ctx)
+            val child=GuardEngine.isChildMode(ctx)
+            if(!GuardEngine.isParentMode(ctx))archive.forgetOtherCaptures(if(child)GuardEngine.getChannelTopic(ctx) else "")
             val scopes=archive.readableDatabase.rawQuery(
-                "SELECT scope FROM evidence UNION SELECT scope FROM outbox UNION SELECT scope FROM fragments UNION SELECT scope FROM capture_windows UNION SELECT scope FROM risk_store UNION SELECT scope FROM risk_threads UNION SELECT scope FROM risk_results UNION SELECT scope FROM risk_unknown UNION SELECT scope FROM risk_authors UNION SELECT scope FROM risk_partial UNION SELECT scope FROM risk_scores UNION SELECT scope FROM risk_state UNION SELECT scope FROM risk_replay UNION SELECT scope FROM risk_tombstones"+
+                "SELECT scope FROM evidence UNION SELECT scope FROM outbox UNION SELECT scope FROM fragments UNION SELECT scope FROM capture_windows UNION SELECT scope FROM risk_store UNION SELECT scope FROM risk_threads UNION SELECT scope FROM risk_results UNION SELECT scope FROM risk_unknown UNION SELECT scope FROM risk_authors UNION SELECT scope FROM risk_partial UNION SELECT scope FROM risk_scores UNION SELECT scope FROM risk_state UNION SELECT scope FROM risk_replay UNION SELECT scope FROM risk_tombstones UNION SELECT scope FROM risk_deleted UNION SELECT scope FROM sent_log UNION SELECT scope FROM capture_seen"+
                     (if(signedOnly)" UNION SELECT scope FROM seen" else ""),null
             ).use { cursor -> buildList {while(cursor.moveToNext())add(cursor.getString(0))} }
             scopes.sumOf { scope ->
                 if(Thread.currentThread().isInterrupted)throw InterruptedException()
-                archive.pruneExpired(scope,now,signedOnly)
+                if(child)archive.pruneChild(scope,now) else archive.pruneExpired(scope,now,signedOnly)
             }
         }
         // The scoring store exists only while scores-only mode is accepted and on; anything else is wiped here.
@@ -86,7 +101,7 @@ class ArchiveMaintenanceJob : JobService() {
             val retry=try {
                 if(params.jobId==ArchiveMaintenance.HEARTBEAT_ID)ArchiveMaintenance.backgroundTick(applicationContext)
                 else if(params.jobId==ArchiveMaintenance.PARENT_POLL_ID)ParentAlertService.pollRelayAndWait(applicationContext)
-                else { GuardEngine.retireReplacedRooms(applicationContext); ArchiveMaintenance.pruneAll(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
+                else { GuardEngine.retireReplacedRooms(applicationContext); ArchiveMaintenance.dailyPrune(applicationContext); RiskLocal.remindImportIfDue(applicationContext) }
                 false
             } catch(_:Exception){true}
             val current=Thread.currentThread()

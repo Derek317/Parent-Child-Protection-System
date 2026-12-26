@@ -49,7 +49,7 @@ The previous Realtime Database recommendation does not meet the newly clarified 
 
 Firestore Spark avoids that particular connection ceiling, but commonly provides 20,000 document writes, 50,000 reads and 20,000 deletes daily. The planning workload of 100 families × 500 captured records is already 50,000 records/day. One write per record exceeds the write allowance before receipts, fragmentation, retries, heartbeats or commands. Updating one shared document per message still counts as one write per update.
 
-The existing heartbeat interval is randomly 30–95 minutes, averaging 62.5 minutes, or roughly 23 heartbeats/family/day. At 100 families, that is approximately 2,300 more events and 2,300 signed receipts daily. Routine traffic must be included rather than treated as free. The 500-record workload is a planning assumption, not measured user traffic; one record may require multiple encrypted frames.
+The existing heartbeat interval is randomly 30–65 minutes, averaging 47.5 minutes, or roughly 30 heartbeats/family/day. At 100 families, that is approximately 3,000 more events and 3,000 signed receipts daily. Routine traffic must be included rather than treated as free. The 500-record workload is a planning assumption, not measured user traffic; one record may require multiple encrypted frames.
 
 Batching Firestore traffic can reduce document operations, but the benefit depends on how messages arrive. Messages spread across a day may not batch together. Delaying ordinary records for minutes would change archive freshness, while immediate alerts and signed receipts would still consume quota. This is not an equivalent, validated fix that can be substituted silently.
 

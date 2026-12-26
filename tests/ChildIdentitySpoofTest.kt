@@ -65,7 +65,17 @@ class ChildIdentitySpoofTest : UploadTestBase() {
         GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_one")
         GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_two")
         val notices = alerts("tamper_attempt").filter { it.optString("sender") == "Account Guard" }
-        assertEquals(2, notices.size)
+        assertEquals("the first name found is no change", 1, notices.size)
         assertTrue(notices.none { n -> listOf("kid_one", "kid_two").any { n.getString("text").contains(it) || n.getString("sender").contains(it) } })
+        // Switching between accounts that were reported is no news; another name is.
+        repeat(3) { for (name in listOf("kid_one", "kid_two")) GuardEngine.updateAutoDetectedChildHandle(ctx, name) }
+        assertEquals("kid_two", GuardEngine.getChildSelfHandle(ctx)); assertEquals(1, alerts("tamper_attempt").count { it.optString("sender") == "Account Guard" })
+        GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_three"); assertEquals(2, alerts("tamper_attempt").count { it.optString("sender") == "Account Guard" })
+    }
+    @Test fun aNewFamilyStartsWithoutTheNamesReportedToTheOldOne() {
+        GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_one"); GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_two")
+        GuardEngine.setFamilyToken(ctx, java.util.UUID.randomUUID().toString())
+        GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_two"); GuardEngine.updateAutoDetectedChildHandle(ctx, "kid_one")
+        assertEquals("the new family knows only the first name found after its pairing", 1, alerts("tamper_attempt").count { it.optString("sender") == "Account Guard" })
     }
 }

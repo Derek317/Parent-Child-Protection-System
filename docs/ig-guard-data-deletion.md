@@ -42,7 +42,7 @@ In this mode the child's phone keeps chat text for analysis in its own encrypted
 Authenticate with the parent phone's Android biometric/device credential first. Leaving the app relocks its UI while background reception continues.
 
 - **One record.** Open **Alerts (提醒) → Conversation history (對話記錄)**, open the message’s full record, then tap **Delete this record (刪除此記錄)** and confirm.
-- **All records for the current family.** In **Conversation history (對話記錄)**, return to the list, scroll to **Delete all evidence for this family (刪除此家庭的全部證據)**, and confirm. This removes the current family’s archived text, saved records, incomplete message fragments and AI risk scores on that phone. Chart counts and replay-prevention identifiers may remain. This also clears the phone's connection diagnostics log.
+- **All records for the current family.** In **Conversation history (對話記錄)**, return to the list, scroll to **Delete all evidence for this family (刪除此家庭的全部證據)**, and confirm. This removes the current family’s archived text, saved records, incomplete message fragments and AI risk scores with the account labels on that phone. Chart counts and replay-prevention identifiers, which hold no name, may remain. This also clears the phone's connection diagnostics log.
 - **Archives for other families.** Open **Settings (設定) → Other families’ local archives (其他家庭的本機封存)** if that option appears, then confirm deletion.
 
 Older unsent comment/story-reply observations remain labelled historical, with sending unconfirmed. They are subject to the same deletion controls and legacy-retention preview.
