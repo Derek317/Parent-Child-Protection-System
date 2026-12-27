@@ -70,7 +70,7 @@ class RelayConnectionTest {
         server.enqueue(answer); server.start()
         val connection = connection(server.url("/").toString()); connection.start()
         try { return server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("Sec-WebSocket-Extensions") to dropped.await(5, TimeUnit.SECONDS).also { Thread.sleep(700) } } // the status is written just after the drop
-        finally { connection.close(); server.shutdown() }
+        finally { connection.close(); try { server.shutdown() } catch (_: java.io.IOException) {} }
     }
     private val unverified = "中繼資料未能驗證"
     @Test fun compressionIsNeitherOfferedNorAccepted() {
@@ -100,7 +100,7 @@ class RelayConnectionTest {
             override fun onMessage(webSocket: WebSocket, text: String) { if (JSONObject(text).optString("type") == "replay") taken.countDown() }
         })); server.start()
         val connection = connection(server.url("/").toString()); connection.start()
-        try { assertTrue("${taken.count} missing", taken.await(20, TimeUnit.SECONDS)); assertEquals(1, server.requestCount) } finally { connection.close(); server.shutdown() }
+        try { assertTrue("${taken.count} missing", taken.await(20, TimeUnit.SECONDS)); assertEquals(1, server.requestCount) } finally { connection.close(); try { server.shutdown() } catch (_: java.io.IOException) {} }
     }
 
     // ---------------- clocks ----------------
