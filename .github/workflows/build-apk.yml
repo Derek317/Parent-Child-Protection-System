@@ -9,7 +9,7 @@ permissions:
 
 # The app's version, set only here. A version tag must match it (the plan job checks that first).
 env:
-  VER_NAME: '6.2'
+  VER_NAME: '6.2.1'
 
 # One queue per ref: a push to an experimental branch can never evict or cancel a pending
 # main deploy/build or a release-tag run. Relay deploys have their own fixed group below.

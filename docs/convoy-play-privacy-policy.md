@@ -2,7 +2,7 @@
 
 繁體中文版本在英文之後。 The Traditional Chinese version follows the English text.
 
-Updated: **25 December 2026 (Hong Kong)**. This notice describes the **Convoy 6.2** edition distributed on Google Play (package `app.family.convoy`), bundled Terms revision **2026-12-25-v12**. Safe Guard is the developer and operator of Convoy, answers privacy requests, and can be reached at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com). The English and Chinese texts are meant to say the same; tell us if you find a difference.
+Updated: **27 December 2026 (Hong Kong)**. This notice describes the **Convoy 6.2.1** edition distributed on Google Play (package `app.family.convoy`), bundled Terms revision **2026-12-25-v12**. Safe Guard is the developer and operator of Convoy, answers privacy requests, and can be reached at [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com). The English and Chinese texts are meant to say the same; tell us if you find a difference.
 
 ## What Convoy does
 
@@ -93,7 +93,7 @@ If your information appears in Convoy, email [ppefyp2026@gmail.com](mailto:ppefy
 
 # Convoy 私隱政策（Google Play 版本）
 
-更新日期：**2026 年 12 月 25 日（香港時間）**。本通知說明在 Google Play 分發的 **Convoy 6.2** 版本（套件名稱 `app.family.convoy`），內附條款修訂 **2026-12-25-v12**。Convoy 的開發者及營運者是 Safe Guard，亦負責處理私隱要求，可電郵至 [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com) 聯絡。中文及英文版本的意思應該相同；如你發現兩者有分別，請告訴我們。
+更新日期：**2026 年 12 月 27 日（香港時間）**。本通知說明在 Google Play 分發的 **Convoy 6.2.1** 版本（套件名稱 `app.family.convoy`），內附條款修訂 **2026-12-25-v12**。Convoy 的開發者及營運者是 Safe Guard，亦負責處理私隱要求，可電郵至 [ppefyp2026@gmail.com](mailto:ppefyp2026@gmail.com) 聯絡。中文及英文版本的意思應該相同；如你發現兩者有分別，請告訴我們。
 
 ## Convoy 做甚麼
 

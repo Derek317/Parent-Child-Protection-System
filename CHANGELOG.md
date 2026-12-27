@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.2.1 — documented 27 December 2026 (Hong Kong)
+
+Fixes from a review of 6.2. Full notes: [6.2.1 release notes](docs/releases/6.2.1.md).
+
+- Scores: a score that waited during a family key update is accepted; every chat that newly reaches 50 is heard, at most once per chat in 14 days; a wrong clock no longer hides later scores.
+- Alerts: the notification is raised as soon as an alert or score is saved; a check-in is sent later, not left out, when storage is busy for a short time.
+- Family key update: the earlier relay room is kept until the child phone has reported with the new key; an interrupted update keeps the new password.
+- Pairing: "Add a child" asks before it replaces a waiting pairing; waiting reports are read before a pairing is undone; deleting the room of a cancelled pairing is tried again.
+- Child phone: the Sent log names long records correctly and lists unreadable ones; the screens say when the parent may not have been told, when newer scores are not confirmed, and when sending is stopped.
+- The model that gives the risk scores, the Terms (2026-12-25-v12) and the stored data format are unchanged.
+
 ## 6.2 — documented 26 December 2026 (Hong Kong)
 
 Signed pairings only, private time, the privacy policy in the app. Full notes: [6.2 release notes](docs/releases/6.2.md).

@@ -75,14 +75,14 @@ class SigningOnlyOnProtectedRefs(unittest.TestCase):
         for ref, version in (('refs/heads/main', '4.9'), ('refs/tags/4.9', '4.9'), ('refs/tags/4.9.1', '4.9.1'), ('refs/tags/4.9-beta.3', '4.9'), ('refs/tags/4.8-hotfix.4', '4.8')):
             self.assertEqual({'protected': 'true'}, self.classify(ref, version), ref)
         for ref in ('refs/heads/experiment', 'refs/heads/main-2', 'refs/heads/release/4.9', 'refs/tags/foo', 'refs/tags/4.9-rc.1',
-                    'refs/tags/4.8-hotfix.0', 'refs/tags/v4.9', 'refs/pull/1/merge', 'refs/tags/4.9-beta.1x',
+                    'refs/tags/4.8-hotfix.0', 'refs/tags/v4.9', 'refs/tags/4.9.1.1', 'refs/pull/1/merge', 'refs/tags/4.9-beta.1x',
                     'refs/tags/model-beacon'):
             self.assertEqual({'protected': 'false'}, self.classify(ref), ref)
 
     def test_a_version_tag_must_name_the_version_the_app_carries(self):
         for suffix in ('', '-beta.1', '-hotfix.12'):
             self.assertEqual({'protected': 'true'}, self.classify(f'refs/tags/{VERSION}{suffix}'))
-        for tag in ('6.1', '6.1-hotfix.4', f'{VERSION}.1', f'{VERSION}0-beta.1', '7.0'):
+        for tag in ('6.1', '6.1-hotfix.4', '6.2', f'{VERSION}0-beta.1', '7.0'):
             with self.assertRaises(subprocess.CalledProcessError) as stopped:
                 self.classify(f'refs/tags/{tag}')
             self.assertIn(f"The tag is {tag} but the app's version is {VERSION}", stopped.exception.stdout)
@@ -99,7 +99,7 @@ class SigningOnlyOnProtectedRefs(unittest.TestCase):
             self.assertIn('plan', JOBS[job]['needs'], job)
 
     def test_the_version_is_written_once(self):
-        self.assertEqual('6.2', VERSION)
+        self.assertEqual('6.2.1', VERSION)
         self.assertEqual(1, len(re.findall(r'VER_NAME[=:]', TEXT)))
         self.assertIn('versionName "$VER_NAME"', TEXT)
         self.assertIn("""grep -qF "versionName='$VER_NAME'" """.strip(), TEXT)
