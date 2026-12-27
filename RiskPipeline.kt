@@ -563,7 +563,7 @@ internal object RiskLocal {
     // ---------------- wipes ----------------
     /**
      * Empties the message store, results and unknown-thread counters. Scores reports already queued are kept: they hold
-     * no message text and the parent has not received them yet; only [resetFamily] deletes them. A failed wipe leaves a
+     * no message text and the parent has not received them yet. A newer report or a new group can still replace them; [resetFamily] deletes them. A failed wipe leaves a
      * persisted flag that the daily maintenance retries.
      */
     fun wipeData(ctx: Context, tries: Int = 8) {
@@ -1046,7 +1046,9 @@ internal object RiskReporter {
     }
     /** A waiting report names one of [titles], or cannot be read. shortcut: it goes whole, with its other chats; rebuild it without that row if this proves too much. */
     fun names(ctx: Context, scope: String, db: FamilyEvidence, event: String, titles: List<String>): Boolean =
-        GuardEngine.queuedReportLabels(ctx, scope, db, event)?.let { labels -> titles.map(::key).let { t -> labels.any { key(it) in t } } } ?: true
+        GuardEngine.queuedReportLabels(ctx, scope, db, event)?.let { labels -> titles.map(::bare).let { t -> labels.any { bare(it) in t } } } ?: true
+    /** One form for a name as sent and for a title, which has already lost one "@". */
+    private fun bare(name: String) = key(name).trim { it == '@' || it.isWhitespace() }
 
     private fun track(ctx: Context, scope: String, id: String) {
         val kept = tracked(ctx).takeLast(63).map { "${it.first}|${it.second}" } + "$scope|$id"

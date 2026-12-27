@@ -1365,6 +1365,9 @@ class ScoresModeChildTest {
         waitsThroughAKeyUpdate("Team"); seenAsAGroup("@team")
         assertEquals("no report names the group", emptySet<String>(), reportedNames())
     }
+    @Test fun aGroupTitleWithMoreThanOneAtSignIsFoundInAReportThatWaitedDuringAKeyUpdate() {
+        for (title in listOf("@@crew", "@ home")) { waitsThroughAKeyUpdate(title); seenAsAGroup(title); assertEquals(title, emptySet<String>(), reportedNames()) }
+    }
     /** The key update deleted the store: the waiting report is the only place that still holds these scores. */
     @Test fun aReportThatWaitedDuringAKeyUpdateStaysWhenAnotherChatIsAGroup() {
         waitsThroughAKeyUpdate("keep"); seenAsAGroup("team")

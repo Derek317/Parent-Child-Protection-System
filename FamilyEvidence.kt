@@ -863,15 +863,18 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             for(row in report.conversations) {
                 if(row.scoredAt<=deletedUpTo)continue
                 val key=scoreLabelKey(scope,row.label)
-                val old=db.rawQuery("SELECT scored_at,first_reached_50 FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
-                if(old!=null && row.scoredAt<old.first)continue
-                val tomb=db.rawQuery("SELECT deleted_at,notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
+                val old=db.rawQuery("SELECT scored_at,first_reached_50,result FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())Triple(it.getLong(0),if(it.isNull(1))null else it.getLong(1),it.getString(2)) else null}
+                // While the child's clock is ahead its own dates are compared; one that was set right since is compared with the time the stored score arrived.
+                val ahead=row.scoredAt>receivedAt+RiskLimits.STATE_ORDER_SLACK_MS
+                fun dated(old:Triple<Long,Long?,String>)=try{JSONObject(open(scope,"risk_scores",key,"result",old.third)).optLong("dated",old.first)}catch(_:Exception){old.first}
+                if(old!=null && row.scoredAt<(if(ahead)dated(old) else old.first))continue
+                val tomb=db.rawQuery("SELECT COALESCE(up_to,deleted_at),notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
                 // Compared as the child dated it, stored no later than it arrived: a score dated ahead hides no later one.
                 val at=minOf(row.scoredAt,receivedAt)
                 var first=old?.second ?: tomb?.second
                 if(row.score!=null && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
-                val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).toString()
+                val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).put("dated",row.scoredAt).toString()
                 val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",at);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
                     if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)

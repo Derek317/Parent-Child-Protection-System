@@ -478,4 +478,36 @@ class ScoresModeParentTest {
             }
         }
     }
+
+    // ---------------- reports that arrive late, and a child clock that is ahead ----------------
+    private val hours = 3_600_000L
+    /** Takes alice's [score], dated and sent at [dated], when this phone's clock shows [arrives]. */
+    private fun takes(score: Double, dated: Long, arrives: Long) =
+        FamilyEvidence(ctx).use { it.storeScoresReport(scope, ScoresReportCodec.parse(report(listOf(row("alice", score, dated)), dated), scope, arrives)!!, arrives) }
+    private fun alice(now: Long) = FamilyEvidence(ctx).use { it.riskScores(scope, now) }.singleOrNull()?.score
+
+    @Test fun whileTheChildsClockIsAheadALateReportReplacesNoNewerScore() {
+        val t = System.currentTimeMillis() - 30 * hours
+        takes(90.0, t + 21 * hours, t + hours); takes(20.0, t + 20 * hours, t + 2 * hours); assertEquals(90.0, alice(t + 3 * hours)!!, 0.0001)
+        takes(40.0, t + 23 * hours, t + 3 * hours); assertEquals("a newer one counts", 40.0, alice(t + 4 * hours)!!, 0.0001)
+        GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true)
+        takes(20.0, t + 22 * hours, t + 4 * hours); assertEquals("also after a key update", 40.0, alice(t + 5 * hours)!!, 0.0001)
+    }
+    @Test fun aClockThatWasSetRightHidesNoLaterScoreAlsoWhenItIsAMinuteFast() {
+        val t = System.currentTimeMillis() - 30 * hours; takes(20.0, t + 20 * hours, t)
+        takes(90.0, t + hours + 60_000, t + hours); assertEquals(90.0, alice(t + 2 * hours)!!, 0.0001)
+    }
+    /** One damaged row must not stop the reports that follow. */
+    @Test fun aStoredScoreThatCannotBeOpenedBlocksNoReport() {
+        val t = System.currentTimeMillis() - 30 * hours; takes(20.0, t, t)
+        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE risk_scores SET result='x'") }
+        takes(90.0, t + 20 * hours, t + hours); assertEquals(90.0, alice(t + 2 * hours)!!, 0.0001)
+    }
+    /** The new score was on its way, or this phone was off, when the old one expired. */
+    @Test fun anExpiredScoreHidesNoLaterOne() {
+        val now = System.currentTimeMillis(); FamilyEvidence(ctx).use { it.setRetentionDays(scope, 7) }; takes(20.0, now - 8 * day, now - 8 * day)
+        FamilyEvidence(ctx).use { it.pruneExpired(scope, now) }; assertEquals(0, count("risk_scores"))
+        takes(20.0, now - 8 * day, now); assertNull("the expired one stays away", alice(now))
+        takes(85.0, now - hours, now); assertEquals(85.0, alice(now)!!, 0.0001)
+    }
 }
