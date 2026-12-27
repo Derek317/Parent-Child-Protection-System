@@ -211,7 +211,7 @@ class ScoresModeParentTest {
         val now = System.currentTimeMillis()
         FamilyEvidence(ctx).use { it.setRetentionDays(scope, 1) }
         deliver(report(listOf(row("old", 10.0, now - 2 * day))))
-        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE risk_scores SET scored_at=?", arrayOf(now - 2 * day)) }
+        FamilyEvidence(ctx).use { it.writableDatabase.execSQL("UPDATE risk_scores SET received_at=?", arrayOf(now - 2 * day)) }
         ArchiveMaintenance.pruneAll(ctx, now); assertEquals(0, count("risk_scores"))
     }
     @Test fun deleteArchiveRotateAndOtherArchivesFollowTheArchive() {
