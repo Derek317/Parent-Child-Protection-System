@@ -2998,10 +2998,10 @@ object GuardEngine {
                     noteReceiptForDeliveryHealth(ctx,getChannelTopic(ctx),inner.getString("event_id"))
                     if(msgTs>prefs(ctx).getLong(DeliveryHealth.RECEIPT_AT_MS,0L))check(prefs(ctx).edit().putLong(DeliveryHealth.RECEIPT_AT_MS,msgTs).commit())
                 }
-                // The receipt can overtake the relay's own answer, which then finds nothing to log. Before [RiskReporter.confirmed], which forgets what names a score report.
-                if(role=="child")FamilyEvidence(ctx).use{db->db.waitingFrame(getChannelTopic(ctx),inner.getString("event_id"))?.let{sentKind(ctx,getChannelTopic(ctx),it)}?.let{db.logSent(getChannelTopic(ctx),it)}}
+                // The receipt can overtake the relay's own answer, which then finds nothing to log.
+                val sentAs=if(role=="child")FamilyEvidence(ctx).use{it.waitingFrame(getChannelTopic(ctx),inner.getString("event_id"))}?.let{sentKind(ctx,getChannelTopic(ctx),it)} else null
                 if(role=="child" && inner.optString("outcome")=="stored")RiskReporter.confirmed(ctx,getChannelTopic(ctx),inner.getString("event_id"))
-                FamilyEvidence(ctx).use{it.acknowledgeEvent(getChannelTopic(ctx),inner.getString("event_id"))}
+                FamilyEvidence(ctx).use{it.acknowledgeEvent(getChannelTopic(ctx),inner.getString("event_id"),sentAs)}
                 cpLastHttpStatus = if(inner.optString("outcome")=="discarded") L("家長已刪除此記錄 · 停止重試", "The parent deleted this record · retrying stopped") else L("家長手機已確認接收 · 不代表已閱讀", "The parent phone confirmed receipt · this does not mean it was read")
                 ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
             }

@@ -867,7 +867,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 if(old!=null && row.scoredAt<old.first)continue
                 val tomb=db.rawQuery("SELECT deleted_at,notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
-                // Compared as the child dated it, stored no later than it arrived: a clock that is wrong on either phone hides no later score.
+                // Compared as the child dated it, stored no later than it arrived: a score dated ahead hides no later one.
                 val at=minOf(row.scoredAt,receivedAt)
                 var first=old?.second ?: tomb?.second
                 if(row.score!=null && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
@@ -1041,7 +1041,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     /** The parent is back: alerts the relay took but the parent has not confirmed are due now. At most 32 at a time, and none that is
      *  still in its first 30 s wait, so a parent connection that comes and goes does not resend the whole queue. */
     fun hurryUnconfirmed(scope: String) { writableDatabase.execSQL("UPDATE outbox SET retry_at=0 WHERE rowid IN (SELECT rowid FROM outbox WHERE scope=? AND role='child' AND accepted=1 AND receipt=1 AND relay_kind='urgent' AND attempts>1 AND retry_at>0 ORDER BY priority DESC,rowid LIMIT 32)",arrayOf(scope)) }
-    fun acknowledgeEvent(scope: String,id: String) { writableDatabase.delete("outbox","scope=? AND event_id=?",arrayOf(scope,id)) }
+    /** [sentAs]: list the event in the Sent log under this kind, together with its removal or not at all, so a repeated receipt adds nothing. */
+    fun acknowledgeEvent(scope: String,id: String,sentAs: String?=null) {
+        val db=writableDatabase;db.beginTransaction()
+        try{sentAs?.let{logSent(scope,it)};db.delete("outbox","scope=? AND event_id=?",arrayOf(scope,id));db.setTransactionSuccessful()}finally{db.endTransaction()}
+    }
     fun eventDue(scope: String,id: String,now: Long,hold:OutboxHold?=null): Boolean = readableDatabase.rawQuery("SELECT 1 FROM outbox WHERE scope=? AND event_id=? AND accepted=0 AND retry_at<=? AND EXISTS(SELECT 1 FROM outbox_lifetimes l WHERE l.scope=outbox.scope AND l.id=outbox.event_id AND l.expires>? AND l.blocked=0)${mayLeave(hold)} LIMIT 1",arrayOf(scope,id,now.toString(),System.currentTimeMillis().toString())).use{it.moveToFirst()}
     fun failed(scope: String,id: String,now: Long,role:String="child",kindOnly:String?=null) { writableDatabase.execSQL("UPDATE outbox SET retry_at=?+MIN(900000,30000*(1 << MIN(attempts,5))),attempts=attempts+1 WHERE scope=? AND role=? AND retry_at<=? AND (? IS NULL OR relay_kind=?) AND EXISTS(SELECT 1 FROM outbox WHERE scope=? AND id=?)",arrayOf(now,scope,role,now,kindOnly,kindOnly,scope,id)) }
     /** The relay refused this one record for good: back off it alone, never the alerts queued behind it. */

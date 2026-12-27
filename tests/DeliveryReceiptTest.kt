@@ -50,6 +50,15 @@ class DeliveryReceiptTest {
         assertEquals(listOf("heartbeat","heartbeat"),kinds())
         receipt("never-sent");assertEquals(2,kinds().size)
     }
+    @Test fun aReceiptThatCouldNotBeCompletedIsRepeatedWithoutASecondSentLogEntry(){
+        fun sql(text:String)=FamilyEvidence(ctx).use{it.writableDatabase.execSQL(text)}
+        GuardEngine.sendAlertFromChild(ctx,"heartbeat_ok","invented check-in","status",bypassDedupe=true)
+        val event=FamilyEvidence(ctx).use{it.due(scope,Long.MAX_VALUE)}.first().id.substringBeforeLast(':')
+        sql("CREATE TRIGGER invented_failure BEFORE DELETE ON outbox BEGIN SELECT RAISE(ABORT,'invented'); END")
+        runCatching{receipt(event)};assertTrue("still waiting",FamilyEvidence(ctx).use{it.pendingCount(scope)}>0)
+        sql("DROP TRIGGER invented_failure");receipt(event)
+        FamilyEvidence(ctx).use{assertEquals(0,it.pendingCount(scope));assertEquals(listOf("heartbeat"),it.sentLog(scope).map{e->e.kind})}
+    }
     @Test fun unsignedWrongFamilyAndWildcardReceiptsCannotErasePending(){
         FamilyEvidence(ctx).use{it.enqueue(scope,"event-a:0","cipher")}
         receipt("event-a",signed=false);receipt("event-a",channel="another-family");receipt("%")
