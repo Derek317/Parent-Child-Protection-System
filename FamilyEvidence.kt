@@ -870,7 +870,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val dated=try{JSONObject(open(scope,"risk_scores",key,"result",o.third)).optLong("dated",o.first)}catch(_:Exception){o.first}
                     if(row.scoredAt>receivedAt+RiskLimits.STATE_ORDER_SLACK_MS || dated<=o.first+RiskLimits.STATE_ORDER_SLACK_MS)dated else o.first}
                 if(before!=null && row.scoredAt<before)continue
-                // A score too old to be shown never passes an expired one: it would only use up the chat's notification.
+                // A score that is already too old to be shown is compared with the time of the expiry, as in 6.2. One without an earlier score still sounds: it may be the only warning from a phone whose date is behind.
                 val tomb=db.rawQuery("SELECT ${if(row.scoredAt>shownFrom)"COALESCE(up_to,deleted_at)" else "deleted_at"},notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
                 // Compared as the child dated it, stored no later than it arrived: a score dated ahead hides no later one.
