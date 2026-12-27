@@ -1046,8 +1046,8 @@ internal object RiskReporter {
     }
     /** A waiting report names one of [titles], or cannot be read. shortcut: it goes whole, with its other chats; rebuild it without that row if this proves too much. */
     fun names(ctx: Context, scope: String, db: FamilyEvidence, event: String, titles: List<String>): Boolean =
-        GuardEngine.queuedReportLabels(ctx, scope, db, event)?.let { labels -> titles.map(::bare).let { t -> labels.any { bare(it) in t } } } ?: true
-    /** One form for a name as sent and for a title, which has already lost one "@". */
+        GuardEngine.queuedReportLabels(ctx, scope, db, event)?.let { labels -> titles.flatMap { listOf(bare(it), bare("@$it")) }.let { t -> labels.any { bare(it) in t } } } ?: true
+    /** One form for a name as sent and for a title. A title has already lost one "@", so a long one is cut at another place: [names] tries it both ways. */
     private fun bare(name: String) = key(name).trim { it == '@' || it.isWhitespace() }
 
     private fun track(ctx: Context, scope: String, id: String) {
@@ -1058,7 +1058,7 @@ internal object RiskReporter {
     /**
      * Sends the state plus every conversation row that changed since it was last sent (200 per record). Rows go out only
      * while consent is `accepted`; otherwise the record is state-only. The whole build-and-queue runs under the session
-     * lock, so rows cannot be queued after a withdrawal. A newer report replaces any older one still queued (the parent
+     * lock, so rows cannot be queued after a withdrawal. A newer report replaces any older one still queued, except one that waited through a key update (the parent
      * orders state by send time); rows are resent in full only after such an undelivered report was purged. A QR-paired child marks
      * rows sent only on the parent's receipt for the report that carried them ([confirmed]); until then they go out again. True if all records were queued.
      */

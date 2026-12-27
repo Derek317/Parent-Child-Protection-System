@@ -860,15 +860,18 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.execSQL("DELETE FROM risk_replay WHERE scope=? AND seq NOT IN (SELECT seq FROM risk_replay WHERE scope=? ORDER BY seq DESC LIMIT 5000)",arrayOf(scope,scope))
             var reached=0
             val deletedUpTo=db.rawQuery("SELECT up_to FROM risk_deleted WHERE scope=?",arrayOf(scope)).use{if(it.moveToFirst())it.getLong(0) else 0L}
+            val shownFrom=receivedAt-retentionDays(scope)*DAY
             for(row in report.conversations) {
                 if(row.scoredAt<=deletedUpTo)continue
                 val key=scoreLabelKey(scope,row.label)
                 val old=db.rawQuery("SELECT scored_at,first_reached_50,result FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())Triple(it.getLong(0),if(it.isNull(1))null else it.getLong(1),it.getString(2)) else null}
-                // While the child's clock is ahead its own dates are compared; one that was set right since is compared with the time the stored score arrived.
-                val ahead=row.scoredAt>receivedAt+RiskLimits.STATE_ORDER_SLACK_MS
-                fun dated(old:Triple<Long,Long?,String>)=try{JSONObject(open(scope,"risk_scores",key,"result",old.third)).optLong("dated",old.first)}catch(_:Exception){old.first}
-                if(old!=null && row.scoredAt<(if(ahead)dated(old) else old.first))continue
-                val tomb=db.rawQuery("SELECT COALESCE(up_to,deleted_at),notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
+                // The child's own dates are compared, unless its clock was ahead when the stored score arrived and is right now: then the time of that arrival counts.
+                val before=old?.let{o->
+                    val dated=try{JSONObject(open(scope,"risk_scores",key,"result",o.third)).optLong("dated",o.first)}catch(_:Exception){o.first}
+                    if(row.scoredAt>receivedAt+RiskLimits.STATE_ORDER_SLACK_MS || dated<=o.first+RiskLimits.STATE_ORDER_SLACK_MS)dated else o.first}
+                if(before!=null && row.scoredAt<before)continue
+                // A score too old to be shown never passes an expired one: it would only use up the chat's notification.
+                val tomb=db.rawQuery("SELECT ${if(row.scoredAt>shownFrom)"COALESCE(up_to,deleted_at)" else "deleted_at"},notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
                 // Compared as the child dated it, stored no later than it arrived: a score dated ahead hides no later one.
                 val at=minOf(row.scoredAt,receivedAt)

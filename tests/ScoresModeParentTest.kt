@@ -497,6 +497,16 @@ class ScoresModeParentTest {
         val t = System.currentTimeMillis() - 30 * hours; takes(20.0, t + 20 * hours, t)
         takes(90.0, t + hours + 60_000, t + hours); assertEquals(90.0, alice(t + 2 * hours)!!, 0.0001)
     }
+    @Test fun aChildClockThatIsMinutesAheadLetsNoOlderScoreWin() {
+        val t = System.currentTimeMillis() - 30 * hours; val minute = 60_000L
+        takes(90.0, t + 6 * minute, t + 2 * minute); takes(20.0, t + 4 * minute, t + 3 * minute); assertEquals(90.0, alice(t + hours)!!, 0.0001)
+    }
+    @Test fun aScoreTooOldToBeShownUsesUpNoNotification() {
+        val now = System.currentTimeMillis(); FamilyEvidence(ctx).use { it.setRetentionDays(scope, 7) }; takes(20.0, now - 200 * hours, now - 200 * hours)
+        FamilyEvidence(ctx).use { it.pruneExpired(scope, now - 20 * hours) }; assertEquals(0, count("risk_scores"))
+        assertEquals("nothing to show, no sound", 0, takes(90.0, now - 175 * hours, now)); assertNull(alice(now))
+        assertEquals("the next one sounds", 1, takes(90.0, now, now)); assertEquals(90.0, alice(now)!!, 0.0001)
+    }
     /** One damaged row must not stop the reports that follow. */
     @Test fun aStoredScoreThatCannotBeOpenedBlocksNoReport() {
         val t = System.currentTimeMillis() - 30 * hours; takes(20.0, t, t)

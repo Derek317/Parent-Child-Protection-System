@@ -1351,11 +1351,11 @@ class ScoresModeChildTest {
         val policy = UUID.randomUUID().toString()
         prefs.edit().putString("capture_policy_id", policy).putString("capture_local_ack_id", policy).commit(); activate()
         for (chat in chats) capture(note(chat, "one ${secret}", "incoming", 3000, author = chat, kind = "direct"))
-        runBatch(); assertEquals("queued before the key update", chats.toSet(), reportedNames())
+        runBatch(); assertEquals("queued before the key update", chats.map { it.take(64) }.toSet(), reportedNames())
         val next = UUID.randomUUID().toString()
         assertEquals(RelayConsumption.CONSUMED, receiveSigned(JSONObject().put("type", "key_rotated").put("scope", scope).put("command_id", UUID.randomUUID().toString())
             .put("ts_ms", System.currentTimeMillis()).put("new_token", next).put("new_pin", FamilySecurity.passwordVerifier(QrPairing.PASSWORD))))
-        assertEquals("the key changed", next, token); assertEquals("the report waits under the new key", chats.toSet(), reportedNames())
+        assertEquals("the key changed", next, token); assertEquals("the report waits under the new key", chats.map { it.take(64) }.toSet(), reportedNames())
     }
     private fun seenAsAGroup(title: String) {
         RiskLocal.deferFollowUp = true
@@ -1366,7 +1366,7 @@ class ScoresModeChildTest {
         assertEquals("no report names the group", emptySet<String>(), reportedNames())
     }
     @Test fun aGroupTitleWithMoreThanOneAtSignIsFoundInAReportThatWaitedDuringAKeyUpdate() {
-        for (title in listOf("@@crew", "@ home")) { waitsThroughAKeyUpdate(title); seenAsAGroup(title); assertEquals(title, emptySet<String>(), reportedNames()) }
+        for (title in listOf("@@crew", "@ home", "@" + "a".repeat(70), "@@" + "b".repeat(70))) { waitsThroughAKeyUpdate(title); seenAsAGroup(title); assertEquals(title, emptySet<String>(), reportedNames()) }
     }
     /** The key update deleted the store: the waiting report is the only place that still holds these scores. */
     @Test fun aReportThatWaitedDuringAKeyUpdateStaysWhenAnotherChatIsAGroup() {
