@@ -602,11 +602,21 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     /**
      * Remembers the deletion of score rows (all of a scope's, or those scored at or before [upTo]), by blind index only: the name goes with
      * the score. The index belongs to one family key, so [rotate] turns the rows into one time per family, up to which no score is taken.
+     * What the parent deleted also leaves a [deletedMark] in `label`: the child sends a chat's highest score of 14 days, so it sends that one again.
      */
     private fun tombstoneScores(db:SQLiteDatabase,scope:String,now:Long,upTo:Long?=null) {
-        db.execSQL("INSERT OR REPLACE INTO risk_tombstones(scope,label_index,label,deleted_at,notified_at,up_to) SELECT scope,label_index,'',?,first_reached_50,? FROM risk_scores WHERE scope=?"+(if(upTo!=null)" AND scored_at<=?" else ""),
+        db.execSQL("INSERT OR REPLACE INTO risk_tombstones(scope,label_index,label,deleted_at,notified_at,up_to) SELECT scope,label_index,COALESCE((SELECT t.label FROM risk_tombstones t WHERE t.scope=risk_scores.scope AND t.label_index=risk_scores.label_index),''),?,first_reached_50,? FROM risk_scores WHERE scope=?"+(if(upTo!=null)" AND scored_at<=?" else ""),
             if(upTo!=null)arrayOf(now,upTo,scope,upTo) else arrayOf(now,now,scope))
+        if(upTo!=null)return
+        db.rawQuery("SELECT label_index,result FROM risk_scores WHERE scope=?",arrayOf(scope)).use{c->while(c.moveToNext()) {
+            val score=try{JSONObject(open(scope,"risk_scores",c.getString(0),"result",c.getString(1))).optDouble("score")}catch(_:Exception){Double.NaN}
+            if(!score.isNaN())db.execSQL("UPDATE risk_tombstones SET label=TRIM(label||' '||?) WHERE scope=? AND label_index=?",arrayOf(deletedMark(score),scope,c.getString(0)))
+        }}
     }
+    /** A blind index of a deleted score, of no family: it outlives a key update, where the names' indexes end. */
+    private fun deletedMark(score:Double):String = index("deleted-scores","score",score.toString())
+    private fun deletedMarks(db:SQLiteDatabase,scope:String,key:String):Set<String> = db.rawQuery("SELECT label FROM risk_tombstones WHERE scope=? AND label_index IN (?,'')",arrayOf(scope,key))
+        .use{c->buildSet{while(c.moveToNext())addAll(c.getString(0).split(' '))}}
     private fun scoreLabelKey(scope:String,label:String):String = index(scope,"score_label",label.trim().removePrefix("@").lowercase(Locale.ROOT))
     private fun protectScore(scope:String,label:String,result:String):ContentValues {
         val key=scoreLabelKey(scope,label)
@@ -730,8 +740,12 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.delete("risk_store","scope=? AND thread_index=? AND source='visible_dm' AND matched=0",arrayOf(scope,thread))
             return false
         }
-        for(table in listOf("risk_store","risk_results","risk_threads","risk_authors","risk_partial"))db.delete(table,"scope=? AND thread_index=?",arrayOf(scope,thread))
+        forgetRiskThread(scope,threadKey)
         return fresh
+    }
+    /** Child: deletes what is kept of a chat, its scores too. */
+    fun forgetRiskThread(scope:String,threadKey:String) {
+        for(table in listOf("risk_store","risk_results","risk_threads","risk_authors","risk_partial"))writableDatabase.delete(table,"scope=? AND thread_index=?",arrayOf(scope,index(scope,"conversation",threadKey)))
     }
     /**
      * Child, import (caller's transaction): a chat whose two people the file does not tell apart. No text is kept and nothing is
@@ -870,14 +884,22 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val dated=try{JSONObject(open(scope,"risk_scores",key,"result",o.third)).optLong("dated",o.first)}catch(_:Exception){o.first}
                     if(row.scoredAt>receivedAt+RiskLimits.STATE_ORDER_SLACK_MS || dated<=o.first+RiskLimits.STATE_ORDER_SLACK_MS)dated else o.first}
                 if(before!=null && row.scoredAt<before)continue
+                val had=old?.let{try{JSONObject(open(scope,"risk_scores",key,"result",it.third))}catch(_:Exception){null}}
+                // Every report has the chat's highest score of 14 days, so a lower one is an older one. Its date cannot say so if the child's clock was ahead for one of the two, by [RiskLimits.REPORT_FUTURE_MS] at most.
+                val ahead=RiskLimits.STATE_ORDER_SLACK_MS
+                if(had!=null && receivedAt-old.first<RiskLimits.DAYS*DAY && (row.score ?: -1.0)<had.optDouble("score",-1.0)) {
+                    val dated=had.optLong("dated",old.first)
+                    if(row.scoredAt<dated || row.scoredAt>receivedAt+ahead && dated<=old.first+ahead && row.scoredAt<=dated+RiskLimits.REPORT_FUTURE_MS)continue
+                }
                 // A score that is already too old to be shown is compared with the time of the expiry, as in 6.2. One without an earlier score still sounds: it may be the only warning from a phone whose date is behind.
                 val tomb=db.rawQuery("SELECT ${if(row.scoredAt>shownFrom)"COALESCE(up_to,deleted_at)" else "deleted_at"},notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
                 // Compared as the child dated it, stored no later than it arrived: a score dated ahead hides no later one.
                 val at=minOf(row.scoredAt,receivedAt)
                 var first=old?.second ?: tomb?.second
-                if(row.score!=null && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
-                val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).put("dated",row.scoredAt).toString()
+                val deleted=row.score!=null && deletedMark(row.score) in deletedMarks(db,scope,key)
+                if(row.score!=null && !deleted && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
+                val result=JSONObject().put("score",row.score.takeUnless{deleted} ?: JSONObject.NULL).put("review_reason",(if(deleted)RiskScoreRow.DELETED else row.reviewReason) ?: JSONObject.NULL).put("screen_only",row.screenOnly).put("dated",row.scoredAt).toString()
                 val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",at);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
                     if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)
@@ -1007,6 +1029,18 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun eventWires(scope:String,id:String):List<String> = readableDatabase.rawQuery("SELECT wire FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
     fun hasQueuedEvent(scope:String,id:String):Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM outbox WHERE scope=? AND event_id=?",arrayOf(scope,id)).use{it.moveToFirst()}
+    /** Child: the control records that wait, oldest first. */
+    fun queuedControls(scope:String):List<String> = readableDatabase.rawQuery("SELECT event_id,MIN(rowid) AS place FROM outbox WHERE scope=? AND role='child' AND relay_kind='control' GROUP BY event_id ORDER BY place",arrayOf(scope))
+        .use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
+    /** Child, in the caller's transaction: [frames] of the record [next] take the place of the waiting [event], with its deadline, its next try and its wait for a receipt. */
+    fun replaceQueued(scope:String,event:String,next:String,frames:List<Pair<String,String>>) {
+        val db=writableDatabase
+        val places=db.rawQuery("SELECT rowid FROM outbox WHERE scope=? AND event_id=? ORDER BY rowid",arrayOf(scope,event)).use{c->buildList{while(c.moveToNext())add(c.getLong(0))}}
+        check(frames.size in 1..places.size)
+        db.execSQL("INSERT INTO outbox_lifetimes(scope,id,expires,queued) SELECT scope,?,expires,queued FROM outbox_lifetimes WHERE scope=? AND id=?",arrayOf(next,scope,event))
+        for((place,frame) in places.zip(frames))db.execSQL("UPDATE outbox SET id=?,event_id=?,wire=?,accepted=0,relay_version=1 WHERE rowid=?",arrayOf<Any>(frame.first,next,frame.second,place))
+        db.delete("outbox","scope=? AND event_id=?",arrayOf(scope,event))
+    }
     /** The scope is the child's own; [hold] is null when nothing is held. */
     private fun mayLeave(hold:OutboxHold?):String = when {
         hold==null -> ""
@@ -1118,6 +1152,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     if(tags==null)putNull("tags") else put("tags",seal(new,"risk_scores",getAsString("label_index"),"tags",tags))}
             }
             db.execSQL("INSERT OR REPLACE INTO risk_deleted(scope,up_to) SELECT ?,latest FROM (SELECT MAX(up_to) AS latest FROM (SELECT up_to FROM risk_tombstones WHERE scope=? UNION ALL SELECT up_to FROM risk_deleted WHERE scope IN (?,?))) WHERE latest IS NOT NULL",arrayOf(new,old,old,new))
+            // The marks of deleted scores go on without their chats: a report that waited through the key update may still hold one.
+            val marks=db.rawQuery("SELECT label FROM risk_tombstones WHERE scope IN (?,?) AND label<>''",arrayOf(old,new)).use{c->buildSet{while(c.moveToNext())addAll(c.getString(0).split(' '))}}
+            if(marks.isNotEmpty())db.execSQL("INSERT OR REPLACE INTO risk_tombstones(scope,label_index,label,deleted_at,up_to) SELECT ?,'',?,MAX(deleted_at),MAX(COALESCE(up_to,deleted_at)) FROM risk_tombstones WHERE scope IN (?,?)",arrayOf(new,marks.joinToString(" "),old,new))
             for(table in listOf("risk_tombstones","risk_deleted"))db.delete(table,"scope=?",arrayOf(old))
             db.execSQL("UPDATE OR IGNORE risk_state SET scope=? WHERE scope=?",arrayOf(new,old))
             db.execSQL("UPDATE OR IGNORE risk_replay SET scope=? WHERE scope=?",arrayOf(new,old))

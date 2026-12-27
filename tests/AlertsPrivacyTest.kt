@@ -206,8 +206,8 @@ class AlertsPrivacyTest : UploadTestBase() {
         val now = System.currentTimeMillis()
         FamilyEvidence(ctx).use { db ->
             db.storeScoresReport("p", report("invented.friend", now - 1000), now); db.deleteArchive("p")
-            assertEquals(listOf(""), labels(""))
-            db.rotate("p", "q") { it }; assertEquals(0, count("risk_tombstones"))
+            assertTrue("a mark without the name or the score", labels("").single().matches(Regex("[^ ]{20,}")) && listOf("invented", "70.0").none { it in labels("").single() })
+            db.rotate("p", "q") { it }; assertEquals("no chat is told apart", listOf(1), listOf(count("risk_tombstones WHERE label_index=''")))
             db.storeScoresReport("q", report("invented.friend", now - 1000), now); assertEquals(0, db.riskScores("q").size)
             val later = System.currentTimeMillis() + 60_000
             db.storeScoresReport("q", report("invented.friend", later), later); assertEquals(1, db.riskScores("q").size)

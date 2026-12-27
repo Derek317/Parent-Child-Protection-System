@@ -1337,7 +1337,7 @@ class ScoresModeChildTest {
         try {
             capture(note("team", "two ${secret}", "incoming", 1000, author = "ben"))
             assertFalse("the queued report naming the thread is gone before anything else runs", names("team"))
-            assertTrue(reports().isEmpty()); assertTrue(prefs.getBoolean("scores_report_due", false))
+            assertTrue("the other chat's score still waits", names("keep")); assertTrue(prefs.getBoolean("scores_report_due", false))
             RiskLocal.dailyReport(ctx)   // the next heartbeat honours the persisted flag
             assertFalse(prefs.getBoolean("scores_report_due", false)); assertTrue(names("keep")); assertFalse(names("team"))
         } finally { RiskLocal.deferFollowUp = false }
@@ -1381,6 +1381,70 @@ class ScoresModeChildTest {
         capture(note("third", "new ${secret}", "incoming", 1500, kind = "direct")); runBatch()
         assertEquals("the newer one is replaced, the moved one is not", setOf("keep", "other", "third"), reportedNames())
         seenAsAGroup("keep"); assertFalse("the moved one is still known as a score report", "keep" in reportedNames())
+    }
+    /** The frame, the signed text and the queue entry (event, deadline, first queued) of the one scores report that waits with rows. */
+    private fun waitingReport(): Triple<JSONObject, JSONObject, String> {
+        val (frame, text) = outbox().filter { it.has("child_signed") }.map { it to JSONObject(it.getString("child_signed")) }.single { it.second.optString("type") == "scores_mode_report" && it.second.getJSONArray("conversations").length() > 0 }
+        val entry = FamilyEvidence(ctx).use { db -> db.readableDatabase.rawQuery("SELECT MIN(o.rowid)||'|'||MIN(o.receipt)||'|'||MIN(o.content)||'|'||l.expires||'|'||l.queued FROM outbox o JOIN outbox_lifetimes l ON l.scope=o.scope AND l.id=o.event_id WHERE o.event_id=?",
+            arrayOf(frame.getString("event_id"))).use { it.moveToFirst(); it.getString(0) } }
+        return Triple(frame, text, entry)
+    }
+    @Test fun aWaitingReportThatNamesAGroupGoesOnWithItsOtherScores() {
+        waitsThroughAKeyUpdate("keep", "team"); val (_, before, place) = waitingReport()
+        seenAsAGroup("team")
+        val (frame, after, entry) = waitingReport()
+        assertEquals("the scores can still reach the parent", setOf("keep"), reportedNames()); assertEquals("same place, deadline and wait for a receipt", place, entry)
+        for (field in listOf("sent_at_ms", "state")) assertEquals(field, before.get(field).toString(), after.get(field).toString())
+        fun keep(r: JSONObject) = r.getJSONArray("conversations").let { a -> (0 until a.length()).map(a::getJSONObject) }.single { it.getString("account_label") == "keep" }.toString()
+        assertEquals("its score, date and tags", keep(before), keep(after)); assertNotEquals(before.getString("command_id"), after.getString("command_id")); assertEquals(scope, after.getString("scope"))
+        val key = FamilySecurity.loadChildSigningKey(ctx, prefs.getString("child_signing_alias", "")!!).publicKey
+        assertTrue("the parent's phone takes it", ChildRecords.gate(frame, key, authority.publicKey, System.currentTimeMillis(), null) is ChildRecords.GateResult.Verified)
+    }
+    @Test fun theReceiptForAReportWithoutTheGroupMarksItsOtherChatsSent() {
+        GuardEngine.setRole(ctx, "unconfigured"); authority = FamilySecurity.newSigningIdentity(); QrPairing.pairChild(ctx, authority)
+        val policy = UUID.randomUUID().toString(); prefs.edit().putString("capture_policy_id", policy).putString("capture_local_ack_id", policy).commit(); activate()
+        for (chat in listOf("keep", "team")) capture(note(chat, "one ${secret}", "incoming", 3000, author = chat)); runBatch()
+        seenAsAGroup("team"); assertEquals(setOf("keep"), reportedNames())
+        assertEquals(RelayConsumption.CONSUMED, receiveSigned(JSONObject().put("type", "alert_receipt").put("scope", scope).put("command_id", UUID.randomUUID().toString())
+            .put("ts_ms", System.currentTimeMillis()).put("event_id", waitingReport().first.getString("event_id")).put("outcome", "stored")))
+        assertEquals("nothing is due again", emptyList<String>(), FamilyEvidence(ctx).use { db -> db.riskReportRows(scope, System.currentTimeMillis()).filter { it.changed }.map { it.label } })
+    }
+    /** After the stored text is deleted, the waiting report is the only copy of its scores. */
+    @Test fun aNewerReportReplacesAWaitingOneOnlyIfItSaysAsMuch() {
+        activate(); val low = FakeScorer({ FakeScorer.LOW })
+        fun scores(chat: String) = reports().flatMap { r -> r.getJSONArray("conversations").let { a -> (0 until a.length()).map(a::getJSONObject) } }.filter { it.getString("account_label") == chat }.map { Math.round(it.getDouble("score")) }
+        capture(obs("a ${secret}", conversation = "alpha"), obs("b ${secret}", conversation = "beta")); runBatch(); assertEquals(listOf(100L), scores("alpha"))
+        RiskLocal.wipeData(ctx); capture(obs("c ${secret}", conversation = "alpha")); runBatch(low)
+        assertEquals("the higher score still waits", listOf(100L, 0L), scores("alpha")); assertEquals("and the chat that was not scored again", listOf(100L), scores("beta"))
+        capture(obs("d ${secret}", conversation = "alpha"), obs("e ${secret}", conversation = "beta")); runBatch()
+        assertEquals("a report that says as much replaces both", listOf(100L), scores("alpha")); assertEquals(1, reports().size)
+    }
+    /** A list of the reports beside the outbox would miss one if the app ended before it was written. */
+    @Test fun aWaitingReportIsKnownFromTheOutboxAlone() {
+        activate(); capture(note("team", "one ${secret}", "incoming", 3000, author = "team"), note("keep", "one ${secret}", "incoming", 2000, author = "keep")); runBatch()
+        prefs.edit().remove("scores_report_ids").commit()
+        seenAsAGroup("team"); assertFalse(reports().toString().contains("\"team\""))
+        GuardEngine.setPrivateTime(ctx, 15 * 60_000L)
+        val frames = FamilyEvidence(ctx).use { it.due(scope, Long.MAX_VALUE) }.filter { it.kind == "control" }; val report = reports().single().getString("command_id")
+        assertTrue("it waits for the end of private time", frames.filter { report in it.id }.let { f -> f.isNotEmpty() && f.all { GuardEngine.waitsForPrivateTime(ctx, scope, it) } })
+        assertFalse("another setting does not", frames.filter { report !in it.id }.any { GuardEngine.waitsForPrivateTime(ctx, scope, it) })
+        GuardEngine.setPrivateTime(ctx, 0L); seenAsAGroup("keep")
+        assertFalse(reports().toString().contains("\"keep\""))
+    }
+    @Test fun aGroupLearntWhileNothingMayBeKeptIsNotNamedByAWaitingReportOrALaterOne() {
+        fun names() = reports().flatMap { r -> r.getJSONArray("conversations").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("account_label") } } }.toSet()
+        for (state in listOf("withdrawn", "reconsent", "trusted")) {
+            val team = "team $state"; val keep = "keep $state"; reset(); activate()
+            capture(note(team, "one ${secret}", "incoming", 3000, author = team), note(keep, "one ${secret}", "incoming", 2000, author = keep)); runBatch(); assertEquals(state, setOf(team, keep), names())
+            when (state) {
+                "withdrawn" -> assertTrue(RiskLocal.withdraw(ctx))
+                "reconsent" -> ctx.getSharedPreferences("ig_guard_scores_consent", Context.MODE_PRIVATE).let { p ->
+                    val text = JSONObject(LocalVault.open(ctx, "scores_consent_receipt", p.getString("receipt", "")!!)).put("version", "older"); p.edit().putString("receipt", LocalVault.seal(ctx, "scores_consent_receipt", text.toString())).commit() }
+                else -> { GuardEngine.setTrustedHandles(ctx, listOf("ben")); prefs.edit().putBoolean("capture_trusted_context", false).commit() }
+            }
+            seenAsAGroup(team); assertEquals(state, setOf(keep), names())
+            if (state == "trusted") { assertTrue(RiskReporter.send(ctx)); assertEquals("not in the next one either", setOf(keep), names()) }
+        }
     }
     @Test fun upgradingFromVersionEightClearsCountsAndMakesAReportDue() {
         prefs.edit().putInt("scores_last_scored", 5).putInt("scores_last_review", 2).commit()

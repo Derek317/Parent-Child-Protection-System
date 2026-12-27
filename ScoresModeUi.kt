@@ -201,6 +201,7 @@ internal object ScoresUi {
     }
     fun reviewWords(reason: String?): String = when (reason) {
         "context_too_long" -> L("對話裡有一則訊息太長，模型未能處理，暫時沒有分數。", "A message in this chat is too long for the model to process, so there is no score for now.")
+        RiskScoreRow.DELETED -> L("子女手機再次傳來你已刪除的分數，因此不再顯示。若有更高的分數，會照常顯示。", "The child's phone sent a score again that you deleted, so it is not shown. A higher score will be shown as usual.")
         else -> L("未能給出分數：模型未能肯定，內容可能不足以判斷，或匯入的檔案分不出對話中的兩個人。", "There is no score: the model could not be sure, there may not be enough to judge, or the imported file does not tell the two people in the chat apart.")
     }
     fun scoreText(row: RiskScoreRow): String = row.score?.let { "${whole(it)} / 100" } ?: reviewWords(row.reviewReason)
@@ -212,7 +213,7 @@ internal object ScoresUi {
 
     fun leadSentence(m: ScoresPageModel): String {
         val a = if (m.needAttention == 0) L("現時沒有對話的分數達 50 或以上。", "No chat has a score of 50 or above right now.") else L("現時有 ${m.needAttention} 個對話的分數在 50 或以上，值得留意。", "${count(m.needAttention, "chat has", "chats have")} a score of 50 or above and ${if (m.needAttention == 1) "is" else "are"} worth a look.")
-        val b = if (m.needReview == 0) "" else L("另有 ${m.needReview} 個對話需要檢視（模型未能給出分數）。", "${count(m.needReview, "more chat needs", "more chats need")} review (the model could not give a score).")
+        val b = if (m.needReview == 0) "" else L("另有 ${m.needReview} 個對話需要檢視（沒有顯示分數）。", "${count(m.needReview, "more chat needs", "more chats need")} review (no score is shown).")
         return if (b.isEmpty()) a else L(a + b, "$a $b")
     }
 

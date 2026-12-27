@@ -4,7 +4,7 @@
 
 Fixes from a review of 6.2. Full notes: [6.2.1 release notes](docs/releases/6.2.1.md).
 
-- Scores: a score that waited during a family key update is accepted; a report with a chat that newly reaches 50 sounds again, at most once per chat in 14 days; a child phone clock that was ahead no longer hides later scores.
+- Scores: a score that waited during a family key update is accepted; a report with a chat that newly reaches 50 sounds again, at most once per chat in 14 days; a child phone clock that was ahead no longer hides later scores; an older report no longer lowers a score; a deleted score is not shown when it is sent again.
 - Alerts: the notification is raised as soon as an alert or score is saved; a check-in is sent later, not left out, when storage is busy for a short time.
 - Family key update: the parent phone no longer deletes the earlier relay room before the child phone has reported with the new key; an interrupted update keeps the new password.
 - Pairing: "Add a child" asks before it replaces a waiting pairing; waiting reports are read before a pairing is undone; deleting the room of a cancelled pairing is tried again.

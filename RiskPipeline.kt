@@ -50,7 +50,10 @@ internal object RiskLimits {
 
 /** Parent copy of one conversation score. Rows come newest first. [score] is 0..100, or null with a [reviewReason]. */
 /** [screenOnly]: every message came from the screen, so the phone cannot tell whether the chat is a group. */
-data class RiskScoreRow(val accountLabel: String, val score: Double?, val reviewReason: String?, val scoredAt: Long, val tags: Set<String> = emptySet(), val screenOnly: Boolean = false)
+data class RiskScoreRow(val accountLabel: String, val score: Double?, val reviewReason: String?, val scoredAt: Long, val tags: Set<String> = emptySet(), val screenOnly: Boolean = false) {
+    /** [DELETED]: a [reviewReason] this phone gives itself: the score that came is one the parent deleted. */
+    companion object { const val DELETED = "deleted_here" }
+}
 
 /**
  * The child's last reported state. [model] is valid|missing|mismatch|unsupported_device|engine_unavailable, [consent] is none|accepted|withdrawn.
@@ -452,21 +455,32 @@ internal object RiskLocal {
     @Volatile internal var deferFollowUp = false
 
     /**
-     * After a thread was set aside as a group: inside the capture's own transaction every queued, undelivered scores report is
-     * deleted (any of them may name the thread; one that waited through a key update only if it does) and a "report due" flag is persisted, so a stale report cannot be sent even if the
+     * After a thread was set aside as a group: inside the capture's own transaction every report that waits loses its row about
+     * the thread and a "report due" flag is persisted, so a stale report cannot be sent even if the
      * process dies; a fresh report follows on its own thread (it waits for the capture's lock) or at the next heartbeat or start.
      * A score already delivered to the parent stays there under the archive's normal deletion rules.
      */
     private fun afterExclusion(ctx: Context, db: FamilyEvidence, titles: List<String>) {
-        val app = ctx.applicationContext; val topic = GuardEngine.getChannelTopic(app)
-        RiskReporter.purgeQueued(app, topic, db) { d, event -> RiskReporter.names(app, topic, d, event, titles) }
+        val app = ctx.applicationContext
+        RiskReporter.withhold(app, GuardEngine.getChannelTopic(app), db, titles)
         prefs(app).edit().putBoolean(REPORT_DUE, true).commit()
         if (!deferFollowUp) background.execute { sendIfDue(app) }
     }
 
+    /**
+     * Child, in the caller's transaction, whatever the agreement says and also for a message that may not be kept: [titles] name a group.
+     * Nothing that is kept or waits names it from now on, except a chat that a notification also called one-to-one.
+     */
+    fun noteGroup(ctx: Context, db: FamilyEvidence, scope: String, titles: List<String>, now: Long) {
+        titles.forEach(db::noteGroupTitle)
+        val groups = titles.filterNot { db.riskDirect(scope, it, now) }
+        groups.forEach { db.forgetRiskThread(scope, it) }
+        RiskReporter.withhold(ctx, scope, db, groups)
+    }
+
     /** Under the child's agreement, in the caller's transaction. An untitled group is titled by its sender's name: what a notification calls `direct` under that name is still kept. */
     fun setGroupAside(ctx: Context, db: FamilyEvidence, scope: String, titles: List<String>, now: Long) {
-        if (titles.count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db, titles)
+        if (titles.count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db, titles.filterNot { db.riskDirect(scope, it, now) })
     }
 
     /** Sends the report that an exclusion or upgrade made due (the flag clears when it was queued). */
@@ -597,7 +611,7 @@ internal object RiskLocal {
         wipeData(ctx)
         if (GuardEngine.isChildMode(ctx)) GuardEngine.skipMissedNotifications(ctx)   // nothing that arrived before goes to another family
         // The family ended: its queued reports could never be delivered. The chat text is already gone, so a failure here leaves nothing private behind.
-        retrying("report") { RiskReporter.purgeQueued(ctx, GuardEngine.getChannelTopic(ctx)) }
+        retrying("report") { FamilyEvidence(ctx).use { RiskReporter.purgeQueued(ctx, GuardEngine.getChannelTopic(ctx), it) } }
         retrying("sent log") { FamilyEvidence(ctx).use { it.clearSentLog(GuardEngine.getChannelTopic(ctx)) } }
         prefs(ctx).edit().remove(POLICY_ID).remove(POLICY_ENABLED).remove(POLICY_METHOD).remove(PARENT_ACCEPTS_TAGS).remove(PARENT_ACCEPTS_PARTLY_READ).remove(PARENT_ACCEPTS_SCREEN_ONLY).remove(PARENT_TEXT_FREE).remove(PAUSED_AT).remove(LAST_RUN).remove(BASELINE)
             .remove(PARENT_POLICY_ID).remove(PARENT_POLICY_ENABLED).remove(PARENT_POLICY_METHOD).remove(PARENT_POLICY_AT).remove(CHANGE_NOTICE).remove(CAPTURE_HELD).remove(POLICY_REPOST).remove(PARENT_IMPORT_REQUEST).remove(IMPORT_LOST).remove(PARENT_FLAGS_SENT).remove(PARENT_RECONSENT_TOLD)
@@ -956,7 +970,6 @@ internal object RiskMessages {
 /** Builds and queues `scores_mode_report`. Carries a score, an account label and times, never message text. */
 internal object RiskReporter {
     const val FULL_RESEND_MS = 24L * 3_600_000L
-    private const val IDS = "scores_report_ids"
     internal const val LAST_REPORT = "scores_last_report_ms"
     /** Child: blind indexes of the chats at 50 or above that the child was already told about. */
     internal const val TOLD = "scores_told_threads"
@@ -990,11 +1003,6 @@ internal object RiskReporter {
         Merged(RiskReportRow("", sentLabel(latest.label), best, if (best != null) null else latest.reason, latest.scoredAt, tags = group.flatMap { it.tags }.toSet(), screenOnly = group.all { it.screenOnly }), group, group.any { it.changed })
     }.sortedBy { it.row.scoredAt }
 
-    /** Entries "scope|id" (older entries also carry a send time, ignored). */
-    private fun tracked(ctx: Context): List<Pair<String, String>> = try {
-        val array = JSONArray(prefs(ctx).getString(IDS, "[]") ?: "[]")
-        (0 until array.length()).map { val p = array.getString(it).split('|'); p[0] to p.getOrElse(1) { "" } }
-    } catch (_: Exception) { emptyList() }
     private fun awaiting(ctx: Context): JSONObject = try { JSONObject(prefs(ctx).getString(AWAITING, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
 
     /**
@@ -1018,48 +1026,47 @@ internal object RiskReporter {
     private fun sentTags(ctx: Context, row: RiskReportRow): Set<String> = if (RiskLocal.parentAcceptsTags(ctx)) row.tags else emptySet()
     private fun sentScreenOnly(ctx: Context, row: RiskReportRow) = row.screenOnly && RiskLocal.parentAcceptsScreenOnly(ctx)
 
-    /** Event ids of the scores reports this phone queued (they may already be delivered). A key update moves a waiting report to the new scope under the same id. */
-    fun queuedEventIds(ctx: Context): List<String> = tracked(ctx).map { "control:${it.second}" }
-    private fun anyWaiting(ctx: Context, scope: String, db: FamilyEvidence) = queuedEventIds(ctx).any { db.hasQueuedEvent(scope, it) }
+    private fun anyWaiting(ctx: Context, scope: String, db: FamilyEvidence) = GuardEngine.waitingReports(ctx, scope, db).isNotEmpty()
     /** For the heartbeat: since when this family's scores reports have waited without a break, or null while none waits. */
     fun unconfirmedSince(ctx: Context, scope: String, db: FamilyEvidence): Long? = prefs(ctx).getLong(UNCONFIRMED, 0L).takeIf { it > 0L && anyWaiting(ctx, scope, db) }
 
-    /**
-     * Deletes scores reports that are still waiting in the outbox. True if any was found. The key update deletes the results behind a
-     * report that waited through it, so that report cannot be made again: it goes only if [moved] says so, and stays tracked otherwise.
-     */
-    fun purgeQueued(ctx: Context, scope: String, within: FamilyEvidence? = null, moved: (FamilyEvidence, String) -> Boolean = { _, _ -> true }): Boolean {
-        val entries = tracked(ctx)
-        if (entries.isEmpty()) return false
-        var found = false
-        val kept = mutableListOf<String>()
-        fun purge(db: FamilyEvidence) {
-            for ((entryScope, id) in entries) {
-                val event = "control:$id"
-                if (entryScope != scope && db.hasQueuedEvent(scope, event) && !moved(db, event)) { kept += "$entryScope|$id"; continue }
-                for (at in setOf(entryScope, scope)) if (db.hasQueuedEvent(at, event)) { db.acknowledgeEvent(at, event); found = true }
-            }
-        }
-        if (within != null) purge(within) else FamilyEvidence(ctx).use { purge(it) }
-        prefs(ctx).edit().putString(IDS, JSONArray(kept).toString()).remove(AWAITING).commit()
-        return found
+    /** Deletes the scores reports that wait in the outbox. */
+    fun purgeQueued(ctx: Context, scope: String, db: FamilyEvidence) {
+        GuardEngine.waitingReports(ctx, scope, db).forEach { db.acknowledgeEvent(scope, it.first) }
+        prefs(ctx).edit().remove(AWAITING).commit()
     }
-    /** A waiting report names one of [titles], or cannot be read. shortcut: it goes whole, with its other chats; rebuild it without that row if this proves too much. */
-    fun names(ctx: Context, scope: String, db: FamilyEvidence, event: String, titles: List<String>): Boolean =
-        GuardEngine.queuedReportLabels(ctx, scope, db, event)?.let { labels -> titles.flatMap { listOf(bare(it), bare("@$it")) }.let { t -> labels.any { bare(it) in t } } } ?: true
-    /** One form for a name as sent and for a title. A title has already lost one "@", so a long one is cut at another place: [names] tries it both ways. */
+    /**
+     * Child, in the caller's transaction: no report that waits names one of [titles]. It keeps its other rows, its time, its place and its
+     * deadline: after a wipe or a key update it is the only place that still holds them. One that cannot be read goes.
+     */
+    fun withhold(ctx: Context, scope: String, db: FamilyEvidence, titles: List<String>) {
+        val names = titles.flatMap { listOf(bare(it), bare("@$it")) }
+        val awaiting = awaiting(ctx); var changed = false
+        for ((event, report) in GuardEngine.waitingReports(ctx, scope, db)) {
+            val rows = report?.let(::rows)
+            val kept = rows?.filterNot { bare(it.optString("account_label")) in names }
+            if (rows != null && rows.size == kept?.size) continue
+            changed = true
+            val next = try { kept?.let { GuardEngine.replaceReport(ctx, scope, db, event, report.put("conversations", JSONArray(it))) } }
+                catch (e: android.database.SQLException) { throw e } catch (_: Exception) { null }
+            if (next == null) db.acknowledgeEvent(scope, event)
+            (awaiting.remove(event.removePrefix("control:")) as? JSONArray)?.let { if (next != null) awaiting.put(next, it) }
+        }
+        if (changed) prefs(ctx).edit().putString(AWAITING, awaiting.toString()).commit()
+    }
+    private fun rows(report: JSONObject): List<JSONObject>? = report.optJSONArray("conversations")?.let { a -> (0 until a.length()).mapNotNull(a::optJSONObject) }
+    /** One form for a name as sent and for a title. A title has already lost one "@", so a long one is cut at another place: [withhold] tries it both ways. */
     private fun bare(name: String) = key(name).trim { it == '@' || it.isWhitespace() }
-
-    private fun track(ctx: Context, scope: String, id: String) {
-        val kept = tracked(ctx).takeLast(63).map { "${it.first}|${it.second}" } + "$scope|$id"
-        prefs(ctx).edit().putString(IDS, JSONArray(kept).toString()).commit()
+    /** Whether [now] says about every chat in [report] at least what the report says: the same score or a higher one. A report that cannot be read says nothing. */
+    private fun covered(report: JSONObject?, now: List<Merged>): Boolean = report?.let(::rows).orEmpty().all { row ->
+        now.any { key(it.row.label) == key(row.optString("account_label")) && (row.isNull("score") || (it.row.score ?: -1.0) >= row.optDouble("score")) }
     }
 
     /**
      * Sends the state plus every conversation row that changed since it was last sent (200 per record). Rows go out only
      * while consent is `accepted`; otherwise the record is state-only. The whole build-and-queue runs under the session
-     * lock, so rows cannot be queued after a withdrawal. A newer report replaces any older one still queued, except one that waited through a key update (the parent
-     * orders state by send time); rows are resent in full only after such an undelivered report was purged. A QR-paired child marks
+     * lock, so rows cannot be queued after a withdrawal. A newer report with every current row replaces an older one still queued that says
+     * nothing more (the parent orders state by send time); any other one stays: it is the only copy of what it says. A QR-paired child marks
      * rows sent only on the parent's receipt for the report that carried them ([confirmed]); until then they go out again. True if all records were queued.
      */
     private fun attention(score: Double?) = score != null && ScoresUi.whole(score) >= ScoresUi.NEEDS_ATTENTION_FROM
@@ -1076,12 +1083,11 @@ internal object RiskReporter {
             val told = told(app).intersect(high)
             // A replacement does not restart the age the heartbeat reports: it runs from the first report sent while none waited.
             if (GuardEngine.childQrPaired(app) && !anyWaiting(app, scope, db)) prefs(app).edit().putLong(UNCONFIRMED, now).commit()
-            // An older queued report is replaced only by one that carries rows again. With no rows to carry (after a wipe, or
-            // without consent) it stays queued, so the scores it holds still reach the parent.
-            val replacing = RiskLocal.consentState(app) == "accepted" && db.riskReportRows(scope, now).isNotEmpty()
-            val discarded = (replacing && purgeQueued(app, scope, db) { _, _ -> false }) || prefs(app).getBoolean(RiskLocal.REPORT_DUE, false)
-            if (discarded) db.resetRiskSent(scope)
-            val merged = if (RiskLocal.consentState(app) == "accepted" && GuardEngine.monitoringNoticeAllowed(app)) merge(db.riskReportRows(scope, now)).filter { it.changed } else emptyList()
+            fun current() = if (RiskLocal.consentState(app) == "accepted" && GuardEngine.monitoringNoticeAllowed(app)) merge(db.riskReportRows(scope, now)) else emptyList()
+            // With no rows to carry (after a wipe, or without consent) every older report stays queued.
+            val replaced = current().let { all -> if (all.isEmpty()) emptyList() else GuardEngine.waitingReports(app, scope, db).filter { covered(it.second, all) } }
+            if (replaced.isNotEmpty() || prefs(app).getBoolean(RiskLocal.REPORT_DUE, false)) db.resetRiskSent(scope)
+            val merged = current().filter { it.changed }
             val unknown = db.riskUnknownCount(scope, now)
             reached = merged.any { attention(it.row.score) && it.members.none { m -> m.thread in told } }
             val partly = db.riskPartialCount(scope, now)
@@ -1093,12 +1099,15 @@ internal object RiskReporter {
                         if (sentScreenOnly(app, m.row)) put("screen_only", true) })
                 val payload = JSONObject().put("type", "scores_mode_report").put("sent_at_ms", now).put("state", stateJson(app, unknown, partly)).put("conversations", conversations)
                 val id = GuardEngine.queueScoresReport(app, payload) ?: return@withSessionLock false
-                track(app, scope, id)
                 val sent = chunk.flatMap { m -> m.members.map { it.thread to it.signature(RiskLocal.parentAcceptsTags(app), sentScreenOnly(app, m.row)) } }
                 if (!GuardEngine.childQrPaired(app)) db.markRiskSent(scope, sent)
                 else if (sent.isNotEmpty()) prefs(app).edit().putString(AWAITING, awaiting(app).put(id, JSONArray(sent.map { JSONArray(listOf(it.first, it.second)) })).toString()).commit()
             }
-            prefs(app).edit().putStringSet(TOLD, told + merged.flatMap { it.members }.map { it.thread }.filter { it in high }).commit()
+            // Only now that the new one is queued: until then an interruption leaves the older one.
+            replaced.forEach { db.acknowledgeEvent(scope, it.first) }
+            val waiting = db.queuedControls(scope); val awaiting = awaiting(app)
+            awaiting.keys().asSequence().toList().filter { "control:$it" !in waiting }.forEach(awaiting::remove)
+            prefs(app).edit().putString(AWAITING, awaiting.toString()).putStringSet(TOLD, told + merged.flatMap { it.members }.map { it.thread }.filter { it in high }).commit()
         }
         prefs(app).edit().putLong(LAST_REPORT, now).commit()
         if (reached) TeenNotice.tell(app, TeenNotice.Kind.SCORES)

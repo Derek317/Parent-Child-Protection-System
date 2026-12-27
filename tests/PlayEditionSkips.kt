@@ -51,7 +51,7 @@ internal object PlayEditionSkips {
                 withoutACurrentAgreementAnAlertCarriesNothingNew aGroupNoticeWithoutAMessageListNeverSendsItsTitleNorDoesALaterScreenRead
                 aTitleThatWasAGroupsBeforeScoresOnlyModeOrAKeyUpdateIsStillNotSent withoutACurrentAgreementTheWriterInAGroupIsNotNamed
             ScoresGroupRuleTest: aChatOnTheScreenThatNoNotificationHasNamedYetGetsANeutralName aScreenReadUnderAGroupsTitleIsNeverStoredAlsoWhenAPrivateChatHasThatName aGroupWithTheTitleOfAPrivateChatDoesNotEndThatChatsAnalysis aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle
-            ScoresModeChildTest: aLongThreadIsScoredInBlocksOf30WithTheExactPrompt theMessageLimitPerThreadAndFourteenDaysAreEnforced
+            ScoresModeChildTest: aLongThreadIsScoredInBlocksOf30WithTheExactPrompt aWaitingReportThatNamesAGroupGoesOnWithItsOtherScores theReceiptForAReportWithoutTheGroupMarksItsOtherChatsSent aWaitingReportIsKnownFromTheOutboxAlone aGroupLearntWhileNothingMayBeKeptIsNotNamedByAWaitingReportOrALaterOne theMessageLimitPerThreadAndFourteenDaysAreEnforced
                 aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes aNewerReportDoesNotReplaceTheOneThatWaitedDuringAKeyUpdate
                 aReportThatWaitedDuringAKeyUpdateIsAlsoPurgedWhenItsChatTurnsOutToBeAGroup aReportThatWaitedDuringAKeyUpdateStaysWhenAnotherChatIsAGroup aGroupTitleWithMoreThanOneAtSignIsFoundInAReportThatWaitedDuringAKeyUpdate
                 aGroupKnownByNotificationIsAlsoSetAsideWhenItsTitleIsReadFromTheScreen

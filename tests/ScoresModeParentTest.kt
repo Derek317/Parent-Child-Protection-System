@@ -507,6 +507,29 @@ class ScoresModeParentTest {
         assertEquals("nothing to show, no sound", 0, takes(90.0, now - 175 * hours, now)); assertNull(alice(now))
         assertEquals("the next one sounds", 1, takes(90.0, now, now)); assertEquals(90.0, alice(now)!!, 0.0001)
     }
+    /** The newer report came first; the older one was dated by a clock that has been set right since. */
+    @Test fun aReportDatedAheadLowersNoScoreButMayRaiseIt() {
+        val t = System.currentTimeMillis() - 30 * hours; takes(90.0, t + hours, t + hours)
+        takes(20.0, t + 20 * hours, t + 2 * hours); assertEquals(90.0, alice(t + 3 * hours)!!, 0.0001)
+        takes(95.0, t + 21 * hours, t + 3 * hours); assertEquals(95.0, alice(t + 4 * hours)!!, 0.0001)
+        takes(20.0, t + 4 * hours, t + 5 * hours); assertEquals("dated before the one stored while the clock was ahead", 95.0, alice(t + 6 * hours)!!, 0.0001)
+    }
+    @Test fun aDeletedScoreThatIsSentAgainIsNotShownAndOtherScoresAre() {
+        val now = System.currentTimeMillis(); val reason = { FamilyEvidence(ctx).use { it.riskScores(scope) }.single().reviewReason }
+        assertEquals(1, takes(80.5, now - hours, now)); FamilyEvidence(ctx).use { it.deleteArchive(scope) }
+        val next = System.currentTimeMillis() + 1_000
+        assertEquals("no sound", 0, takes(80.5, next, next)); assertNull(alice(next)); assertEquals(RiskScoreRow.DELETED, reason())
+        FamilyEvidence(ctx).use { it.deleteArchive(scope) }
+        takes(80.5, next + 9_000, next + 9_000); assertNull("also after a second deletion", alice(next + 9_000))
+        takes(60.25, next + 10_000, next + 10_000); assertEquals("a lower one once the deleted one is too old", 60.25, alice(next + 10_000)!!, 0.0001)
+        takes(85.0, next + 11_000, next + 11_000); assertEquals(85.0, alice(next + 11_000)!!, 0.0001)
+    }
+    @Test fun aDeletedScoreInAReportThatWaitedThroughAKeyUpdateIsNotShown() {
+        val now = System.currentTimeMillis(); takes(80.5, now - hours, now); FamilyEvidence(ctx).use { it.deleteArchive(scope) }
+        GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true)
+        assertEquals(0, takes(80.5, now + 20 * hours, now + 60_000)); assertNull(alice(now + 60_000))
+        FamilyEvidence(ctx).use { it.readableDatabase.rawQuery("SELECT label FROM risk_tombstones", null).use { c -> assertTrue(c.moveToFirst()); assertFalse(c.getString(0).contains("80.5") || c.getString(0).contains("alice")) } }
+    }
     /** One damaged row must not stop the reports that follow. */
     @Test fun aStoredScoreThatCannotBeOpenedBlocksNoReport() {
         val t = System.currentTimeMillis() - 30 * hours; takes(20.0, t, t)

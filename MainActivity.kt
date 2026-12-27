@@ -233,7 +233,7 @@ object GuardEngine {
         fun note() = synchronized(pollLock) { FamilyEvidence(ctx).use { db ->
             val sql = db.writableDatabase; sql.beginTransaction()
             try {
-                titles.forEach(db::noteGroupTitle)
+                RiskLocal.noteGroup(ctx, db, getChannelTopic(ctx), titles, System.currentTimeMillis())
                 if (collectionAllowed(ctx) && RiskLocal.contentFree(ctx) && RiskLocal.consentState(ctx) == "accepted") RiskLocal.setGroupAside(ctx, db, getChannelTopic(ctx), titles, System.currentTimeMillis())
                 sql.setTransactionSuccessful()
             } finally { sql.endTransaction() }
@@ -2102,7 +2102,7 @@ object GuardEngine {
                             val c=rows[index]
                             if(c.text.isBlank())continue
                             val contact=if(c.conversationKind=="group")c.author else c.conversation
-                            if(c.conversationKind=="group")RiskLocal.groupTitles(c.conversation,c.author).forEach(db::noteGroupTitle)
+                            if(c.conversationKind=="group")RiskLocal.noteGroup(ctx,db,scope,RiskLocal.groupTitles(c.conversation,c.author),now)
                             val r=ConversationCapture.record(c,now,contact.isNotBlank() && isTrustedSender(ctx,contact,c.text),contact.isNotBlank() && isFlaggedOffender(ctx,contact))
                                 .put("policy_id",pendingCapturePolicy(ctx)).put("child_self_handle",getChildSelfHandle(ctx)).put("capture_order",orderBase+ordinal+1)
                                 .put("possible_duplicate",c.possibleDuplicate || (windowKey!=null && previous.isNotEmpty() && indices.size==rows.size))
@@ -2613,10 +2613,7 @@ object GuardEngine {
             val eventId="control:$commandId"
             // A QR-paired child's scores report waits for the parent's receipt (DeliveryHealth counts it; RiskReporter.confirmed).
             val waits=type=="scores_mode_report" && childQrPaired(ctx)
-            // A child's control record after a QR pairing travels as a signed record instead of the relay_control envelope.
-            val wrapped=(if(parentCommand)null else signedForParent(ctx,payload.toString(),eventId,if(waits)true else null))
-                ?: JSONObject().put("type","alert").put("event_id",eventId).put("relay_control",true).put("envelope",envelope)
-            val frames=AlertFrames.split(wrapped).mapIndexed{index,frame->"$eventId:$index" to encryptPayload(token,frame.toString())}
+            val frames=controlFrames(token,eventId,envelope,if(parentCommand)null else signedForParent(ctx,payload.toString(),eventId,if(waits)true else null))
             synchronized(pollLock) {
                 check(captureRelaySession(ctx)==origin)
                 FamilyEvidence(ctx).use{it.enqueueBatch(topic,frames,waitForReceipt=waits,role=origin.first,kind=if(type=="alert_receipt")"receipt" else "control",content=(payload.optJSONArray("conversations")?.length() ?: 0)>0)}
@@ -2681,25 +2678,34 @@ object GuardEngine {
         }
         FamilyEvidence(ctx).use{it.acknowledgeEvent(scope,event)}
     }
-    private fun queuedRecord(ctx:Context,scope:String,frame:PendingEvidence):JSONObject? {
-        val token=relayRouteTokens(ctx).firstOrNull{getChannelTopicForToken(it)==scope} ?: return null
-        var outer=decryptPayload(token,frame.wire) ?: return null
-        // A long record travels in parts, whose own type says nothing.
-        if(outer.optString("type")=="alert_fragment")outer=AlertFrames.join(FamilyEvidence(ctx).use{it.eventWires(scope,frame.id.substringBeforeLast(':'))}.mapNotNull{decryptPayload(token,it)}) ?: return null
-        return outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
-    }
-    /** Child: the chat names in a waiting scores report, or null if it cannot be read. [db] may be inside a transaction. */
-    internal fun queuedReportLabels(ctx:Context,scope:String,db:FamilyEvidence,event:String):List<String>? = try {
-        val token=getOrCreateFamilyToken(ctx)
+    /** A child's control record after a QR pairing travels as a signed record instead of the relay_control envelope. */
+    private fun controlFrames(token:String,eventId:String,envelope:JSONObject,signed:JSONObject?):List<Pair<String,String>> =
+        AlertFrames.split(signed ?: JSONObject().put("type","alert").put("event_id",eventId).put("relay_control",true).put("envelope",envelope))
+            .mapIndexed{index,frame->"$eventId:$index" to encryptPayload(token,frame.toString())}
+    /** Child: what a waiting event says, or null if it cannot be read. A long record travels in parts, whose own type says nothing. [db] may be inside a transaction. */
+    private fun queuedRecord(ctx:Context,scope:String,db:FamilyEvidence,event:String):JSONObject? = try {
+        val token=prefs(ctx).getString("family_uuid_token","").orEmpty();require(getChannelTopicForToken(token)==scope)   // no lock: the relay's own thread asks too
         val parts=db.eventWires(scope,event).map{decryptPayload(token,it) ?: error("unreadable")}
         val outer=parts.singleOrNull()?.takeIf{it.optString("type")!="alert_fragment"} ?: AlertFrames.join(parts) ?: error("incomplete")
         val record=outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
-        (record.optJSONObject("envelope") ?: record).getJSONArray("conversations").let{rows->(0 until rows.length()).map{rows.getJSONObject(it).getString("account_label")}}
+        record.optJSONObject("envelope") ?: record
     } catch(_:Exception){null}
+    /** A control record that cannot be read counts as one. */
+    private fun isScoresReport(record:JSONObject?):Boolean = record==null || record.optString("type")=="scores_mode_report"
+    /** Child: the scores reports that wait, oldest first, read from the outbox itself: a list kept beside it could miss one after a crash. Null: it cannot be read. */
+    internal fun waitingReports(ctx:Context,scope:String,db:FamilyEvidence):List<Pair<String,JSONObject?>> =
+        db.queuedControls(scope).map{it to queuedRecord(ctx,scope,db,it)}.filter{isScoresReport(it.second)}
+    /** Child, in the caller's transaction: [report] goes out in place of the waiting [event], signed under a new command id, which is returned. */
+    internal fun replaceReport(ctx:Context,scope:String,db:FamilyEvidence,event:String,report:JSONObject):String {
+        val id=UUID.randomUUID().toString();val next="control:$id";report.put("scope",scope).put("command_id",id)
+        val signed=signedForParent(ctx,report.toString(),next,if(childQrPaired(ctx))true else null)
+        db.replaceQueued(scope,event,next,controlFrames(getOrCreateFamilyToken(ctx),next,report,signed))
+        return id
+    }
     /** What carries or comes from messages waits while the child has private time; check-ins, notices and settings do not. */
     internal fun waitsForPrivateTime(ctx:Context,scope:String,frame:PendingEvidence):Boolean {
         if(!isChildMode(ctx) || !isTemporarilyUnlocked(ctx))return false
-        if(frame.kind=="control")return frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx)
+        if(frame.kind=="control")return FamilyEvidence(ctx).use{isScoresReport(queuedRecord(ctx,scope,it,frame.id.substringBeforeLast(':')))}
         return FamilyEvidence(ctx).use{it.carriesContent(scope,frame.id)}   // a long record travels in parts, whose own type says nothing
     }
     private fun dueNow(app:Context,token:String,role:String,hold:OutboxHold?):List<PendingEvidence> {
@@ -2709,9 +2715,10 @@ object GuardEngine {
         return FamilyEvidence(app).use{it.due(scope,System.currentTimeMillis(),role,most,hold)}.filterNot{waitsForPrivateTime(app,scope,it)}
     }
     private fun sentKind(ctx:Context,scope:String,frame:PendingEvidence):String? {
-        if(frame.kind=="control")return if(frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx))"score_report" else "control"
-        if(frame.kind !in setOf("data","urgent"))return null
-        val record=queuedRecord(ctx,scope,frame) ?: return "unknown"   // listed all the same: the log names every record
+        if(frame.kind !in setOf("control","data","urgent"))return null
+        val queued=FamilyEvidence(ctx).use{queuedRecord(ctx,scope,it,frame.id.substringBeforeLast(':'))}
+        if(frame.kind=="control")return if(isScoresReport(queued))"score_report" else "control"
+        val record=queued ?: return "unknown"   // listed all the same: the log names every record
         val reason=record.optString("reason")
         return when {
             record.optString("type")!="alert" -> "message"

@@ -85,7 +85,7 @@ class WordingTruthTest : UploadTestBase() {
     @Test fun oneThingIsCountedInTheSingular() {
         parent(); ShotSupport.enable(); Lang.choose(ctx, "en"); val now = System.currentTimeMillis()
         ShotSupport.report(rows = listOf(ScoresReportRow("test_account_a", 91.0, null, now - 1000), ScoresReportRow("test_account_b", null, "insufficient_context", now - 2000)))
-        val one = shown("scores"); assertTrue(one, one.contains("1 chat has a score of 50 or above and is worth a look. 1 more chat needs review (the model could not give a score)."))
+        val one = shown("scores"); assertTrue(one, one.contains("1 chat has a score of 50 or above and is worth a look. 1 more chat needs review (no score is shown)."))
         parent(); ShotSupport.enable(); Lang.choose(ctx, "en"); ShotSupport.report(rows = ShotSupport.rows()); val two = shown("scores"); assertTrue(two, two.contains("2 chats have a score of 50 or above and are worth a look. 1 more chat needs review"))
         assertEquals("1 alert", count(1, "alert", "alerts")); assertEquals("0 alerts", count(0, "alert", "alerts"))
     }
