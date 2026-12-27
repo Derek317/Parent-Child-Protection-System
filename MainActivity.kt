@@ -229,12 +229,12 @@ object GuardEngine {
         }, waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
     /** Child: a notification without a record of its own showed this title as a group's. What scores-only mode kept under it goes, as with any group. */
-    fun noteGroupTitles(ctx: Context, titles: List<String>) {
+    fun noteGroupTitles(ctx: Context, titles: List<String>, sender: String) {
         fun note() = synchronized(pollLock) { FamilyEvidence(ctx).use { db ->
             val sql = db.writableDatabase; sql.beginTransaction()
             try {
                 titles.forEach(db::noteGroupTitle)
-                if (collectionAllowed(ctx) && RiskLocal.contentFree(ctx) && RiskLocal.consentState(ctx) == "accepted") RiskLocal.setGroupAside(ctx, db, getChannelTopic(ctx), titles, System.currentTimeMillis())
+                if (collectionAllowed(ctx) && RiskLocal.contentFree(ctx) && RiskLocal.consentState(ctx) == "accepted") RiskLocal.setGroupAside(ctx, db, getChannelTopic(ctx), titles, System.currentTimeMillis(), sender)
                 sql.setTransactionSuccessful()
             } finally { sql.endTransaction() }
         } }
@@ -3567,7 +3567,7 @@ class IgNotificationListener : NotificationListenerService() {
         // "friend: child" can be the child's reply: no record of it, whatever the chat is called.
         val mine=title.split(':','：').any{own(it.trim())}
         if(conversation.isBlank() || plain!=null && mine) {
-            if(conversationKind=="group" && conversation.isNotBlank())GuardEngine.noteGroupTitles(this,RiskLocal.groupTitles(conversation,title))
+            if(conversationKind=="group" && conversation.isNotBlank())GuardEngine.noteGroupTitles(this,RiskLocal.groupTitles(conversation,title),title)
             if(plain!=null && GuardEngine.keywordMatch(plain))GuardEngine.reportOnce(this,"$title|${sbn.postTime}|$plain",Long.MAX_VALUE,textFree) { id ->
                 GuardEngine.sendAlertFromChild(this,"sexual_or_grooming_content",RiskLocal.screenAlertName(this,title),if(mine)"" else plain,eventId=id,fromNotification=true,expectedSession=observationSession,
                     extra=if(mine)JSONObject().put("same_name",true) else null)

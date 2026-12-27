@@ -460,16 +460,17 @@ internal object RiskLocal {
      * process dies; a fresh report follows on its own thread (it waits for the capture's lock) or at the next heartbeat or start.
      * A score already delivered to the parent stays there under the archive's normal deletion rules.
      */
-    private fun afterExclusion(ctx: Context, db: FamilyEvidence, titles: List<String>) {
+    private fun afterExclusion(ctx: Context, db: FamilyEvidence, titles: List<String>, sender: String = "") {
         val app = ctx.applicationContext; val topic = GuardEngine.getChannelTopic(app)
-        RiskReporter.purgeQueued(app, topic, db) { d, event -> RiskReporter.names(app, topic, d, event, titles) }
+        // An untitled group goes by its sender's name; in a report from before the key update that name is their private chat.
+        RiskReporter.purgeQueued(app, topic, db) { d, event -> RiskReporter.names(app, topic, d, event, titles - nameKey(sender)) }
         prefs(app).edit().putBoolean(REPORT_DUE, true).commit()
         if (!deferFollowUp) background.execute { sendIfDue(app) }
     }
 
     /** Under the child's agreement, in the caller's transaction. An untitled group is titled by its sender's name: what a notification calls `direct` under that name is still kept. */
-    fun setGroupAside(ctx: Context, db: FamilyEvidence, scope: String, titles: List<String>, now: Long) {
-        if (titles.count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db, titles)
+    fun setGroupAside(ctx: Context, db: FamilyEvidence, scope: String, titles: List<String>, now: Long, sender: String) {
+        if (titles.count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db, titles, sender)
     }
 
     /** Sends the report that an exclusion or upgrade made due (the flag clears when it was queued). */
@@ -495,7 +496,7 @@ internal object RiskLocal {
             val kind = r.optString("conversation_kind", "unknown")
             val direction = r.optString("direction")
             if (kind == "group") {
-                setGroupAside(ctx, db, scope, groupTitles(r), now)
+                setGroupAside(ctx, db, scope, groupTitles(r), now, r.optString("author"))
                 return true
             }
             // Only group and unknown records keep a marker alive; a direct record never does, so a wrong marker can lapse.
@@ -1062,8 +1063,8 @@ internal object RiskReporter {
     /**
      * Sends the state plus every conversation row that changed since it was last sent (200 per record). Rows go out only
      * while consent is `accepted`; otherwise the record is state-only. The whole build-and-queue runs under the session
-     * lock, so rows cannot be queued after a withdrawal. A newer report replaces any older one still queued (the parent
-     * orders state by send time); rows are resent in full only after such an undelivered report was purged. A QR-paired child marks
+     * lock, so rows cannot be queued after a withdrawal. A newer report replaces an older one still queued, except one that
+     * waited through a key update; rows are resent in full only after such an undelivered report was purged. A QR-paired child marks
      * rows sent only on the parent's receipt for the report that carried them ([confirmed]); until then they go out again. True if all records were queued.
      */
     private fun attention(score: Double?) = score != null && ScoresUi.whole(score) >= ScoresUi.NEEDS_ATTENTION_FROM

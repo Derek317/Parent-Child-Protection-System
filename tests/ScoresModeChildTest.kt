@@ -1367,9 +1367,9 @@ class ScoresModeChildTest {
             .put("ts_ms", System.currentTimeMillis()).put("new_token", next).put("new_pin", FamilySecurity.passwordVerifier(QrPairing.PASSWORD))))
         assertEquals("the key changed", next, token); assertEquals("the report waits under the new key", chats.toSet(), reportedNames())
     }
-    private fun seenAsAGroup(title: String) {
+    private fun seenAsAGroup(title: String, author: String = "ben") {
         RiskLocal.deferFollowUp = true
-        try { capture(note(title, "two ${secret}", "incoming", 1000, kind = "group", author = "ben")) } finally { RiskLocal.deferFollowUp = false }
+        try { capture(note(title, "two ${secret}", "incoming", 1000, kind = "group", author = author)) } finally { RiskLocal.deferFollowUp = false }
     }
     @Test fun aReportThatWaitedDuringAKeyUpdateIsAlsoPurgedWhenItsChatTurnsOutToBeAGroup() {
         waitsThroughAKeyUpdate("Team"); seenAsAGroup("@team")
@@ -1380,6 +1380,12 @@ class ScoresModeChildTest {
         waitsThroughAKeyUpdate("keep"); seenAsAGroup("team")
         assertEquals("the scores can still reach the parent", setOf("keep"), reportedNames())
         seenAsAGroup("keep"); assertEquals("and it is still known as a score report", emptySet<String>(), reportedNames())
+    }
+    /** An untitled group shows its sender's name as its title: that names no group. "title: writer" as one text does. */
+    @Test fun aReportThatWaitedDuringAKeyUpdateStaysWhenItsPersonWritesInAnUntitledGroup() {
+        waitsThroughAKeyUpdate("pal"); seenAsAGroup("Pal", author = "Pal")
+        assertEquals("the private chat's score can still reach the parent", setOf("pal"), reportedNames())
+        seenAsAGroup("pal: ben", author = "pal: ben"); assertEquals(emptySet<String>(), reportedNames())
     }
     @Test fun aNewerReportDoesNotReplaceTheOneThatWaitedDuringAKeyUpdate() {
         waitsThroughAKeyUpdate("keep")

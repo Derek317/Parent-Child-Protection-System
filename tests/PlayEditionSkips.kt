@@ -53,7 +53,7 @@ internal object PlayEditionSkips {
             ScoresGroupRuleTest: aChatOnTheScreenThatNoNotificationHasNamedYetGetsANeutralName aScreenReadUnderAGroupsTitleIsNeverStoredAlsoWhenAPrivateChatHasThatName aGroupWithTheTitleOfAPrivateChatDoesNotEndThatChatsAnalysis aPlainGroupIsStillSetAsideWithEverythingKeptUnderItsTitle
             ScoresModeChildTest: aLongThreadIsScoredInBlocksOf30WithTheExactPrompt theMessageLimitPerThreadAndFourteenDaysAreEnforced
                 aDirectRecordNeverKeepsASetAsideMarkerAliveButAGroupOrUnknownRecordDoes aNewerReportDoesNotReplaceTheOneThatWaitedDuringAKeyUpdate
-                aReportThatWaitedDuringAKeyUpdateIsAlsoPurgedWhenItsChatTurnsOutToBeAGroup aReportThatWaitedDuringAKeyUpdateStaysWhenAnotherChatIsAGroup
+                aReportThatWaitedDuringAKeyUpdateIsAlsoPurgedWhenItsChatTurnsOutToBeAGroup aReportThatWaitedDuringAKeyUpdateStaysWhenAnotherChatIsAGroup aReportThatWaitedDuringAKeyUpdateStaysWhenItsPersonWritesInAnUntitledGroup
                 aGroupKnownByNotificationIsAlsoSetAsideWhenItsTitleIsReadFromTheScreen
                 aMessageReadByNotificationAndScreenIsKeptOnceAndIdenticalMessagesStayTwo
                 aMethodChangeAsksAgainAndTheAgreedMethodStaysInEffectMeanwhile aNotificationMatchesAScreenReadWhateverTheGap
