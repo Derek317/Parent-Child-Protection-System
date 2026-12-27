@@ -527,6 +527,9 @@ class ScoresModeParentTest {
     @Test fun aDeletedScoreInAReportThatWaitedThroughAKeyUpdateIsNotShown() {
         val now = System.currentTimeMillis(); takes(80.5, now - hours, now); FamilyEvidence(ctx).use { it.deleteArchive(scope) }
         GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true)
+        val other = ScoresReportCodec.parse(report(listOf(row("bob", 80.5, now + 60_000)), now + 60_000), scope, now + 60_000)!!
+        assertEquals("the same score in another chat sounds and is shown", 1, FamilyEvidence(ctx).use { it.storeScoresReport(scope, other, now + 60_000) })
+        assertEquals(80.5, scores().single().score!!, 0.0001); FamilyEvidence(ctx).use { it.writableDatabase.delete("risk_scores", null, null) }
         assertEquals(0, takes(80.5, now + 20 * hours, now + 60_000)); assertNull(alice(now + 60_000))
         FamilyEvidence(ctx).use { it.readableDatabase.rawQuery("SELECT label FROM risk_tombstones", null).use { c -> assertTrue(c.moveToFirst()); assertFalse(c.getString(0).contains("80.5") || c.getString(0).contains("alice")) } }
     }
