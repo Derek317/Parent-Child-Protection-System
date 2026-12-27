@@ -28,7 +28,7 @@ How it works
 
 What the teen controls
 - The teen must agree on their own phone before anything is analysed.
-- "What my parent sees" shows the teen the scores, account names and labels last sent.
+- "What my parent sees" shows the teen the scores, account names and labels that the parent's phone last confirmed as received.
 - "Sent log" lists what the phone has sent, by type and time: the latest 200 entries, for 30 days.
 - The teen can pause or withdraw at any time. The parent is told.
 - During a temporary unlock nothing is analysed and no score is sent; check-ins without content continue.

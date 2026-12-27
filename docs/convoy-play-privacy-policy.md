@@ -44,7 +44,7 @@ This also holds when only the parent's phone has this edition and the teen's pho
 
 ## What the teen can see and control
 
-- **What my parent sees** shows the scores, account names and risk labels last sent.
+- **What my parent sees** shows the scores, account names and risk labels that the parent's phone last confirmed as received.
 - **Sent log** lists the type and time of each record sent to the parent, without content, for at most 200 entries and 30 days.
 - The teen can **pause** (storing and analysis stop at once, stored messages are kept, the parent is told) or **withdraw** (the stored chat text on the teen's phone is deleted and the parent is told) at any time.
 - When a chat's score reaches 50 for the first time, or again after falling below 50, and goes to the parent, the teen's phone says so, says it can be wrong, and links to a help page (999 and the Anti-Scam Helpline 18222). Any other later score of the same chat is only listed in the Sent log.
@@ -135,7 +135,7 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 
 ## 青少年可以看到及控制甚麼
 
-- **家長看到甚麼** 顯示最近傳送的分數、帳戶名稱及風險標籤。
+- **家長看到甚麼** 顯示家長手機上次確認收到的分數、帳戶名稱及風險標籤。
 - **已傳送記錄** 列出每項傳送給家長的記錄的類型及時間，不含內容，最多 200 項及 30 天。
 - 青少年可隨時 **暫停**（儲存及分析即時停止，已儲存的訊息保留，家長會獲告知）或 **撤回**（刪除青少年手機上儲存的對話文字，家長會獲告知）。
 - 當某個對話的分數首次達到 50 分，或跌穿 50 分後再次達到，並傳給家長時，青少年的手機會說明此事、說明它可能出錯，並連結至協助頁面（999 及防騙易熱線 18222）。同一對話之後的其他分數只會列在已傳送記錄。
