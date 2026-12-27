@@ -2688,10 +2688,18 @@ object GuardEngine {
         if(outer.optString("type")=="alert_fragment")outer=AlertFrames.join(FamilyEvidence(ctx).use{it.eventWires(scope,frame.id.substringBeforeLast(':'))}.mapNotNull{decryptPayload(token,it)}) ?: return null
         return outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
     }
+    /** Child: the chat names in a waiting scores report, or null if it cannot be read. [db] may be inside a transaction. */
+    internal fun queuedReportLabels(ctx:Context,scope:String,db:FamilyEvidence,event:String):List<String>? = try {
+        val token=getOrCreateFamilyToken(ctx)
+        val parts=db.eventWires(scope,event).map{decryptPayload(token,it) ?: error("unreadable")}
+        val outer=parts.singleOrNull()?.takeIf{it.optString("type")!="alert_fragment"} ?: AlertFrames.join(parts) ?: error("incomplete")
+        val record=outer.optString("child_signed").takeIf{it.isNotEmpty()}?.let{JSONObject(it)} ?: outer
+        (record.optJSONObject("envelope") ?: record).getJSONArray("conversations").let{rows->(0 until rows.length()).map{rows.getJSONObject(it).getString("account_label")}}
+    } catch(_:Exception){null}
     /** What carries or comes from messages waits while the child has private time; check-ins, notices and settings do not. */
     internal fun waitsForPrivateTime(ctx:Context,scope:String,frame:PendingEvidence):Boolean {
         if(!isChildMode(ctx) || !isTemporarilyUnlocked(ctx))return false
-        if(frame.kind=="control")return frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx,scope)
+        if(frame.kind=="control")return frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx)
         return FamilyEvidence(ctx).use{it.carriesContent(scope,frame.id)}   // a long record travels in parts, whose own type says nothing
     }
     private fun dueNow(app:Context,token:String,role:String,hold:OutboxHold?):List<PendingEvidence> {
@@ -2701,7 +2709,7 @@ object GuardEngine {
         return FamilyEvidence(app).use{it.due(scope,System.currentTimeMillis(),role,most,hold)}.filterNot{waitsForPrivateTime(app,scope,it)}
     }
     private fun sentKind(ctx:Context,scope:String,frame:PendingEvidence):String? {
-        if(frame.kind=="control")return if(frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx,scope))"score_report" else "control"
+        if(frame.kind=="control")return if(frame.id.substringBeforeLast(':') in RiskReporter.queuedEventIds(ctx))"score_report" else "control"
         if(frame.kind !in setOf("data","urgent"))return null
         val record=queuedRecord(ctx,scope,frame) ?: return "unknown"   // listed all the same: the log names every record
         val reason=record.optString("reason")
@@ -3078,7 +3086,8 @@ object GuardEngine {
                     // The Google Play edition takes no message text in, also not from a child phone that does not know yet that it need not send any.
                     if(!captureServicesAvailable && RiskLocal.aboutAContact(inner.optString("reason")) && inner.optString("text").isNotEmpty())inner.put("text","").put("content_free",true)
                     val inserted = recordParentAlert(ctx, inner, "relay:$msgId") {
-                        if(ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert")onNewAlertForParent?.invoke(inner)
+                        // The record is stored: a notification that Android refuses must not stop what follows, because the record is no longer new when it comes again.
+                        if(ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert")try{onNewAlertForParent?.invoke(inner)}catch(e:Exception){android.util.Log.w("IGGuard","Alert notification failed: ${e.javaClass.simpleName}")}
                     }
                     sendDeliveryReceipt(ctx,inner.optString("event_id"),inner.optBoolean("receipt_requested"))
                     if (!inserted) return RelayConsumption.CONSUMED

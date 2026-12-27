@@ -1342,6 +1342,43 @@ class ScoresModeChildTest {
             assertFalse(prefs.getBoolean("scores_report_due", false)); assertTrue(names("keep")); assertFalse(names("team"))
         } finally { RiskLocal.deferFollowUp = false }
     }
+    /** The chats named in the waiting reports of a QR-paired child. */
+    private fun reportedNames() = outbox().filter { it.has("child_signed") }.map { JSONObject(it.getString("child_signed")) }.filter { it.optString("type") == "scores_mode_report" }
+        .flatMap { r -> r.getJSONArray("conversations").let { c -> (0 until c.length()).map { c.getJSONObject(it).getString("account_label") } } }.toSet()
+    /** A paired child whose report about [chats] still waits when the parent's signed key update arrives. */
+    private fun waitsThroughAKeyUpdate(vararg chats: String) {
+        GuardEngine.setRole(ctx, "unconfigured"); authority = FamilySecurity.newSigningIdentity(); QrPairing.pairChild(ctx, authority)
+        val policy = UUID.randomUUID().toString()
+        prefs.edit().putString("capture_policy_id", policy).putString("capture_local_ack_id", policy).commit(); activate()
+        for (chat in chats) capture(note(chat, "one ${secret}", "incoming", 3000, author = chat, kind = "direct"))
+        runBatch(); assertEquals("queued before the key update", chats.toSet(), reportedNames())
+        val next = UUID.randomUUID().toString()
+        assertEquals(RelayConsumption.CONSUMED, receiveSigned(JSONObject().put("type", "key_rotated").put("scope", scope).put("command_id", UUID.randomUUID().toString())
+            .put("ts_ms", System.currentTimeMillis()).put("new_token", next).put("new_pin", FamilySecurity.passwordVerifier(QrPairing.PASSWORD))))
+        assertEquals("the key changed", next, token); assertEquals("the report waits under the new key", chats.toSet(), reportedNames())
+    }
+    private fun seenAsAGroup(title: String) {
+        RiskLocal.deferFollowUp = true
+        try { capture(note(title, "two ${secret}", "incoming", 1000, kind = "group", author = "ben")) } finally { RiskLocal.deferFollowUp = false }
+    }
+    @Test fun aReportThatWaitedDuringAKeyUpdateIsAlsoPurgedWhenItsChatTurnsOutToBeAGroup() {
+        waitsThroughAKeyUpdate("Team"); seenAsAGroup("@team")
+        assertEquals("no report names the group", emptySet<String>(), reportedNames())
+    }
+    /** The key update deleted the store: the waiting report is the only place that still holds these scores. */
+    @Test fun aReportThatWaitedDuringAKeyUpdateStaysWhenAnotherChatIsAGroup() {
+        waitsThroughAKeyUpdate("keep"); seenAsAGroup("team")
+        assertEquals("the scores can still reach the parent", setOf("keep"), reportedNames())
+        seenAsAGroup("keep"); assertEquals("and it is still known as a score report", emptySet<String>(), reportedNames())
+    }
+    @Test fun aNewerReportDoesNotReplaceTheOneThatWaitedDuringAKeyUpdate() {
+        waitsThroughAKeyUpdate("keep")
+        capture(note("other", "new ${secret}", "incoming", 2000, kind = "direct")); runBatch()
+        assertEquals("both reports wait", setOf("keep", "other"), reportedNames())
+        capture(note("third", "new ${secret}", "incoming", 1500, kind = "direct")); runBatch()
+        assertEquals("the newer one is replaced, the moved one is not", setOf("keep", "other", "third"), reportedNames())
+        seenAsAGroup("keep"); assertFalse("the moved one is still known as a score report", "keep" in reportedNames())
+    }
     @Test fun upgradingFromVersionEightClearsCountsAndMakesAReportDue() {
         prefs.edit().putInt("scores_last_scored", 5).putInt("scores_last_review", 2).commit()
         FamilyEvidence(ctx).use { db -> db.writableDatabase.version = 8 }

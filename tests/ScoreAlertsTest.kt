@@ -93,6 +93,16 @@ class ScoreAlertsTest {
         val stored = FamilyEvidence(ctx).use { it.riskScores(scope) }.single()
         assertEquals(90.0, stored.score!!, 0.0001); assertTrue(stored.scoredAt <= System.currentTimeMillis()); assertEquals(listOf("scores"), lists())
     }
+    /** The alert is stored first and is not new when it comes again, so what follows must not depend on the notification. */
+    @Test fun aNotificationThatAndroidRefusesDoesNotStopTheCheckInFromCounting() {
+        val at = System.currentTimeMillis(); var asked = 0
+        val alert = JSONObject().put("type", "alert").put("event_id", UUID.randomUUID().toString()).put("reason", "tamper_attempt").put("sender", "Convoy").put("text", "invented").put("ts_ms", at).put("time", "10:00")
+        prefs.edit().putString("pending_rotation_json", JSONObject().put("old_token", UUID.randomUUID().toString()).put("new_token", token).toString()).commit()
+        val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", GuardEngine.encryptPayload(token, PairedChild.signed(ctx, alert).toString()))
+        assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, line.toString(), "parent", { asked++; throw IllegalStateException("refused") }))
+        assertEquals("the notification was tried", 1, asked); assertEquals("the alert is stored", 1, GuardEngine.getParentAlerts(ctx).size)
+        assertFalse("the key update is finished", prefs.contains("pending_rotation_json"))
+    }
     /** What this phone stored while its own clock was three hours later than it is now. */
     private fun storedBeforeTheClockWentBack(at: Long, label: String, score: Double) = FamilyEvidence(ctx).use {
         it.storeScoresReport(scope, ParsedScoresReport(UUID.randomUUID().toString(), at, ChildScoresState(null, "valid", "accepted", false, null, at, 1, 0, true), listOf(ScoresReportRow(label, score, null, at - 1000))), at)

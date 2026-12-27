@@ -56,6 +56,16 @@ class SentLogTest {
         assertEquals(listOf("alert", "heartbeat", "score_report"), log().map { it.kind }.sorted())
     }
 
+    /** A key update moves the waiting report to the new room; it is still a report of scores and names, not a settings sync. */
+    @Test fun aScoreReportThatWaitsDuringAKeyUpdateIsStillLoggedAsOne() {
+        pairedChild()
+        RiskLocal.receivePolicy(ctx, UUID.randomUUID().toString(), true); assertTrue(RiskLocal.accept(ctx)); clearQueue()
+        queueScoresReport()
+        GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true)
+        relayAcceptsEverything()
+        assertEquals(listOf("score_report"), log().map { it.kind })
+    }
+
     @Test fun aResentFrameThatWaitsForAReceiptIsLoggedOnce() {
         pairedChild(); clearQueue()
         GuardEngine.sendAlertFromChild(ctx, "heartbeat_ok", "子女手機定時回報", "status", bypassDedupe = true)
