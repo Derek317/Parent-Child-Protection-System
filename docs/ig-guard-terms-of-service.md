@@ -1,7 +1,7 @@
 # Convoy 使用條款 / Terms of Service
 
-更新 / Updated: 25 December 2026（香港 / Hong Kong）
-條款修訂 / Terms revision: 2026-12-25-v12
+更新 / Updated: 27 December 2026（香港 / Hong Kong）
+條款修訂 / Terms revision: 2026-12-27-v13
 營運 / Operator: Safe Guard — ppefyp2026@gmail.com
 
 ## 繁體中文
@@ -36,7 +36,7 @@
 
 **父母關閉此模式。** 子女手機停止分析並刪除儲存的聊天文字，子女會被告知，原有模式再次適用（例外見2B「擷取暫停」）。已配對家庭在開啟此模式前的封存，會留在父母手機直至父母刪除。
 
-**刪除。** 父母關閉此模式、子女撤回、移除模型、更改收集方式（子女同意新方式時）、子女停止擷取、更新家庭金鑰、更新後同意說明的文字有改動、角色或家庭改變及刪除房間，都會刪除子女手機上儲存的聊天文字。已傳到父母手機的分數報告會保留：報告不含訊息文字，但含對話對象的帳戶標籤，屬個人資料。父母手機上的分數按封存保留期限（由評分時間起計）到期，「刪除此家庭的全部證據」亦會刪除。
+**刪除。** 父母關閉此模式、子女撤回、移除模型、更改收集方式（子女同意新方式時）、子女停止擷取、更新家庭金鑰、更新後同意說明的文字有改動、角色或家庭改變及刪除房間，都會刪除子女手機上儲存的聊天文字。已傳到父母手機的分數報告會保留：報告不含訊息文字，但含對話對象的帳戶標籤，屬個人資料。父母手機上的分數按封存保留期限（由分數送達該手機時起計）到期，「刪除此家庭的全部證據」亦會刪除。
 
 **對話的另一方。** 其訊息會儲存於子女手機並被分析，其帳戶標籤會傳給父母。他們未被詢問；父母或子女的同意不代表他們。
 
@@ -155,7 +155,7 @@ This mode is optional and off by default. The parent can switch it on only after
 
 **The parent switches the mode off.** The child's phone stops analysing and deletes the stored chat text, the child is told, and the earlier mode applies again (except during a capture hold, see 2B). An existing family's archive from before the mode stays on the parent phone until the parent deletes it.
 
-**Deletion.** The stored chat text on the child's phone is deleted when the parent switches the mode off, the child withdraws, the model is removed, the collection method changes (when the child agrees to the new one), the child stops capture, the family key is updated, the consent wording changes in an update, the role or family changes, or the room is deleted. Score reports already sent stay on the parent phone. They hold no message text but do hold the other person's account label, which is personal data. On the parent phone, scores expire with the archive's retention period, counted from when they were scored, and **Delete all evidence for this family** also deletes them.
+**Deletion.** The stored chat text on the child's phone is deleted when the parent switches the mode off, the child withdraws, the model is removed, the collection method changes (when the child agrees to the new one), the child stops capture, the family key is updated, the consent wording changes in an update, the role or family changes, or the room is deleted. Score reports already sent stay on the parent phone. They hold no message text but do hold the other person's account label, which is personal data. On the parent phone, scores expire with the archive's retention period, counted from when they arrive on that phone, and **Delete all evidence for this family** also deletes them.
 
 **The other person in each conversation.** Their messages are stored and analysed on the child's phone, and their account label is sent to the parent. They have not been asked. The parent's or child's agreement does not speak for them.
 

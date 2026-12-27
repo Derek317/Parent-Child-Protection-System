@@ -9,7 +9,8 @@ Fixes from a review of 6.2. Full notes: [6.2.1 release notes](docs/releases/6.2.
 - Family key update: the parent phone no longer deletes the earlier relay room before the child phone has reported with the new key; an interrupted update keeps the new password.
 - Pairing: "Add a child" asks before it replaces a waiting pairing; waiting reports are read before a pairing is undone; deleting the room of a cancelled pairing is tried again.
 - Child phone: the Sent log names long records correctly and lists unreadable ones; its screens say when the parent may not have been told, when newer scores are not confirmed, and when sending is stopped.
-- The model that gives the risk scores and the Terms (2026-12-25-v12) are unchanged.
+- The parent phone keeps a score for the storage time counted from its arrival, so a late one is in the list too. Terms revision 2026-12-27-v13.
+- The model that gives the risk scores is unchanged.
 
 ## 6.2 — documented 26 December 2026 (Hong Kong)
 

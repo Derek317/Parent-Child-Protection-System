@@ -212,7 +212,7 @@ class AlertsPrivacyTest : UploadTestBase() {
             val later = System.currentTimeMillis() + 60_000
             db.storeScoresReport("q", report("invented.friend", later), later); assertEquals(1, db.riskScores("q").size)
             // Expiry refuses only what is older than the storage time, not what was scored since.
-            db.setRetentionDays("e", 7); db.storeScoresReport("e", report("invented.other", now - 8 * day), now); db.pruneExpired("e", now)
+            db.setRetentionDays("e", 7); db.storeScoresReport("e", report("invented.other", now - 8 * day), now - 8 * day); db.pruneExpired("e", now)
             assertEquals(listOf(""), labels(" WHERE scope='e'")); db.rotate("e", "f") { it }
             db.storeScoresReport("f", report("invented.third", now - 3 * day), now); assertEquals(1, db.riskScores("f").size)
         }
@@ -224,7 +224,7 @@ class AlertsPrivacyTest : UploadTestBase() {
             db.writableDatabase.execSQL("INSERT INTO risk_tombstones(scope,label_index,label,deleted_at) VALUES('p','i','sealed name',$now)"); db.writableDatabase.version = 13
         }
         FamilyEvidence(ctx).use { db ->
-            assertEquals(16, db.readableDatabase.version); assertEquals(listOf(""), labels("")); assertEquals(1, count("outbox"))
+            assertEquals(17, db.readableDatabase.version); assertEquals(listOf(""), labels("")); assertEquals(1, count("outbox"))
             db.rotate("p", "q") { it }; db.storeScoresReport("q", report("invented.friend", now - 1000), now); assertEquals(0, db.riskScores("q").size)
         }
     }
@@ -248,7 +248,7 @@ class AlertsPrivacyTest : UploadTestBase() {
                 sql.version = from
             }
             FamilyEvidence(ctx).use { db ->
-                assertEquals(16, db.readableDatabase.version); for ((t, column) in added) assertEquals("$from $t", 1, columns(db, t).count { it == column })
+                assertEquals(17, db.readableDatabase.version); for ((t, column) in added) assertEquals("$from $t", 1, columns(db, t).count { it == column })
                 assertEquals("$from", 1, db.due("p", Long.MAX_VALUE).size); assertEquals(0, db.due("p", Long.MAX_VALUE, hold = OutboxHold()).size)   // an older row counts as content
                 db.enqueue("p", "b:0", "y", content = false); assertEquals(1, db.due("p", Long.MAX_VALUE, hold = OutboxHold()).size); assertEquals(0, count("risk_deleted"))
             }

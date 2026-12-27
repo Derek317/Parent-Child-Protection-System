@@ -27,7 +27,7 @@ data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacy
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 16), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 17), java.io.Closeable {
     companion object {
         private val openLock=Any()
         /** Since the phone started; 0: no failure. Each try rewrites the whole file, so not at every open. */
@@ -127,7 +127,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         riskTagsSchema(db)
         riskBlocksSchema(db)
         addColumn(db,"outbox_lifetimes","queued","INTEGER")
-        contentFreeSchema(db)
+        contentFreeSchema(db);scoreArrivalSchema(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2)upgradeConversationSchema(db)
@@ -160,6 +160,10 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.execSQL("UPDATE risk_tombstones SET label='',up_to=deleted_at")
             db.execSQL("INSERT OR IGNORE INTO archive_maintenance VALUES(1)")   // so the removed labels leave the file as well
         }
+        if(oldVersion<17) {
+            scoreArrivalSchema(db)
+            db.execSQL("UPDATE risk_scores SET received_at=scored_at")   // what is stored keeps the deadline it had
+        }
         if(oldVersion<9) {
             // Before schema 9 a thread was keyed by account, label and kind and risk_unknown meant "counted, not stored".
             // From 9 a thread is keyed by its label alone and risk_unknown means "set aside as a group", so nothing carries over.
@@ -177,6 +181,8 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         addColumn(db,"risk_tombstones","up_to","INTEGER")
         db.execSQL("CREATE TABLE IF NOT EXISTS risk_deleted(scope TEXT PRIMARY KEY,up_to INTEGER NOT NULL)")
     }
+    /** 17: a score is kept from its arrival, so that the list shows every score that sounded. */
+    private fun scoreArrivalSchema(db:SQLiteDatabase) = addColumn(db,"risk_scores","received_at","INTEGER NOT NULL DEFAULT 0")
     private fun sentLogSchema(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS sent_log(scope TEXT NOT NULL,kind TEXT NOT NULL,sent_at INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX IF NOT EXISTS sent_log_time ON sent_log(scope,sent_at DESC)")
@@ -600,13 +606,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         if(!has)db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
     }
     /**
-     * Remembers the deletion of score rows (all of a scope's, or those scored at or before [upTo]), by blind index only: the name goes with
+     * Remembers the deletion of score rows (all of a scope's, or those that arrived at or before [upTo], each up to its own date), by blind index only: the name goes with
      * the score. The index belongs to one family key, so [rotate] turns the rows into one time per family, up to which no score is taken.
      * What the parent deleted also leaves a [deletedMark] in `label`: the child sends a chat's highest score of 14 days, so it sends that one again.
      */
     private fun tombstoneScores(db:SQLiteDatabase,scope:String,now:Long,upTo:Long?=null) {
-        db.execSQL("INSERT OR REPLACE INTO risk_tombstones(scope,label_index,label,deleted_at,notified_at,up_to) SELECT scope,label_index,COALESCE((SELECT t.label FROM risk_tombstones t WHERE t.scope=risk_scores.scope AND t.label_index=risk_scores.label_index),''),?,first_reached_50,? FROM risk_scores WHERE scope=?"+(if(upTo!=null)" AND scored_at<=?" else ""),
-            if(upTo!=null)arrayOf(now,upTo,scope,upTo) else arrayOf(now,now,scope))
+        db.execSQL("INSERT OR REPLACE INTO risk_tombstones(scope,label_index,label,deleted_at,notified_at,up_to) SELECT scope,label_index,COALESCE((SELECT t.label FROM risk_tombstones t WHERE t.scope=risk_scores.scope AND t.label_index=risk_scores.label_index),''),?,first_reached_50,${if(upTo!=null)"scored_at" else "?"} FROM risk_scores WHERE scope=?"+(if(upTo!=null)" AND received_at<=?" else ""),
+            if(upTo!=null)arrayOf(now,scope,upTo) else arrayOf(now,now,scope))
         if(upTo!=null)return
         db.rawQuery("SELECT label_index,result,label FROM risk_scores WHERE scope=?",arrayOf(scope)).use{c->while(c.moveToNext()) {
             val mark=try{JSONObject(open(scope,"risk_scores",c.getString(0),"result",c.getString(1))).optDouble("score").takeUnless{it.isNaN()}?.let{deletedMark(open(scope,"risk_scores",c.getString(0),"label",c.getString(2)),it)}}catch(_:Exception){null}
@@ -637,10 +643,10 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         db.execSQL("DELETE FROM risk_unknown WHERE scope=? AND seen_at<?",arrayOf(scope,cutoff))
         db.execSQL("DELETE FROM risk_authors WHERE scope=? AND seen_at<?",arrayOf(scope,cutoff))
         db.execSQL("DELETE FROM risk_threads WHERE scope=? AND thread_index NOT IN (SELECT thread_index FROM risk_store WHERE scope=?) AND thread_index NOT IN (SELECT thread_index FROM risk_results WHERE scope=?)",arrayOf(scope,scope,scope))
-        // Parent copies expire on the archive's clock, counted from the time they were scored.
+        // Parent copies expire on the archive's clock, counted from their arrival.
         val retention=(now-retentionDays(scope)*DAY).toString()
         tombstoneScores(db,scope,now,now-retentionDays(scope)*DAY)
-        db.execSQL("DELETE FROM risk_scores WHERE scope=? AND scored_at<=?",arrayOf(scope,retention))
+        db.execSQL("DELETE FROM risk_scores WHERE scope=? AND received_at<=?",arrayOf(scope,retention))
         db.execSQL("DELETE FROM risk_tombstones WHERE scope=? AND deleted_at<?",arrayOf(scope,(now-30*DAY).toString()))
         db.execSQL("DELETE FROM risk_deleted WHERE scope=? AND up_to<?",arrayOf(scope,(now-60*DAY).toString()))
         db.execSQL("DELETE FROM risk_replay WHERE scope=? AND stored_at<?",arrayOf(scope,(now-RiskLimits.REPLAY_KEEP_MS).toString()))
@@ -875,11 +881,11 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.execSQL("DELETE FROM risk_replay WHERE scope=? AND seq NOT IN (SELECT seq FROM risk_replay WHERE scope=? ORDER BY seq DESC LIMIT 5000)",arrayOf(scope,scope))
             var reached=0
             val deletedUpTo=db.rawQuery("SELECT up_to FROM risk_deleted WHERE scope=?",arrayOf(scope)).use{if(it.moveToFirst())it.getLong(0) else 0L}
-            val shownFrom=receivedAt-retentionDays(scope)*DAY
             for(row in report.conversations) {
                 if(row.scoredAt<=deletedUpTo)continue
                 val key=scoreLabelKey(scope,row.label)
-                val old=db.rawQuery("SELECT scored_at,first_reached_50,result FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())Triple(it.getLong(0),if(it.isNull(1))null else it.getLong(1),it.getString(2)) else null}
+                var keptFrom=receivedAt
+                val old=db.rawQuery("SELECT scored_at,first_reached_50,result,received_at FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst()){keptFrom=it.getLong(3);Triple(it.getLong(0),if(it.isNull(1))null else it.getLong(1),it.getString(2))} else null}
                 // The child's own dates are compared, unless its clock was ahead when the stored score arrived and is right now: then the time of that arrival counts.
                 val before=old?.let{o->
                     val dated=try{JSONObject(open(scope,"risk_scores",key,"result",o.third)).optLong("dated",o.first)}catch(_:Exception){o.first}
@@ -892,8 +898,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                     val dated=had.optLong("dated",old.first)
                     if(row.scoredAt<dated || row.scoredAt>receivedAt+ahead && dated<=old.first+ahead && row.scoredAt<=dated+RiskLimits.REPORT_FUTURE_MS)continue
                 }
-                // A score that is already too old to be shown is compared with the time of the expiry, as in 6.2. One without an earlier score still sounds: it may be the only warning from a phone whose date is behind.
-                val tomb=db.rawQuery("SELECT ${if(row.scoredAt>shownFrom)"COALESCE(up_to,deleted_at)" else "deleted_at"},notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
+                val tomb=db.rawQuery("SELECT COALESCE(up_to,deleted_at),notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
                 if(tomb!=null && row.scoredAt<=tomb.first)continue
                 // Compared as the child dated it, stored no later than it arrived: a score dated ahead hides no later one.
                 val at=minOf(row.scoredAt,receivedAt)
@@ -901,7 +906,9 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
                 val deleted=row.score!=null && deletedMark(row.label,row.score) in deletedMarks(db,scope,key)
                 if(row.score!=null && !deleted && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
                 val result=JSONObject().put("score",row.score.takeUnless{deleted} ?: JSONObject.NULL).put("review_reason",(if(deleted)RiskScoreRow.DELETED else row.reviewReason) ?: JSONObject.NULL).put("screen_only",row.screenOnly).put("dated",row.scoredAt).toString()
-                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",at);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
+                val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",at)
+                    // The same result sent once more is not kept any longer.
+                    put("received_at",if(had!=null && had.optLong("dated",old.first)==row.scoredAt)keptFrom else receivedAt);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
                     if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -927,7 +934,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
     fun scoresReportStored(scope:String,commandId:String):Boolean = readableDatabase.rawQuery("SELECT 1 FROM risk_replay WHERE scope=? AND command_id=?",arrayOf(scope,commandId)).use{it.moveToFirst()}
     /** Parent: conversation scores for [scope], newest first, hiding rows older than the retention setting. */
     fun riskScores(scope:String,now:Long=System.currentTimeMillis()):List<RiskScoreRow> = readableDatabase.rawQuery(
-        "SELECT label_index,label,result,scored_at,tags FROM risk_scores WHERE scope=? AND scored_at>? ORDER BY scored_at DESC,label_index",arrayOf(scope,(now-retentionDays(scope)*DAY).toString())).use { c ->
+        "SELECT label_index,label,result,scored_at,tags FROM risk_scores WHERE scope=? AND received_at>? ORDER BY scored_at DESC,label_index",arrayOf(scope,(now-retentionDays(scope)*DAY).toString())).use { c ->
         buildList {
             while(c.moveToNext()) {
                 val key=c.getString(0);val result=JSONObject(open(scope,"risk_scores",key,"result",c.getString(2)))

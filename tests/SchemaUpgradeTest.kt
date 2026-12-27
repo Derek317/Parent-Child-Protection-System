@@ -45,10 +45,12 @@ class SchemaUpgradeTest : UploadTestBase() {
         CREATE TABLE sent_log(scope TEXT NOT NULL,kind TEXT NOT NULL,sent_at INTEGER NOT NULL);
         CREATE INDEX sent_log_time ON sent_log(scope,sent_at DESC);
     """.trimIndent().lines().map { it.removeSuffix(";") }
-    /** The two steps between that release and schema 16, as they were written. */
+    /** The steps between that release and schema 17, as they were written. */
     private val to14 = listOf("ALTER TABLE risk_store ADD COLUMN analysed INTEGER NOT NULL DEFAULT 0", "ALTER TABLE risk_state ADD COLUMN partly_read INTEGER NOT NULL DEFAULT 0",
         "CREATE TABLE risk_partial(scope TEXT NOT NULL,thread_index TEXT NOT NULL,seen_at INTEGER NOT NULL,pending INTEGER NOT NULL,PRIMARY KEY(scope,thread_index))")
     private val to15 = listOf("ALTER TABLE outbox_lifetimes ADD COLUMN queued INTEGER")
+    private val to16 = listOf("ALTER TABLE outbox ADD COLUMN content INTEGER NOT NULL DEFAULT 1", "ALTER TABLE capture_seen ADD COLUMN stored_at INTEGER", "ALTER TABLE risk_tombstones ADD COLUMN up_to INTEGER",
+        "CREATE TABLE risk_deleted(scope TEXT PRIMARY KEY,up_to INTEGER NOT NULL)")
 
     /** Every table with its columns (name, type, not null, default, key place) and unique groups, and every index as written. */
     private fun schema(): Map<String, Any> = FamilyEvidence(ctx).use { store ->
@@ -60,7 +62,7 @@ class SchemaUpgradeTest : UploadTestBase() {
     }
     @Test fun everyEarlierStoreBecomesLikeANewOne() {
         val fresh = schema(); assertTrue(fresh.size > 25)
-        for ((version, statements) in listOf(13 to released, 14 to released + to14, 15 to released + to14 + to15)) {
+        for ((version, statements) in listOf(13 to released, 14 to released + to14, 15 to released + to14 + to15, 16 to released + to14 + to15 + to16)) {
             val file = ctx.getDatabasePath("family_evidence.db"); ctx.deleteDatabase("family_evidence.db")
             SQLiteDatabase.openOrCreateDatabase(file, null).use { db -> statements.forEach(db::execSQL); db.version = version }
             val upgraded = schema(); assertEquals("from $version", fresh.keys, upgraded.keys)

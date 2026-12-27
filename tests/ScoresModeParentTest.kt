@@ -194,15 +194,15 @@ class ScoresModeParentTest {
     }
 
     // ---------- deletion rules ----------
-    @Test fun scoresExpireOnTheRetentionClockCountedFromScoredAt() {
+    @Test fun scoresExpireOnTheRetentionClockCountedFromTheirArrival() {
         val now = System.currentTimeMillis()
         FamilyEvidence(ctx).use { it.setRetentionDays(scope, 7) }
         deliver(report(listOf(row("old", 10.0, now - 6 * day), row("new", 20.0, now - 1000))))
         assertEquals(2, scores().size)
         FamilyEvidence(ctx).use { db ->
-            assertEquals(listOf("new"), db.riskScores(scope, now + 2 * day).map { it.accountLabel })   // readers enforce expiry on their own
-            db.pruneExpired(scope, now + 2 * day)
-            assertEquals(1, count("risk_scores")); assertEquals("new", db.riskScores(scope, now).single().accountLabel)
+            assertEquals(listOf("new", "old"), db.riskScores(scope, now + 6 * day).map { it.accountLabel })
+            assertEquals(0, db.riskScores(scope, now + 8 * day).size)   // readers enforce expiry on their own
+            db.pruneExpired(scope, now + 6 * day); assertEquals(2, count("risk_scores"))
             db.pruneExpired(scope, now + 8 * day)
             assertEquals(0, count("risk_scores")); assertEquals(0, count("risk_state"))
         }
@@ -303,7 +303,7 @@ class ScoresModeParentTest {
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); assertNotEquals(id, GuardEngine.scoresModePolicy(ctx)!!.policyId)
     }
     @Test fun schemaIsVersionEleven() {
-        FamilyEvidence(ctx).use { assertEquals(16, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(17, it.readableDatabase.version) }
     }
 
     // ---------- second review ----------
@@ -385,7 +385,7 @@ class ScoresModeParentTest {
             db.rotate(scope, "moved") { it }
             // The index belongs to the old key: one time without a name takes over.
             assertEquals(0, count("risk_tombstones"))
-            db.readableDatabase.rawQuery("SELECT scope,up_to FROM risk_deleted", null).use { c -> assertTrue(c.moveToFirst()); assertEquals("moved", c.getString(0)); assertEquals(now + 1 * day, c.getLong(1)) }
+            db.readableDatabase.rawQuery("SELECT scope,up_to FROM risk_deleted", null).use { c -> assertTrue(c.moveToFirst()); assertEquals("moved", c.getString(0)); assertEquals("the date of the score itself", now - 1000, c.getLong(1)) }
             db.pruneExpired("moved", now + 62 * day); assertEquals(0, count("risk_deleted"))
         }
     }
@@ -431,7 +431,7 @@ class ScoresModeParentTest {
             sql.execSQL("INSERT INTO risk_scores SELECT scope,label_index,label,result,scored_at,first_reached_50 FROM risk_scores_new")
             sql.execSQL("DROP TABLE risk_scores_new"); sql.version = 12
         }
-        FamilyEvidence(ctx).use { assertEquals(16, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(17, it.readableDatabase.version) }
         assertEquals(listOf("alice" to 42.0), scores().map { it.accountLabel to it.score })
         deliver(report(listOf(tagged("alice", at + 1, "image_request"))))
         assertEquals(setOf("image_request"), scores().single().tags)
@@ -501,11 +501,12 @@ class ScoresModeParentTest {
         val t = System.currentTimeMillis() - 30 * hours; val minute = 60_000L
         takes(90.0, t + 6 * minute, t + 2 * minute); takes(20.0, t + 4 * minute, t + 3 * minute); assertEquals(90.0, alice(t + hours)!!, 0.0001)
     }
-    @Test fun aScoreTooOldToBeShownUsesUpNoNotification() {
+    @Test fun aLateScoreThatSoundsIsAlsoInTheListForTheWholeStorageTime() {
         val now = System.currentTimeMillis(); FamilyEvidence(ctx).use { it.setRetentionDays(scope, 7) }; takes(20.0, now - 200 * hours, now - 200 * hours)
         FamilyEvidence(ctx).use { it.pruneExpired(scope, now - 20 * hours) }; assertEquals(0, count("risk_scores"))
-        assertEquals("nothing to show, no sound", 0, takes(90.0, now - 175 * hours, now)); assertNull(alice(now))
-        assertEquals("the next one sounds", 1, takes(90.0, now, now)); assertEquals(90.0, alice(now)!!, 0.0001)
+        assertEquals(1, takes(90.0, now - 175 * hours, now)); assertEquals(90.0, alice(now + 6 * day)!!, 0.0001)
+        assertEquals("the same result again", 0, takes(90.0, now - 175 * hours, now + 5 * day)); assertNull("is not kept longer", alice(now + 8 * day))
+        assertEquals("a new result is", 0, takes(90.0, now + 5 * day, now + 5 * day)); assertEquals(90.0, alice(now + 8 * day)!!, 0.0001)
     }
     /** The newer report came first; the older one was dated by a clock that has been set right since. */
     @Test fun aReportDatedAheadLowersNoScoreButMayRaiseIt() {
