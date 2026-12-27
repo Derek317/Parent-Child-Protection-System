@@ -61,6 +61,8 @@ When a chat is scored, the child's phone also looks for six kinds of request in 
 
 The child stores the tags with each result and sends them, as an optional `tags` list on a score row, only after the parent's signed scores-mode policy says `accepts_tags`. A parent from before this version never sends that, so it never receives a row it would refuse. After an update the parent's phone sends the current policy again once by itself, so an existing family gets tags without a new switch. `partly_read` works the same way, with `accepts_partly_read`. In the same way a row carries `screen_only` (after `accepts_screen_only`) when every stored message of that chat was read from the screen: the phone then cannot tell whether the chat is a group, and the parent's page says so.
 
+A report carries `order`, a running number, after `accepts_order`. The child's phone raises it by one for every report and never sets it back. The parent's phone uses it, not the clock of either phone, to tell which of two reports is newer: an older report that arrives late replaces no newer score or status, and brings back no score that was deleted after a newer report. Once a child's phone has started to number its reports, a report without a number counts as older. A new pairing starts over.
+
 Measured on 64 short labelled chats in `tests/RiskTagsTest.kt` (37 tagged, 27 ordinary, including near-misses such as a teacher asking for a homework photo). The set is invented, written by the same person as the patterns, and the numbers say nothing about real conversations.
 
 | Tag | Precision | Recall |

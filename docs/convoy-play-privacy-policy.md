@@ -32,7 +32,7 @@ For each one-to-one chat, only:
 - a risk score from 0 to 100, or "needs review";
 - the time;
 - risk labels, only after the teen has agreed on a page that lists them (asks for secrecy, asks for photos, asks to move to another app, asks to meet in person, mentions money or gifts, threatens to share). A label carries no message text, comes from fixed word patterns and can be wrong. The patterns cover English and traditional Chinese (including Cantonese) wording only: other languages, unusual spelling, photos, videos and voice notes are not detected;
-- app status: whether analysis is on, paused (and since when) or withdrawn, which setting of the parent the teen answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, how many were analysed only in part, and how many were set aside because they are groups or could not be confirmed as one-to-one;
+- app status: a running number of the report, whether analysis is on, paused (and since when) or withdrawn, which setting of the parent the teen answered, whether the risk model is ready, when the last analysis ran, how many chats were scored, how many were analysed only in part, and how many were set aside because they are groups or could not be confirmed as one-to-one;
 - a check-in ("heartbeat") from the teen's phone, with the time of the next one and whether the app is paused because its notice cannot show. After QR pairing it also carries delivery details about its records: how many are not yet confirmed as delivered, how long the oldest has waited, whether one ever expired, and when the parent's phone last confirmed one. They hold no content and no names. It also says which edition of Convoy the teen's phone uses;
 - notices without content, for example that the teen paused, withdrew or stopped, used an unlock code, or that the phone's clock was set back;
 - the phone model (`Build.MODEL`), sent at pairing, in the heartbeat and in the test alert;
@@ -123,7 +123,7 @@ Convoy 不會讀取 Instagram。它沒有通知監聽、沒有無障礙服務，
 - 0 至 100 的風險分數，或「需要查看」；
 - 時間；
 - 風險標籤，只在青少年於列出標籤的頁面同意之後（要求保密、索取相片、要求轉到其他 App、要求見面、提及金錢或禮物、威脅公開）。標籤不含訊息文字，來自固定字詞規則，可能出錯。規則只涵蓋英文及繁體中文（包括廣東話）的字句：其他語言、特殊寫法、相片、影片及語音訊息都不會被偵測；
-- App 狀態：分析是否開啟、暫停（及暫停時間）或撤回，青少年回應了家長的哪一項設定，風險模型是否已準備好，上次分析時間，已評分的對話數目，只分析了一部分的對話數目，以及因屬群組或無法確認為一對一而略過的數目；
+- App 狀態：報告的順序編號，分析是否開啟、暫停（及暫停時間）或撤回，青少年回應了家長的哪一項設定，風險模型是否已準備好，上次分析時間，已評分的對話數目，只分析了一部分的對話數目，以及因屬群組或無法確認為一對一而略過的數目；
 - 青少年手機的定時回報（「心跳」），附有下一次回報的時間，以及 App 是否因無法顯示通知而暫停。以 QR 碼配對後，亦附有記錄的送達情況：有多少尚未確認送達、最舊的一項等了多久、曾否有記錄過期，以及家長手機上次確認收到的時間。當中不含內容或名稱。它亦會註明青少年的手機使用哪個 Convoy 版本；
 - 不含內容的通知，例如青少年已暫停、撤回或停止、使用了解鎖碼，或手機時鐘被調後；
 - 手機型號（`Build.MODEL`），在配對時、心跳及測試提醒中傳送；

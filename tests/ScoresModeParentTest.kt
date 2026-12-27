@@ -303,7 +303,7 @@ class ScoresModeParentTest {
         assertTrue(GuardEngine.sendScoresModePolicy(ctx, true)); assertNotEquals(id, GuardEngine.scoresModePolicy(ctx)!!.policyId)
     }
     @Test fun schemaIsVersionEleven() {
-        FamilyEvidence(ctx).use { assertEquals(16, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(17, it.readableDatabase.version) }
     }
 
     // ---------- second review ----------
@@ -431,7 +431,7 @@ class ScoresModeParentTest {
             sql.execSQL("INSERT INTO risk_scores SELECT scope,label_index,label,result,scored_at,first_reached_50 FROM risk_scores_new")
             sql.execSQL("DROP TABLE risk_scores_new"); sql.version = 12
         }
-        FamilyEvidence(ctx).use { assertEquals(16, it.readableDatabase.version) }
+        FamilyEvidence(ctx).use { assertEquals(17, it.readableDatabase.version) }
         assertEquals(listOf("alice" to 42.0), scores().map { it.accountLabel to it.score })
         deliver(report(listOf(tagged("alice", at + 1, "image_request"))))
         assertEquals(setOf("image_request"), scores().single().tags)
@@ -477,5 +477,53 @@ class ScoresModeParentTest {
                 assertThrows(damage, SecurityException::class.java) { db.rotate(scope, "second") { it } }
             }
         }
+    }
+
+    // ---------------- the number of a report ----------------
+    private val hours = 3_600_000L
+    private fun numbered(order: Long, score: Double, at: Long = System.currentTimeMillis() - 1000, scored: Int = 2, label: String = "alice") =
+        report(listOf(row(label, score, at)), at + 1000, state().put("scored_count", scored)).apply { if (order > 0) put("order", order) }
+    private fun arrives(report: JSONObject) { assertEquals(RelayConsumption.CONSUMED, deliver(report)) }
+    private fun alice() = scores().single { it.accountLabel == "alice" }.score!!
+
+    /** The child's clock was 20 hours ahead for the first report and is right for the second; the first one arrives last. */
+    @Test fun anOlderReportThatArrivesLateReplacesNoNewerScoreAndNoNewerState() {
+        val ahead = System.currentTimeMillis() + 20 * hours
+        arrives(numbered(2, 90.0, scored = 2)); arrives(numbered(1, 20.0, ahead, scored = 7))
+        assertEquals("the newer score stays", 90.0, alice(), 0.0001); assertEquals("and the newer state", 2, childState()!!.scoredCount)
+        arrives(numbered(0, 10.0, ahead, scored = 8))
+        assertEquals("one without a number is older than any with one", 90.0, alice(), 0.0001); assertEquals(2, childState()!!.scoredCount)
+        // What only the older report holds is still taken.
+        arrives(numbered(1, 60.0, label = "bob")); assertEquals(setOf("alice", "bob"), scores().map { it.accountLabel }.toSet())
+    }
+    @Test fun aNewerReportCountsWhateverItsDatesSay() {
+        val ahead = System.currentTimeMillis() + 20 * hours
+        arrives(numbered(0, 20.0, ahead, scored = 7)); arrives(numbered(1, 90.0, System.currentTimeMillis() - 2 * hours, scored = 2))
+        assertEquals("the first one with a number", 90.0, alice(), 0.0001); assertEquals(2, childState()!!.scoredCount)
+        arrives(numbered(2, 30.0, System.currentTimeMillis() - 5 * hours, scored = 3))
+        assertEquals("a clock set back", 30.0, alice(), 0.0001); assertEquals(3, childState()!!.scoredCount)
+    }
+    @Test fun aDeletedScoreIsNotBroughtBackByAnOlderReport() {
+        val ahead = System.currentTimeMillis() + 20 * hours
+        arrives(numbered(2, 90.0)); FamilyEvidence(ctx).use { it.deleteArchive(scope) }; assertEquals(0, scores().size)
+        arrives(numbered(1, 20.0, ahead)); assertEquals("made before the deletion", 0, scores().size)
+        Thread.sleep(5); arrives(numbered(3, 40.0, System.currentTimeMillis())); assertEquals(40.0, alice(), 0.0001)
+    }
+    @Test fun theNumbersStayWithTheScoresWhenTheFamilyKeyChanges() {
+        val ahead = System.currentTimeMillis() + 20 * hours
+        arrives(numbered(2, 90.0)); GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true)
+        arrives(numbered(1, 20.0, ahead, scored = 7)); assertEquals(90.0, alice(), 0.0001); assertEquals(2, childState()!!.scoredCount)
+        FamilyEvidence(ctx).use { it.deleteArchive(scope) }; GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true)
+        arrives(numbered(1, 20.0, ahead)); assertEquals("nor after a deletion", 0, scores().size)
+    }
+    /** Another child phone counts from 1 again. */
+    @Test fun aNewPairingStartsTheNumbersOver() {
+        arrives(numbered(500, 20.0, scored = 7)); Thread.sleep(5)
+        prefs.edit().putLong("scores_child_paired_at_ms", System.currentTimeMillis()).commit(); Thread.sleep(5)
+        arrives(numbered(1, 90.0, System.currentTimeMillis() - 100, scored = 2))
+        assertEquals(90.0, alice(), 0.0001); assertEquals(2, childState()!!.scoredCount)
+    }
+    @Test fun aNumberThatIsNoneIsRefusedWithTheWholeReport() {
+        for (bad in listOf<Any>(0, -1, "1", 1.5, JSONObject.NULL, true)) { deliver(numbered(0, 90.0).put("order", bad)); assertEquals("$bad", 0, scores().size) }
     }
 }

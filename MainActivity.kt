@@ -2534,7 +2534,7 @@ object GuardEngine {
         val payload = JSONObject().put("type", "scores_mode_policy").put("policy_id", id).put("enabled", enabled).put("ts_ms", now)
         if (method != ScoresMethod.CAPTURE) payload.put("method", method)
         // What this parent phone can read; the child sends the rest only to a parent that says so.
-        payload.put("accepts_tags", true).put("accepts_partly_read", true).put("accepts_screen_only", true)
+        payload.put("accepts_tags", true).put("accepts_partly_read", true).put("accepts_screen_only", true).put("accepts_order", true)
         if (postControlChecked(ctx, topic, token, payload) == null) return false
         return RiskLocal.saveParentPolicy(ctx, id, enabled, now, method)
     }
@@ -2981,7 +2981,7 @@ object GuardEngine {
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
             }
-            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE),inner.optBoolean("accepts_tags",false),inner.optBoolean("accepts_partly_read",false),inner.optBoolean("accepts_screen_only",false))
+            "scores_mode_policy" -> if(role=="child")RiskLocal.receivePolicy(ctx,inner.getString("policy_id"),inner.getBoolean("enabled"),inner.optString("method",ScoresMethod.CAPTURE),inner.optBoolean("accepts_tags",false),inner.optBoolean("accepts_partly_read",false),inner.optBoolean("accepts_screen_only",false),inner.optBoolean("accepts_order",false))
             // Content-free: no field of it is read. Shown or ignored on the child's side; consumed either way.
             "import_request" -> if(role=="child")RiskLocal.receiveImportRequest(ctx)
             "scores_mode_report" -> if(role=="parent") {

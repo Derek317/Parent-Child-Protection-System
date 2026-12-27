@@ -89,7 +89,7 @@ class ScoresTruthTest : UploadTestBase() {
         assertTrue(RiskLocal.parentFlagsUnsent(ctx, agreed)); assertFalse("only to a child that agreed", RiskLocal.parentFlagsUnsent(ctx, ChildScoresState("p1", "valid", "reconsent", false, null, 1L, 0, 0, false)))
         GuardEngine.setPin(ctx, "ParentPrivate928!")
         assertTrue(GuardEngine.resendScoresModePolicy(ctx)); assertFalse(RiskLocal.parentFlagsUnsent(ctx, agreed))
-        val sent = policies().single(); assertEquals("p1", sent.getString("policy_id")); assertTrue(sent.getBoolean("accepts_tags") && sent.getBoolean("accepts_partly_read"))
+        val sent = policies().single(); assertEquals("p1", sent.getString("policy_id")); assertTrue(sent.getBoolean("accepts_tags") && sent.getBoolean("accepts_partly_read") && sent.getBoolean("accepts_order"))
     }
 
     @Test fun anUpdatedParentPhoneGetsTheLabelsOfScoresThatWereAlreadySent() {

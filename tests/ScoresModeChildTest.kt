@@ -215,6 +215,7 @@ class ScoresModeChildTest {
         receiveSigned(policyCommand(id, true).put("scope", "other")); assertFalse(RiskLocal.policyEnabled(ctx))
         receiveSigned(policyCommand(id, true).put("enabled", "yes")); assertFalse(RiskLocal.policyEnabled(ctx))
         receiveSigned(policyCommand("not-a-uuid", true)); assertFalse(RiskLocal.policyEnabled(ctx))
+        receiveSigned(policyCommand(id, true).put("accepts_order", "yes")); assertFalse(RiskLocal.policyEnabled(ctx))
         assertEquals(RelayConsumption.CONSUMED, receiveSigned(policyCommand(id, true)))
         assertTrue(RiskLocal.policyEnabled(ctx)); assertEquals(id, RiskLocal.policyId(ctx))
         assertTrue(RiskLocal.pendingPolicy(ctx))
@@ -890,7 +891,7 @@ class ScoresModeChildTest {
         }
         prefs.edit().remove("scores_report_due").commit()
         FamilyEvidence(ctx).use { db ->
-            assertEquals(16, db.readableDatabase.version)
+            assertEquals(17, db.readableDatabase.version)
             assertTrue("the schema 10 index", stampIndexed(db))
             assertEquals("v8 'counted, not stored' rows are not excluded groups", 0, count("risk_unknown")); assertEquals(0, count("risk_store")); assertEquals(0, count("risk_authors"))
             assertTrue("the parent is told at the next report", prefs.getBoolean("scores_report_due", false))
@@ -911,7 +912,7 @@ class ScoresModeChildTest {
         assertTrue(before.toString(), before.getValue("risk_store") > 0 && before.getValue("risk_unknown") > 0 && before.getValue("risk_authors") > 0)
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
         prefs.edit().remove("scores_report_due").commit()
-        FamilyEvidence(ctx).use { db -> assertEquals(16, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
+        FamilyEvidence(ctx).use { db -> assertEquals(17, db.readableDatabase.version); assertTrue("the schema 10 index", stampIndexed(db)) }
         assertEquals("every risk row kept", before, tables.associateWith { count(it) })
         assertFalse("nothing to tell the parent", prefs.getBoolean("scores_report_due", false))
     }
@@ -922,7 +923,7 @@ class ScoresModeChildTest {
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
         // A 6.0 / 6.0.2 store: schema 9 without the index.
         FamilyEvidence(ctx).use { db -> val sql = db.writableDatabase; sql.execSQL("DROP INDEX risk_store_stamp"); sql.version = 9 }
-        FamilyEvidence(ctx).use { db -> assertEquals(16, db.readableDatabase.version) }
+        FamilyEvidence(ctx).use { db -> assertEquals(17, db.readableDatabase.version) }
         assertTrue(plan(), plan().contains("INDEX risk_store_stamp "))
     }
     @Test fun agreementToOlderWordingIsAskedForAgainWithoutStoringOrForwardingText() {
@@ -1342,6 +1343,15 @@ class ScoresModeChildTest {
             assertFalse(prefs.getBoolean("scores_report_due", false)); assertTrue(names("keep")); assertFalse(names("team"))
         } finally { RiskLocal.deferFollowUp = false }
     }
+    /** An older parent phone refuses a report with a field it does not know. */
+    @Test fun reportsAreNumberedOnceTheParentPhoneCanReadTheNumber() {
+        activate(); assertTrue(RiskReporter.send(ctx)); assertTrue(reports().isNotEmpty()); assertTrue("not before", reports().none { it.has("order") })
+        fun policy(order: Boolean) = RiskLocal.receivePolicy(ctx, RiskLocal.policyId(ctx), true, PlayEditionSkips.method, acceptsOrder = order)
+        fun newest(): Long { clearOutbox(); assertTrue(RiskReporter.send(ctx)); return reports().single().getLong("order") }
+        policy(true); val first = newest(); assertTrue(first > 0); assertEquals(first + 1, newest())
+        policy(false); assertEquals("a policy from before the update changes nothing", first + 2, newest())
+        GuardEngine.setFamilyToken(ctx, UUID.randomUUID().toString(), preserveFamilyHistory = true); assertEquals("nor does a key update", first + 3, newest())
+    }
     /** The chats named in the waiting reports of a QR-paired child. */
     private fun reportedNames() = outbox().filter { it.has("child_signed") }.map { JSONObject(it.getString("child_signed")) }.filter { it.optString("type") == "scores_mode_report" }
         .flatMap { r -> r.getJSONArray("conversations").let { c -> (0 until c.length()).map { c.getJSONObject(it).getString("account_label") } } }.toSet()
@@ -1419,7 +1429,7 @@ class ScoresModeChildTest {
             sql.version = 12
         }
         FamilyEvidence(ctx).use { db ->
-            assertEquals(16, db.readableDatabase.version)
+            assertEquals(17, db.readableDatabase.version)
             assertEquals(listOf(40.0), db.riskReportRows(scope, now).map { it.score })
             db.storeRiskMessage(scope, "m2", "k", "friend", "incoming", "y", now, 2, 2, now)
             val thread = db.riskDueThreads(scope).single()

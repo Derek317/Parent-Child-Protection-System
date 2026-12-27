@@ -27,7 +27,7 @@ data class RetentionPreview(val retentionDays:Int,val legacyCount:Int,val legacy
     val expiredCount:Int,val pendingExpiredCount:Int,val preservedCount:Int)
 
 /** Content is encrypted; scopes, opaque IDs, timestamps, reasons and workflow flags remain clear. */
-class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 16), java.io.Closeable {
+class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "family_evidence.db", null, 17), java.io.Closeable {
     companion object {
         private val openLock=Any()
         /** Since the phone started; 0: no failure. Each try rewrites the whole file, so not at every open. */
@@ -128,7 +128,10 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         riskBlocksSchema(db)
         addColumn(db,"outbox_lifetimes","queued","INTEGER")
         contentFreeSchema(db)
+        reportOrderSchema(db)
     }
+    /** 17: the number a child phone gives its reports; 0 for a report without one. */
+    private fun reportOrderSchema(db:SQLiteDatabase) = addColumn(db,"risk_replay","report_order","INTEGER NOT NULL DEFAULT 0")
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if(oldVersion<2)upgradeConversationSchema(db)
         if(oldVersion<3)upgradeScreenOrder(db)
@@ -160,6 +163,7 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             db.execSQL("UPDATE risk_tombstones SET label='',up_to=deleted_at")
             db.execSQL("INSERT OR IGNORE INTO archive_maintenance VALUES(1)")   // so the removed labels leave the file as well
         }
+        if(oldVersion<17)reportOrderSchema(db)
         if(oldVersion<9) {
             // Before schema 9 a thread was keyed by account, label and kind and risk_unknown meant "counted, not stored".
             // From 9 a thread is keyed by its label alone and risk_unknown means "set aside as a group", so nothing carries over.
@@ -854,24 +858,30 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
         val db=writableDatabase;db.beginTransaction()
         try {
             // A report id already stored is a replay (relay redelivery or a stale queued copy): change nothing.
-            val fresh=db.insertWithOnConflict("risk_replay",null,ContentValues().apply{put("scope",scope);put("command_id",report.commandId);put("stored_at",receivedAt)},SQLiteDatabase.CONFLICT_IGNORE)!=-1L
+            val fresh=db.insertWithOnConflict("risk_replay",null,ContentValues().apply{put("scope",scope);put("command_id",report.commandId);put("stored_at",receivedAt);put("report_order",report.order)},SQLiteDatabase.CONFLICT_IGNORE)!=-1L
             if(!fresh){db.setTransactionSuccessful();return -1}
             // Ids are kept 30 days (see pruneRisk), capped per scope.
             db.execSQL("DELETE FROM risk_replay WHERE scope=? AND seq NOT IN (SELECT seq FROM risk_replay WHERE scope=? ORDER BY seq DESC LIMIT 5000)",arrayOf(scope,scope))
             var reached=0
+            // The child's own number says which of its reports is newer, whatever its clock did in between. Numbers of an earlier pairing do not count.
+            // The highest one among the other reports stored up to [until].
+            fun highest(until:Long)=db.rawQuery("SELECT MAX(report_order) FROM risk_replay WHERE scope=? AND command_id<>? AND stored_at>=? AND stored_at<=?",
+                arrayOf(scope,report.commandId,childPairedAt().toString(),until.toString())).use{if(it.moveToFirst())it.getLong(0) else 0L}
             val deletedUpTo=db.rawQuery("SELECT up_to FROM risk_deleted WHERE scope=?",arrayOf(scope)).use{if(it.moveToFirst())it.getLong(0) else 0L}
+            val deletedOrder=highest(deletedUpTo)
             for(row in report.conversations) {
-                if(row.scoredAt<=deletedUpTo)continue
+                if(row.scoredAt<=deletedUpTo || report.order<deletedOrder)continue
                 val key=scoreLabelKey(scope,row.label)
-                val old=db.rawQuery("SELECT scored_at,first_reached_50 FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
-                if(old!=null && row.scoredAt<old.first)continue
+                val old=db.rawQuery("SELECT scored_at,first_reached_50,result FROM risk_scores WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())Triple(it.getLong(0),if(it.isNull(1))null else it.getLong(1),it.getString(2)) else null}
+                val oldOrder=old?.let{try{JSONObject(open(scope,"risk_scores",key,"result",it.third)).let{r->if(r.optLong("order_at")>=childPairedAt())r.optLong("order") else 0L}}catch(_:Exception){0L}} ?: 0L
+                if(old!=null && (if(oldOrder>0L || report.order>0L)report.order<oldOrder else row.scoredAt<old.first))continue
                 val tomb=db.rawQuery("SELECT deleted_at,notified_at FROM risk_tombstones WHERE scope=? AND label_index=?",arrayOf(scope,key)).use{if(it.moveToFirst())it.getLong(0) to (if(it.isNull(1))null else it.getLong(1)) else null}
-                if(tomb!=null && row.scoredAt<=tomb.first)continue
+                if(tomb!=null && (row.scoredAt<=tomb.first || report.order<highest(tomb.first)))continue
                 // Compared as the child dated it, stored no later than it arrived: a score dated ahead hides no later one.
                 val at=minOf(row.scoredAt,receivedAt)
                 var first=old?.second ?: tomb?.second
                 if(row.score!=null && row.score>=50.0 && (first==null || first<at-RiskLimits.DAYS*DAY)){first=at;reached++}
-                val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).toString()
+                val result=JSONObject().put("score",row.score ?: JSONObject.NULL).put("review_reason",row.reviewReason ?: JSONObject.NULL).put("screen_only",row.screenOnly).put("order",report.order).put("order_at",receivedAt).toString()
                 val values=protectScore(scope,row.label,result).apply{put("scope",scope);put("scored_at",at);if(first!=null)put("first_reached_50",first) else putNull("first_reached_50")
                     if(row.tags.isEmpty())putNull("tags") else put("tags",seal(scope,"risk_scores",key,"tags",JSONArray(row.tags.toList()).toString()))}
                 db.insertWithOnConflict("risk_scores",null,values,SQLiteDatabase.CONFLICT_REPLACE)
@@ -879,12 +889,13 @@ class FamilyEvidence(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "f
             // A bounded table: an authenticated but misbehaving child cannot grow the parent database without limit.
             db.execSQL("DELETE FROM risk_scores WHERE scope=? AND label_index NOT IN (SELECT label_index FROM risk_scores WHERE scope=? ORDER BY scored_at DESC LIMIT 2000)",arrayOf(scope,scope))
             val s=report.state
-            // State follows the child's send time, not arrival order, so a relay cannot hand over an older state after a newer one.
+            // State follows the report's number, and without one the child's send time, not arrival order, so a relay cannot hand over an older state after a newer one.
             // The stored time is clamped to arrival, so a clock that was ahead does not block later states; a report sent less than
             // STATE_ORDER_SLACK_MS before the stored one still applies (small clock corrections, skew between the phones). The stored
             // time never goes down, so the slack cannot be chained to bring back an older state step by step.
             val storedSent=db.rawQuery("SELECT sent_at FROM risk_state WHERE scope=? AND received_at>=?",arrayOf(scope,childPairedAt().toString())).use{if(it.moveToFirst())it.getLong(0) else null}
-            if(storedSent==null || report.sentAt>storedSent-RiskLimits.STATE_ORDER_SLACK_MS) db.insertWithOnConflict("risk_state",null,ContentValues().apply {
+            val newest=highest(Long.MAX_VALUE)
+            if(storedSent==null || (if(newest>0L || report.order>0L)report.order>newest else report.sentAt>storedSent-RiskLimits.STATE_ORDER_SLACK_MS)) db.insertWithOnConflict("risk_state",null,ContentValues().apply {
                 put("scope",scope);if(s.policyId!=null)put("policy_id",s.policyId) else putNull("policy_id")
                 put("model",s.model);put("consent",s.consent);put("paused",if(s.paused)1 else 0)
                 if(s.pausedAt!=null)put("paused_at",s.pausedAt) else putNull("paused_at")
