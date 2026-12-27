@@ -2992,8 +2992,8 @@ object GuardEngine {
                 if(report!=null) {
                     val reached=FamilyEvidence(ctx).use{it.storeScoresReport(topic,report,received)}
                     // Generic notice only: no account label, no score, no text.
-                    if(reached>0)onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_threshold").put("event_id","scores:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
-                    if(reached>=0 && RiskLocal.reconsentNoticeDue(ctx,report.state))onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_reconsent").put("event_id","scores_reconsent:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))
+                    if(reached>0)raise{onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_threshold").put("event_id","scores:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))}
+                    if(reached>=0 && RiskLocal.reconsentNoticeDue(ctx,report.state))raise{onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_reconsent").put("event_id","scores_reconsent:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))}
                     // After the notices: if it fails, the report comes again and has then nothing new to tell.
                     if(reached>=0)repostUnappliedScoresPolicy(ctx,report.state)
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
@@ -3086,8 +3086,7 @@ object GuardEngine {
                     // The Google Play edition takes no message text in, also not from a child phone that does not know yet that it need not send any.
                     if(!captureServicesAvailable && RiskLocal.aboutAContact(inner.optString("reason")) && inner.optString("text").isNotEmpty())inner.put("text","").put("content_free",true)
                     val inserted = recordParentAlert(ctx, inner, "relay:$msgId") {
-                        // The record is stored: a notification that Android refuses must not stop what follows, because the record is no longer new when it comes again.
-                        if(ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert")try{onNewAlertForParent?.invoke(inner)}catch(e:Exception){android.util.Log.w("IGGuard","Alert notification failed: ${e.javaClass.simpleName}")}
+                        if(ConversationCapture.actionable(inner) || inner.optString("reason")=="test_alert")onNewAlertForParent?.invoke(inner)
                     }
                     sendDeliveryReceipt(ctx,inner.optString("event_id"),inner.optBoolean("receipt_requested"))
                     if (!inserted) return RelayConsumption.CONSUMED
@@ -3281,6 +3280,8 @@ object GuardEngine {
         if(isParentMode(ctx)){migrateEvidence(ctx);FamilyEvidence(ctx).use{it.pruneExpired(getChannelTopic(ctx))}}
     }
     fun hasUnmigratedEvidence(ctx: Context): Boolean = prefs(ctx).contains("parent_alerts_json")
+    /** The record is stored and is not new when it comes again: a notification that Android refuses must not stop what follows. */
+    private fun raise(notification: () -> Unit) { try { notification() } catch (e: Exception) { android.util.Log.w("IGGuard", "Alert notification failed: ${e.javaClass.simpleName}") } }
     /** [onNew] raises the notification: directly after the alert is stored, because an alert that comes again is no longer new. */
     fun recordParentAlert(ctx: Context, alertObj: JSONObject, eventId: String, onNew: () -> Unit = {}): Boolean = synchronized(pollLock) {
         if (!isParentMode(ctx)) return false
@@ -3294,7 +3295,7 @@ object GuardEngine {
             val stats = loadParentStatistics(ctx)
             val inserted = db.append(scope, id, alertObj)
             alertObj.put("_id", id)
-            if (inserted) onNew()
+            if (inserted) raise(onNew)
             // Replaying a committed archive row can finish an interrupted statistics write, but only for a record that arrives in one piece.
             stats.record(id, alertObj)
             check(prefs(ctx).edit().putString("weekly_stats_json", stats.state.toString()).commit())

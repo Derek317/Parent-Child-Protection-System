@@ -39,13 +39,13 @@ class ScoreAlertsTest {
 
     private fun row(label: String, score: Double, at: Long) = JSONObject().put("account_label", label).put("score", score).put("review_reason", JSONObject.NULL).put("scored_at_ms", at)
     /** A signed report as the relay hands it over, with the parent service's own notification behind it. */
-    private fun deliver(sentAt: Long, vararg rows: JSONObject) {
+    private fun deliver(sentAt: Long, vararg rows: JSONObject) { val service = Robolectric.buildService(ParentAlertService::class.java); deliver(sentAt, rows) { with(ParentAlertService) { service.get().fireNativeParentNotification(it) } } }
+    private fun deliver(sentAt: Long, rows: Array<out JSONObject>, notify: (JSONObject) -> Unit) {
         val state = JSONObject().put("policy_id", UUID.randomUUID().toString()).put("model", "valid").put("consent", "accepted").put("active", true).put("paused", false)
             .put("paused_at_ms", JSONObject.NULL).put("last_run_ms", sentAt).put("scored_count", rows.size).put("unknown_threads", 0)
         val report = JSONObject().put("type", "scores_mode_report").put("sent_at_ms", sentAt).put("state", state).put("conversations", JSONArray(rows.toList())).put("scope", scope).put("command_id", UUID.randomUUID().toString())
         val line = JSONObject().put("event", "message").put("id", UUID.randomUUID().toString()).put("message", GuardEngine.encryptPayload(token, PairedChild.signed(ctx, report).toString()))
-        val service = Robolectric.buildService(ParentAlertService::class.java)
-        assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, line.toString(), "parent", { alert -> with(ParentAlertService) { service.get().fireNativeParentNotification(alert) } }))
+        assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, line.toString(), "parent", notify))
     }
     private fun lists() = nm.activeNotifications.filter { it.id == 100 }.mapNotNull { it.notification.extras.getString("ig_list") }.sorted()
     private fun scoreNotice(): Notification = nm.activeNotifications.single { it.tag == "$scope:scores" }.notification
@@ -102,6 +102,12 @@ class ScoreAlertsTest {
         assertEquals(RelayConsumption.CONSUMED, GuardEngine.processIncomingRelayLine(ctx, line.toString(), "parent", { asked++; throw IllegalStateException("refused") }))
         assertEquals("the notification was tried", 1, asked); assertEquals("the alert is stored", 1, GuardEngine.getParentAlerts(ctx).size)
         assertFalse("the key update is finished", prefs.contains("pending_rotation_json"))
+        assertEquals("a score report is taken at once too", 1, at.let { deliver(it, arrayOf(row("invented_a", 60.0, it - 3000))) { asked++; throw IllegalStateException("refused") }; FamilyEvidence(ctx).use { db -> db.riskScores(scope) }.size })
+        assertEquals("its notification was tried", 2, asked)
+        // Every other alert: stored and counted.
+        val own = JSONObject().put("type", "alert").put("event_id", "own-1").put("reason", "tamper_attempt").put("sender", "x").put("text", "invented").put("ts_ms", at).put("time", "10:00")
+        prefs.edit().remove("weekly_stats_json").commit()
+        assertTrue(GuardEngine.recordParentAlert(ctx, own, "own-1") { throw IllegalStateException("refused") }); assertTrue("the statistics are written", prefs.contains("weekly_stats_json"))
     }
     /** What this phone stored while its own clock was three hours later than it is now. */
     private fun storedBeforeTheClockWentBack(at: Long, label: String, score: Double) = FamilyEvidence(ctx).use {
