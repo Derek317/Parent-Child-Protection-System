@@ -283,8 +283,6 @@ internal object RiskLocal {
     private const val PARENT_ACCEPTS_SCREEN_ONLY = "scores_parent_accepts_screen_only"
     private const val PARENT_TEXT_FREE = "parent_text_free"
     private const val PARENT_ACCEPTS_PARTLY_READ = "scores_parent_accepts_partly_read"
-    /** Child: the parent orders reports by their number. Stays on until the family ends, so that a report without one is always an older one. */
-    private const val PARENT_ACCEPTS_ORDER = "scores_parent_accepts_order"
     private const val PAUSED_AT = "scores_paused_at_ms"
     private const val LAST_RUN = "scores_last_run_ms"
     private const val LAST_SCORED = "scores_last_scored"
@@ -316,7 +314,7 @@ internal object RiskLocal {
     private const val IMPORT_LOST = "scores_import_lost"
     /** Parent: the policy id for which this app version has told the child what it can read ([PARENT_READS]). */
     private const val PARENT_FLAGS_SENT = "scores_parent_flags_sent"
-    private const val PARENT_READS = "tags,partly_read,order"
+    private const val PARENT_READS = "tags,partly_read"
     /** Parent: the policy id for which "your child needs to agree again" was already notified. */
     private const val PARENT_RECONSENT_TOLD = "scores_parent_reconsent_told"
     /** Parent: when this phone last sent such a request. */
@@ -340,7 +338,6 @@ internal object RiskLocal {
     fun parentAcceptsTags(ctx: Context): Boolean = prefs(ctx).getBoolean(PARENT_ACCEPTS_TAGS, false)
     fun parentAcceptsScreenOnly(ctx: Context): Boolean = prefs(ctx).getBoolean(PARENT_ACCEPTS_SCREEN_ONLY, false)
     fun parentAcceptsPartlyRead(ctx: Context): Boolean = prefs(ctx).getBoolean(PARENT_ACCEPTS_PARTLY_READ, false)
-    fun parentAcceptsOrder(ctx: Context): Boolean = prefs(ctx).getBoolean(PARENT_ACCEPTS_ORDER, false)
     fun policyMethod(ctx: Context): String = prefs(ctx).getString(POLICY_METHOD, null)?.takeIf { ScoresMethod.valid(it) } ?: ScoresMethod.CAPTURE
     fun pausedAt(ctx: Context): Long = prefs(ctx).getLong(PAUSED_AT, 0L)
     fun paused(ctx: Context): Boolean = pausedAt(ctx) > 0
@@ -460,17 +457,16 @@ internal object RiskLocal {
      * process dies; a fresh report follows on its own thread (it waits for the capture's lock) or at the next heartbeat or start.
      * A score already delivered to the parent stays there under the archive's normal deletion rules.
      */
-    private fun afterExclusion(ctx: Context, db: FamilyEvidence, titles: List<String>, sender: String = "") {
+    private fun afterExclusion(ctx: Context, db: FamilyEvidence, titles: List<String>) {
         val app = ctx.applicationContext; val topic = GuardEngine.getChannelTopic(app)
-        // An untitled group goes by its sender's name; in a report from before the key update that name is their private chat.
-        RiskReporter.purgeQueued(app, topic, db) { d, event -> RiskReporter.names(app, topic, d, event, titles - nameKey(sender)) }
+        RiskReporter.purgeQueued(app, topic, db) { d, event -> RiskReporter.names(app, topic, d, event, titles) }
         prefs(app).edit().putBoolean(REPORT_DUE, true).commit()
         if (!deferFollowUp) background.execute { sendIfDue(app) }
     }
 
     /** Under the child's agreement, in the caller's transaction. An untitled group is titled by its sender's name: what a notification calls `direct` under that name is still kept. */
-    fun setGroupAside(ctx: Context, db: FamilyEvidence, scope: String, titles: List<String>, now: Long, sender: String) {
-        if (titles.count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db, titles, sender)
+    fun setGroupAside(ctx: Context, db: FamilyEvidence, scope: String, titles: List<String>, now: Long) {
+        if (titles.count { db.excludeRiskThread(scope, it, now) } > 0) afterExclusion(ctx, db, titles)
     }
 
     /** Sends the report that an exclusion or upgrade made due (the flag clears when it was queued). */
@@ -496,7 +492,7 @@ internal object RiskLocal {
             val kind = r.optString("conversation_kind", "unknown")
             val direction = r.optString("direction")
             if (kind == "group") {
-                setGroupAside(ctx, db, scope, groupTitles(r), now, r.optString("author"))
+                setGroupAside(ctx, db, scope, groupTitles(r), now)
                 return true
             }
             // Only group and unknown records keep a marker alive; a direct record never does, so a wrong marker can lapse.
@@ -603,7 +599,7 @@ internal object RiskLocal {
         // The family ended: its queued reports could never be delivered. The chat text is already gone, so a failure here leaves nothing private behind.
         retrying("report") { RiskReporter.purgeQueued(ctx, GuardEngine.getChannelTopic(ctx)) }
         retrying("sent log") { FamilyEvidence(ctx).use { it.clearSentLog(GuardEngine.getChannelTopic(ctx)) } }
-        prefs(ctx).edit().remove(POLICY_ID).remove(POLICY_ENABLED).remove(POLICY_METHOD).remove(PARENT_ACCEPTS_TAGS).remove(PARENT_ACCEPTS_PARTLY_READ).remove(PARENT_ACCEPTS_SCREEN_ONLY).remove(PARENT_ACCEPTS_ORDER).remove(PARENT_TEXT_FREE).remove(PAUSED_AT).remove(LAST_RUN).remove(BASELINE)
+        prefs(ctx).edit().remove(POLICY_ID).remove(POLICY_ENABLED).remove(POLICY_METHOD).remove(PARENT_ACCEPTS_TAGS).remove(PARENT_ACCEPTS_PARTLY_READ).remove(PARENT_ACCEPTS_SCREEN_ONLY).remove(PARENT_TEXT_FREE).remove(PAUSED_AT).remove(LAST_RUN).remove(BASELINE)
             .remove(PARENT_POLICY_ID).remove(PARENT_POLICY_ENABLED).remove(PARENT_POLICY_METHOD).remove(PARENT_POLICY_AT).remove(CHANGE_NOTICE).remove(CAPTURE_HELD).remove(POLICY_REPOST).remove(PARENT_IMPORT_REQUEST).remove(IMPORT_LOST).remove(PARENT_FLAGS_SENT).remove(PARENT_RECONSENT_TOLD)
             .remove(RiskReporter.LAST_REPORT).commit()   // the next family is told the state at once
         receiptPrefs(ctx).edit().clear().commit()
@@ -650,10 +646,10 @@ internal object RiskLocal {
      * content-free mode: it deletes the store, the pause and the consent receipt. A new id while enabled keeps an
      * accepted consent (no gap); after a withdrawal it makes [pendingPolicy] true again.
      */
-    fun receivePolicy(ctx: Context, id: String, enabled: Boolean, method: String = ScoresMethod.CAPTURE, acceptsTags: Boolean = false, acceptsPartlyRead: Boolean = false, acceptsScreenOnly: Boolean = false, acceptsOrder: Boolean = false) {
+    fun receivePolicy(ctx: Context, id: String, enabled: Boolean, method: String = ScoresMethod.CAPTURE, acceptsTags: Boolean = false, acceptsPartlyRead: Boolean = false, acceptsScreenOnly: Boolean = false) {
         require(ScoresMethod.valid(method))
-        val readsMore = acceptsTags && !parentAcceptsTags(ctx) || acceptsPartlyRead && !parentAcceptsPartlyRead(ctx) || acceptsScreenOnly && !parentAcceptsScreenOnly(ctx) || acceptsOrder && !parentAcceptsOrder(ctx)
-        prefs(ctx).edit().putBoolean(PARENT_ACCEPTS_TAGS, acceptsTags).putBoolean(PARENT_ACCEPTS_PARTLY_READ, acceptsPartlyRead).putBoolean(PARENT_ACCEPTS_SCREEN_ONLY, acceptsScreenOnly).putBoolean(PARENT_ACCEPTS_ORDER, acceptsOrder || parentAcceptsOrder(ctx)).commit()
+        val readsMore = acceptsTags && !parentAcceptsTags(ctx) || acceptsPartlyRead && !parentAcceptsPartlyRead(ctx) || acceptsScreenOnly && !parentAcceptsScreenOnly(ctx)
+        prefs(ctx).edit().putBoolean(PARENT_ACCEPTS_TAGS, acceptsTags).putBoolean(PARENT_ACCEPTS_PARTLY_READ, acceptsPartlyRead).putBoolean(PARENT_ACCEPTS_SCREEN_ONLY, acceptsScreenOnly).commit()
         val wasEnabled = prefs(ctx).getBoolean(POLICY_ENABLED, false)
         // An updated parent phone can read more than it could when the scores were sent: send them again, now complete.
         if (readsMore) FamilyEvidence(ctx).use { it.resetRiskSent(GuardEngine.getChannelTopic(ctx)) }
@@ -927,16 +923,14 @@ internal object RiskLocal {
         return if (id.isEmpty()) null else ScoresModePolicy(id, prefs(ctx).getBoolean(PARENT_POLICY_ENABLED, false), prefs(ctx).getLong(PARENT_POLICY_AT, 0L),
             prefs(ctx).getString(PARENT_POLICY_METHOD, null)?.takeIf { ScoresMethod.valid(it) } ?: ScoresMethod.CAPTURE)
     }
-    /** Parent: true (and recorded) at most once an hour, or [every], for the automatic re-post of an unapplied policy. */
-    fun repostDue(ctx: Context, now: Long = System.currentTimeMillis(), every: Long = 3_600_000L): Boolean {
-        if (now - prefs(ctx).getLong(POLICY_REPOST, 0L) < every) return false
+    /** Parent: true (and recorded) at most once an hour, for the automatic re-post of an unapplied policy. */
+    fun repostDue(ctx: Context, now: Long = System.currentTimeMillis()): Boolean {
+        if (now - prefs(ctx).getLong(POLICY_REPOST, 0L) < 3_600_000L) return false
         return prefs(ctx).edit().putLong(POLICY_REPOST, now).commit()
     }
     /** Parent: the child agreed to the current policy, but this app version never sent it: the child does not know that this phone reads labels. */
     fun parentFlagsUnsent(ctx: Context, state: ChildScoresState): Boolean = parentPolicy(ctx)?.let {
         it.enabled && state.consent == "accepted" && state.policyId == it.policyId && prefs(ctx).getString(PARENT_FLAGS_SENT, "") != "${it.policyId}|$PARENT_READS" } ?: false
-    /** Parent: this report has no number, so the child's phone does not know that this one reads it: it was updated later, or the policy that said so was lost. */
-    fun orderUnknownToChild(ctx: Context, report: ParsedScoresReport): Boolean = report.order == 0L && parentPolicy(ctx)?.let { it.enabled && report.state.policyId == it.policyId } ?: false
     /** Parent: true (and recorded) once per policy, when the child's phone first says that the child has to agree again. */
     fun reconsentNoticeDue(ctx: Context, state: ChildScoresState): Boolean {
         val policy = parentPolicy(ctx)?.takeIf { it.enabled && state.consent == "reconsent" && state.policyId == it.policyId } ?: return false
@@ -972,10 +966,7 @@ internal object RiskReporter {
     private const val AWAITING = "scores_report_awaiting"
     /** QR-paired child: when the first scores report went out after a send that found none still waiting. */
     private const val UNCONFIRMED = "scores_unconfirmed_since_ms"
-    /** Child: the number of the last report. Never goes back while the app is installed, whatever the clock does. */
-    private const val ORDER = "scores_report_order"
     private fun prefs(ctx: Context) = LocalVault.preferences(ctx)
-    private fun nextOrder(ctx: Context): Long = (prefs(ctx).getLong(ORDER, 0L) + 1).also { check(prefs(ctx).edit().putLong(ORDER, it).commit()) }
 
     fun stateJson(ctx: Context, unknownThreads: Int, partlyRead: Int): JSONObject {
         val paused = RiskLocal.pausedAt(ctx).takeIf { it > 0 }
@@ -1065,8 +1056,8 @@ internal object RiskReporter {
     /**
      * Sends the state plus every conversation row that changed since it was last sent (200 per record). Rows go out only
      * while consent is `accepted`; otherwise the record is state-only. The whole build-and-queue runs under the session
-     * lock, so rows cannot be queued after a withdrawal. A newer report replaces an older one still queued, except one that
-     * waited through a key update; rows are resent in full only after such an undelivered report was purged. A QR-paired child marks
+     * lock, so rows cannot be queued after a withdrawal. A newer report replaces any older one still queued (the parent
+     * orders state by send time); rows are resent in full only after such an undelivered report was purged. A QR-paired child marks
      * rows sent only on the parent's receipt for the report that carried them ([confirmed]); until then they go out again. True if all records were queued.
      */
     private fun attention(score: Double?) = score != null && ScoresUi.whole(score) >= ScoresUi.NEEDS_ATTENTION_FROM
@@ -1099,7 +1090,6 @@ internal object RiskReporter {
                     .apply { sentTags(app, m.row).takeIf { it.isNotEmpty() }?.let { put("tags", JSONArray(RiskTags.IDS.filter(it::contains))) }
                         if (sentScreenOnly(app, m.row)) put("screen_only", true) })
                 val payload = JSONObject().put("type", "scores_mode_report").put("sent_at_ms", now).put("state", stateJson(app, unknown, partly)).put("conversations", conversations)
-                    .apply { if (RiskLocal.parentAcceptsOrder(app)) put("order", nextOrder(app)) }
                 val id = GuardEngine.queueScoresReport(app, payload) ?: return@withSessionLock false
                 track(app, scope, id)
                 val sent = chunk.flatMap { m -> m.members.map { it.thread to it.signature(RiskLocal.parentAcceptsTags(app), sentScreenOnly(app, m.row)) } }
@@ -1120,7 +1110,7 @@ internal data class ChildScoresState(
     val policyId: String?, val model: String, val consent: String, val paused: Boolean, val pausedAt: Long?,
     val lastRun: Long?, val scoredCount: Int, val unknownThreads: Int, val active: Boolean, val partlyRead: Int = 0
 )
-internal data class ParsedScoresReport(val commandId: String, val sentAt: Long, val state: ChildScoresState, val conversations: List<ScoresReportRow>, val order: Long = 0L)   // order 0: a report without a number
+internal data class ParsedScoresReport(val commandId: String, val sentAt: Long, val state: ChildScoresState, val conversations: List<ScoresReportRow>)
 
 internal object ScoresReportCodec {
     private val models = setOf("valid", "missing", "mismatch", "unsupported_device", "engine_unavailable")
@@ -1140,7 +1130,7 @@ internal object ScoresReportCodec {
 
     /** [scope] is this family's channel topic; the transport adds it and `command_id` to the payload. */
     fun parse(json: JSONObject, scope: String, now: Long): ParsedScoresReport? = try {
-        require(keys(json) - "order" == setOf("type", "sent_at_ms", "state", "conversations", "scope", "command_id"))
+        require(keys(json) == setOf("type", "sent_at_ms", "state", "conversations", "scope", "command_id"))
         require(json.get("type") == "scores_mode_report" && json.get("scope") == scope)
         UUID.fromString(json.getString("command_id"))
         val sentAt = long(json.get("sent_at_ms"))
@@ -1160,7 +1150,6 @@ internal object ScoresReportCodec {
         val scored = long(state.get("scored_count")).also { require(it in 0..100_000) }.toInt()
         val unknown = long(state.get("unknown_threads")).also { require(it in 0..100_000) }.toInt()
         val partly = if (state.has("partly_read")) long(state.get("partly_read")).also { require(it in 0..100_000) }.toInt() else 0
-        val order = if (json.has("order")) long(json.get("order")).also { require(it > 0) } else 0L
         val array = json.get("conversations") as JSONArray
         require(array.length() <= RiskLimits.MAX_REPORT_ROWS)
         val seen = mutableSetOf<String>()
@@ -1180,7 +1169,7 @@ internal object ScoresReportCodec {
             // drop rows the child has already marked as sent.
             ScoresReportRow(label.trim(), score, reason, minOf(at, sentAt), if (o.has("tags")) tags(o.get("tags") as JSONArray) else emptySet(), o.has("screen_only") && o.get("screen_only") as Boolean)
         }
-        ParsedScoresReport(json.getString("command_id"), sentAt, ChildScoresState(policy, model, consent, paused, pausedAt, lastRun, scored, unknown, active, partly), rows, order)
+        ParsedScoresReport(json.getString("command_id"), sentAt, ChildScoresState(policy, model, consent, paused, pausedAt, lastRun, scored, unknown, active, partly), rows)
     } catch (_: Exception) { null }
 }
 
