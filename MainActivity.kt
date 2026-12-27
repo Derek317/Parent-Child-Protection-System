@@ -2507,11 +2507,11 @@ object GuardEngine {
     }
 
     /** Parent: sends the CURRENT policy again (same id, same value, fresh signature and time). For a manual "send again". */
-    fun resendScoresModePolicy(ctx: Context): Boolean = synchronized(pollLock) {
+    fun resendScoresModePolicy(ctx: Context, chosenAt: Long? = null): Boolean = synchronized(pollLock) {
         check(isParentMode(ctx))
         val current = RiskLocal.parentPolicy(ctx) ?: return@synchronized false
         val token = getOrCreateFamilyToken(ctx)
-        postScoresPolicy(ctx, getChannelTopicForToken(token), token, current.policyId, current.enabled, current.method)
+        postScoresPolicy(ctx, getChannelTopicForToken(token), token, current.policyId, current.enabled, current.method, chosenAt)
     }
 
     /**
@@ -2529,21 +2529,23 @@ object GuardEngine {
         RiskLocal.saveParentImportRequest(ctx, now)
     }
 
-    private fun postScoresPolicy(ctx: Context, topic: String, token: String, id: String, enabled: Boolean, method: String): Boolean {
+    private fun postScoresPolicy(ctx: Context, topic: String, token: String, id: String, enabled: Boolean, method: String, chosenAt: Long? = null): Boolean {
         val now = System.currentTimeMillis()
         val payload = JSONObject().put("type", "scores_mode_policy").put("policy_id", id).put("enabled", enabled).put("ts_ms", now)
         if (method != ScoresMethod.CAPTURE) payload.put("method", method)
         // What this parent phone can read; the child sends the rest only to a parent that says so.
         payload.put("accepts_tags", true).put("accepts_partly_read", true).put("accepts_screen_only", true).put("accepts_order", true)
         if (postControlChecked(ctx, topic, token, payload) == null) return false
-        return RiskLocal.saveParentPolicy(ctx, id, enabled, now, method)
+        return RiskLocal.saveParentPolicy(ctx, id, enabled, chosenAt ?: now, method)
     }
 
-    /** A policy the child has not applied (it was rejected as too old, or lost): re-post it, at most once an hour. One it agreed to before this app version: once. */
-    private fun repostUnappliedScoresPolicy(ctx: Context, state: ChildScoresState) {
-        val current = RiskLocal.parentPolicy(ctx) ?: return
+    /** A policy the child has not applied (it was rejected as too old, or lost): re-post it, at most once an hour. One it agreed to before this app version: once.
+     *  To a child whose reports carry no number: every 12 hours, for as long as that phone keeps an older version. That is no new choice of the parent, so its date stays. */
+    private fun repostUnappliedScoresPolicy(ctx: Context, report: ParsedScoresReport) {
+        val current = RiskLocal.parentPolicy(ctx) ?: return; val state = report.state
         val unapplied = state.policyId != current.policyId || (!current.enabled && state.consent != "none")
         if (unapplied && RiskLocal.repostDue(ctx) || RiskLocal.parentFlagsUnsent(ctx, state)) resendScoresModePolicy(ctx)
+        else if (RiskLocal.orderUnknownToChild(ctx, report) && RiskLocal.repostDue(ctx, every = 12 * 3_600_000L)) resendScoresModePolicy(ctx, current.sentAt)
     }
 
     private fun sendingStopped() = if(!captureServicesAvailable)L("分析與待傳送已停止", "Analysis and queued sending are stopped") else L("擷取與待傳送已停止", "Capture and queued sending are stopped")
@@ -2995,7 +2997,7 @@ object GuardEngine {
                     if(reached>0)raise{onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_threshold").put("event_id","scores:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))}
                     if(reached>=0 && RiskLocal.reconsentNoticeDue(ctx,report.state))raise{onNewAlertForParent?.invoke(JSONObject().put("type","alert").put("reason","scores_reconsent").put("event_id","scores_reconsent:"+UUID.randomUUID()).put("sender","").put("text","").put("ts_ms",received))}
                     // After the notices: if it fails, the report comes again and has then nothing new to tell.
-                    if(reached>=0)repostUnappliedScoresPolicy(ctx,report.state)
+                    if(reached>=0)repostUnappliedScoresPolicy(ctx,report)
                     ctx.sendBroadcast(Intent(ACTION_UI_REFRESH).setPackage(ctx.packageName))
                 }
                 // A verified report stored here, now or before, is receipted; one refused by the parser never is (sendDeliveryReceipt checks).

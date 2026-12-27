@@ -927,14 +927,16 @@ internal object RiskLocal {
         return if (id.isEmpty()) null else ScoresModePolicy(id, prefs(ctx).getBoolean(PARENT_POLICY_ENABLED, false), prefs(ctx).getLong(PARENT_POLICY_AT, 0L),
             prefs(ctx).getString(PARENT_POLICY_METHOD, null)?.takeIf { ScoresMethod.valid(it) } ?: ScoresMethod.CAPTURE)
     }
-    /** Parent: true (and recorded) at most once an hour, for the automatic re-post of an unapplied policy. */
-    fun repostDue(ctx: Context, now: Long = System.currentTimeMillis()): Boolean {
-        if (now - prefs(ctx).getLong(POLICY_REPOST, 0L) < 3_600_000L) return false
+    /** Parent: true (and recorded) at most once an hour, or [every], for the automatic re-post of an unapplied policy. */
+    fun repostDue(ctx: Context, now: Long = System.currentTimeMillis(), every: Long = 3_600_000L): Boolean {
+        if (now - prefs(ctx).getLong(POLICY_REPOST, 0L) < every) return false
         return prefs(ctx).edit().putLong(POLICY_REPOST, now).commit()
     }
     /** Parent: the child agreed to the current policy, but this app version never sent it: the child does not know that this phone reads labels. */
     fun parentFlagsUnsent(ctx: Context, state: ChildScoresState): Boolean = parentPolicy(ctx)?.let {
         it.enabled && state.consent == "accepted" && state.policyId == it.policyId && prefs(ctx).getString(PARENT_FLAGS_SENT, "") != "${it.policyId}|$PARENT_READS" } ?: false
+    /** Parent: this report has no number, so the child's phone does not know that this one reads it: it was updated later, or the policy that said so was lost. */
+    fun orderUnknownToChild(ctx: Context, report: ParsedScoresReport): Boolean = report.order == 0L && parentPolicy(ctx)?.let { it.enabled && report.state.policyId == it.policyId } ?: false
     /** Parent: true (and recorded) once per policy, when the child's phone first says that the child has to agree again. */
     fun reconsentNoticeDue(ctx: Context, state: ChildScoresState): Boolean {
         val policy = parentPolicy(ctx)?.takeIf { it.enabled && state.consent == "reconsent" && state.policyId == it.policyId } ?: return false
